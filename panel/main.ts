@@ -142,6 +142,9 @@ let inlineSaving = false;
 let inlineError: string | null = null;
 let inlineMetaKey: string | null = null;
 let inlineMeta: EditMeta | null = null;
+let pencilEntries: Array<{ field: EditableField; button: HTMLButtonElement }> = [];
+const metaRequests = new Map<string, Promise<EditMeta | null>>();
+const metaFailed = new Set<string>();
 let commentDraft = '';
 const commentMentions = new Map<string, string>();
 let commentPosting = false;
@@ -1622,6 +1625,7 @@ const saveInlineEdit = async (): Promise<void> => {
     inlineError = null;
     inlineMeta = null;
     inlineMetaKey = null;
+    metaFailed.delete(item.identifier);
     previewCache.clear();
     await host.toast({ kind: 'success', message: `Updated ${inlineFieldLabel(edit.field).toLowerCase()}` });
     await read(false);
@@ -1974,6 +1978,49 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
   return wrap;
 };
 
+const syncPencilVisibility = (): void => {
+  const meta = selected && inlineMetaKey === selected.identifier ? inlineMeta : null;
+  for (const entry of pencilEntries) {
+    const editable = meta !== null && meta.editable[entry.field] === true;
+    entry.button.classList.toggle('oc-hidden', !editable);
+  }
+};
+
+const ensureEditMeta = async (item: GuestTrackerItem): Promise<void> => {
+  if (!connected) return;
+  if (inlineMetaKey === item.identifier && inlineMeta) {
+    syncPencilVisibility();
+    return;
+  }
+  if (metaFailed.has(item.identifier)) {
+    syncPencilVisibility();
+    return;
+  }
+  let pending = metaRequests.get(item.identifier);
+  if (!pending) {
+    pending = serviceCall<EditMeta>('/edit/meta', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+    }).then((meta) => {
+      if (selected && selected.identifier === item.identifier) {
+        inlineMetaKey = item.identifier;
+        inlineMeta = meta;
+        metaFailed.delete(item.identifier);
+        syncPencilVisibility();
+      }
+      return meta;
+    }).catch(() => {
+      metaFailed.add(item.identifier);
+      return null;
+    }).finally(() => {
+      metaRequests.delete(item.identifier);
+      if (selected?.identifier === item.identifier) syncPencilVisibility();
+    });
+    metaRequests.set(item.identifier, pending);
+  }
+  await pending;
+};
+
 const closeMentionMenu = (): void => {
   if (mentionTimer) {
     clearTimeout(mentionTimer);
@@ -2096,6 +2143,7 @@ const showMentionMenu = (textarea: HTMLTextAreaElement, start: number, query: st
 
 const paintDetail = (): void => {
   closeMentionMenu();
+  pencilEntries = [];
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
   detailFooter.classList.add('oc-hidden');
@@ -2127,10 +2175,17 @@ const paintDetail = (): void => {
   if (item.state?.name) keyWrap.append(statePill(item.state.category, item.state.name));
   keyWrap.append(el('span', 'oc-detail-key-code', item.identifier));
   top.append(keyWrap);
+  const registerPencil = (field: EditableField, button: HTMLButtonElement): HTMLButtonElement => {
+    pencilEntries.push({ field, button });
+    return button;
+  };
   const headActions = el('div', 'oc-detail-head-actions');
-  iconButton(headActions, 'Edit title', PENCIL_ICON, () => void openInlineEdit(item, 'summary'));
+  registerPencil('summary', iconButton(headActions, 'Edit title', PENCIL_ICON, () => void openInlineEdit(item, 'summary')));
   iconButton(headActions, 'Refresh issue', REFRESH_ICON, () => {
     previewCache.clear();
+    inlineMeta = null;
+    inlineMetaKey = null;
+    metaFailed.delete(item.identifier);
     void selectItem(item.identifier);
   });
   iconButton(headActions, 'Copy issue link', COPY_ICON, () => void copyIssueLink());
@@ -2152,13 +2207,13 @@ const paintDetail = (): void => {
     detailScroll.append(el('h2', 'oc-detail-title', item.title));
   }
 
-  const editButtonFor = (field: EditableField): HTMLButtonElement => fieldPencilButton(
+  const editButtonFor = (field: EditableField): HTMLButtonElement => registerPencil(field, fieldPencilButton(
     `Edit ${inlineFieldLabel(field).toLowerCase()}`,
     (anchor) => {
       if (isPopoverField(field)) void openPopoverField(item, field, anchor);
       else void openInlineEdit(item, field);
     },
-  );
+  ));
   const rows = el('dl', 'oc-detail-rows');
   for (const row of detailMetaRows(item)) {
     const dt = el('dt', undefined, row.label);
@@ -2228,7 +2283,7 @@ const paintDetail = (): void => {
     } else {
       descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
     }
-    descriptionWrap.append(fieldPencilButton('Edit description', () => void openInlineEdit(item, 'description')));
+    descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void openInlineEdit(item, 'description'))));
   }
   detailScroll.append(descriptionWrap);
 
@@ -2398,6 +2453,8 @@ const paintDetail = (): void => {
     disabled: !selected,
     onClick: () => void summarizeToChat(),
   });
+  syncPencilVisibility();
+  void ensureEditMeta(item);
 };
 
 const copyBranch = async (): Promise<void> => {

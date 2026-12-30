@@ -6,6 +6,10 @@ import {
   createPreviewCache,
   dedupeRecent,
   detailMetaRows,
+  formatBytes,
+  filterPaletteItems,
+  nextFocusedIndex,
+  isImageMime,
   insertMentionToken,
   issueKeyFromInput,
   jiraMentionUsernameFromUrl,
@@ -27,6 +31,7 @@ import {
   upsertSavedQuickFilter,
   mergeProjectOptions,
   projectOptionsFrom,
+  scopeOptionsFrom,
   stateLook,
   commentsCountLabel,
   childrenProgress,
@@ -214,6 +219,41 @@ describe('Jira rail panel helpers', () => {
     expect(rememberRecentPerson(recent, { username: '   ', name: 'Bad' })).toEqual(recent);
   });
 
+  test('filters command palette entries by prefix and cycles focus', () => {
+    const entries = [
+      { label: 'Edit title', group: 'Issue', hint: 'Summary' },
+      { label: 'Edit assignee', group: 'Issue', hint: 'Owner' },
+      { label: 'Start work', group: 'Actions' },
+      { label: 'My open', group: 'Quick filters' },
+      { label: 'Café filter', group: 'Quick filters' },
+    ];
+    expect(filterPaletteItems(entries, '')).toEqual(entries);
+    expect(filterPaletteItems(entries, 'ed tit').map((entry) => entry.label)).toEqual(['Edit title']);
+    expect(filterPaletteItems(entries, 'issue ass').map((entry) => entry.label)).toEqual(['Edit assignee']);
+    expect(filterPaletteItems(entries, 'open').map((entry) => entry.label)).toEqual(['My open']);
+    expect(filterPaletteItems(entries, 'cafe').map((entry) => entry.label)).toEqual(['Café filter']);
+    expect(filterPaletteItems(entries, 'tart')).toEqual([]);
+    expect(nextFocusedIndex(-1, 3, 'ArrowDown')).toBe(0);
+    expect(nextFocusedIndex(0, 3, 'ArrowDown')).toBe(1);
+    expect(nextFocusedIndex(2, 3, 'ArrowDown')).toBe(0);
+    expect(nextFocusedIndex(0, 3, 'ArrowUp')).toBe(2);
+    expect(nextFocusedIndex(1, 3, 'Home')).toBe(0);
+    expect(nextFocusedIndex(1, 3, 'End')).toBe(2);
+    expect(nextFocusedIndex(0, 0, 'ArrowDown')).toBe(-1);
+  });
+
+  test('formats attachment sizes and detects image MIME types', () => {
+    expect(formatBytes(0)).toBe('');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1_536)).toBe('1.5 KB');
+    expect(formatBytes(20_480)).toBe('20 KB');
+    expect(formatBytes(2_621_440)).toBe('2.5 MB');
+    expect(isImageMime('image/png')).toBe(true);
+    expect(isImageMime('IMAGE/JPEG')).toBe(true);
+    expect(isImageMime('image/svg+xml')).toBe(false);
+    expect(isImageMime('application/pdf')).toBe(false);
+  });
+
   test('extracts usernames from Jira profile mention links only', () => {
     expect(jiraMentionUsernameFromUrl('https://jira.example.com/jira/secure/ViewProfile.jspa?name=arivera')).toBe('arivera');
     expect(jiraMentionUsernameFromUrl('/secure/ViewProfile.jspa?name=user%2Ename')).toBe('user.name');
@@ -251,6 +291,35 @@ describe('Jira rail panel helpers', () => {
     expect(issueKeyFromInput('login timeout')).toBeNull();
     expect(issueKeyFromInput('javascript:alert(1)')).toBeNull();
     expect(issueKeyFromInput('')).toBeNull();
+  });
+
+  test('builds grouped scope options for projects, boards and active sprints', () => {
+    const options = scopeOptionsFrom([
+      { id: 'orbit', key: 'orbit', name: 'Orbit Platform', kind: 'project' },
+      { id: 'board-11', name: 'Orbit Scrum', kind: 'board', parent: { name: 'Orbit Platform' } },
+      { id: 'sprint-501', name: 'Sprint 7', kind: 'sprint', parent: { name: 'Orbit Scrum' } },
+      { id: 'board-bad', name: 'Bad board', kind: 'board' },
+      { id: 'ENG', name: 'Engineering', kind: 'project' },
+    ]);
+    expect(options).toEqual([
+      { id: 'ENG', label: 'ENG', hint: 'Engineering' },
+      { id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' },
+      { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' },
+      { id: 'sprint-501', label: 'Sprint 7', hint: 'Orbit Scrum' },
+    ]);
+  });
+
+  test('keeps board and sprint scope in saved quick filters', () => {
+    const parsed = parseSavedQuickFilters([
+      { id: 'board', name: 'Scrum board', people: 'me', state: 'open', query: '', project: { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' } },
+      { id: 'sprint', name: 'Active sprint', people: 'any', state: 'all', query: '', project: { id: 'SPRINT-501', label: 'Sprint 7', hint: 'Orbit Scrum' } },
+      { id: 'bad', name: 'Bad scope', people: 'me', state: 'open', query: '', project: { id: 'board-x' } },
+    ]);
+    expect(parsed).toEqual([
+      { id: 'board', name: 'Scrum board', people: 'me', person: null, state: 'open', query: '', project: { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' } },
+      { id: 'sprint', name: 'Active sprint', people: 'any', person: null, state: 'all', query: '', project: { id: 'sprint-501', label: 'Sprint 7', hint: 'Orbit Scrum' } },
+      { id: 'bad', name: 'Bad scope', people: 'me', person: null, state: 'open', query: '', project: null },
+    ]);
   });
 
   test('sanitizes, upserts and removes saved quick filters per account', () => {

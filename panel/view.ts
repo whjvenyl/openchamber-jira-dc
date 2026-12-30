@@ -137,6 +137,20 @@ export const stateLook = (category: string | null | undefined): { icon: 'circle'
   }
 };
 
+export const isImageMime = (mime: string | null | undefined): boolean =>
+  typeof mime === 'string' && /^image\/(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(mime.trim());
+
+export const formatBytes = (size: number): string => {
+  if (!Number.isFinite(size) || size <= 0) return '';
+  if (size < 1_024) return `${Math.round(size)} B`;
+  if (size < 1_048_576) {
+    const value = size / 1_024;
+    return `${value >= 10 ? Math.round(value) : value.toFixed(1).replace(/\.0$/, '')} KB`;
+  }
+  const value = size / 1_048_576;
+  return `${value >= 10 ? Math.round(value) : value.toFixed(1).replace(/\.0$/, '')} MB`;
+};
+
 export const commentsCountLabel = (count: number): string => String(count);
 
 export const childrenProgress = (item: GuestTrackerItem): { done: number; total: number; more: boolean } | null => {
@@ -184,6 +198,10 @@ export const hasActivePanelFilters = (state: {
 
 export type ProjectOption = { id: string; label: string; hint?: string };
 
+export const isProjectScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^[A-Z][A-Z0-9_]+$/.test(id);
+export const isBoardScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^board-\d+$/.test(id);
+export const isSprintScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^sprint-\d+$/.test(id);
+
 // Project filter options use the project key as the compact trigger label and
 // the project name as the popup hint. Only real Jira project keys are kept.
 export const projectOptionsFrom = (
@@ -198,6 +216,37 @@ export const projectOptionsFrom = (
     options.set(id, { id, label: id, ...(name !== '' && name !== id ? { hint: name } : {}) });
   }
   return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
+};
+
+export const scopeOptionsFrom = (
+  containers: ReadonlyArray<{
+    id?: string | null;
+    key?: string | null;
+    name?: string | null;
+    kind?: string | null;
+    parent?: { id?: string | null; key?: string | null; name?: string | null } | null;
+  }>,
+): ProjectOption[] => {
+  const options = new Map<string, ProjectOption>();
+  for (const container of containers) {
+    const kind = container.kind === 'board' || container.kind === 'sprint' ? container.kind : 'project';
+    const rawId = typeof container.id === 'string' ? container.id.trim() : '';
+    const name = typeof container.name === 'string' ? container.name.trim() : '';
+    if (kind === 'project') {
+      const key = typeof container.key === 'string' ? container.key.trim().toUpperCase() : '';
+      const id = key !== '' ? key : rawId.toUpperCase();
+      if (!isProjectScope(id)) continue;
+      options.set(id, { id, label: id, ...(name !== '' && name !== id ? { hint: name } : {}) });
+      continue;
+    }
+    const id = kind === 'board' ? rawId.toLowerCase() : rawId.toLowerCase();
+    if (!(kind === 'board' ? isBoardScope(id) : isSprintScope(id))) continue;
+    const label = name !== '' ? name : id;
+    const parentName = container.parent && typeof container.parent.name === 'string' ? container.parent.name.trim() : '';
+    const hint = parentName !== '' ? parentName : (kind === 'board' ? 'Board' : 'Active sprint');
+    options.set(id, { id, label, ...(hint !== '' && hint !== label ? { hint } : {}) });
+  }
+  return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
 };
 
 export const mergeProjectOptions = (
@@ -254,12 +303,18 @@ export const parseSavedQuickFilters = (value: unknown): SavedQuickFilter[] => {
     }
     let project: ProjectOption | null = null;
     if (isRecord(entry.project)) {
-      const id = typeof entry.project.id === 'string' ? entry.project.id.trim().toUpperCase() : '';
-      if (/^[A-Z][A-Z0-9_]+$/.test(id)) {
+      const rawId = typeof entry.project.id === 'string' ? entry.project.id.trim() : '';
+      const normalized = rawId.toLowerCase().startsWith('board-') || rawId.toLowerCase().startsWith('sprint-')
+        ? rawId.toLowerCase()
+        : rawId.toUpperCase();
+      const valid = isProjectScope(normalized) || isBoardScope(normalized) || isSprintScope(normalized);
+      if (valid) {
         const hint = typeof entry.project.hint === 'string' && entry.project.hint.trim() !== ''
           ? entry.project.hint.trim().slice(0, 256)
           : '';
-        project = { id, label: id, ...(hint !== '' && hint !== id ? { hint } : {}) };
+        const rawLabel = typeof entry.project.label === 'string' ? entry.project.label.trim().slice(0, 256) : '';
+        const label = isProjectScope(normalized) ? normalized : (rawLabel !== '' ? rawLabel : normalized);
+        project = { id: normalized, label, ...(hint !== '' && hint !== normalized ? { hint } : {}) };
       }
     }
     let id = typeof entry.id === 'string' ? entry.id.trim().slice(0, 120) : '';
@@ -346,6 +401,33 @@ export const stateOptionsOf = (stateFilters: readonly string[]): Array<{ id: str
     .slice()
     .sort((left, right) => (left === 'open' ? -1 : right === 'open' ? 1 : 0))
     .map((id) => ({ id, label: labels[id] ?? id }));
+};
+
+export type PaletteEntry = { label: string; hint?: string; group?: string };
+
+const foldText = (value: string): string =>
+  value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+export const filterPaletteItems = <T extends PaletteEntry>(items: readonly T[], query: string): T[] => {
+  const tokens = foldText(query.trim()).split(/\s+/).filter((token) => token !== '');
+  if (tokens.length === 0) return [...items];
+  return items.filter((item) => {
+    const words = foldText(`${item.label} ${item.hint ?? ''} ${item.group ?? ''}`).split(/\s+/).filter(Boolean);
+    return tokens.every((token) => words.some((word) => word.startsWith(token)));
+  });
+};
+
+export const nextFocusedIndex = (
+  current: number,
+  count: number,
+  key: 'ArrowDown' | 'ArrowUp' | 'Home' | 'End',
+): number => {
+  if (count <= 0) return -1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  if (current < 0 || current >= count) return key === 'ArrowDown' ? 0 : count - 1;
+  if (key === 'ArrowDown') return (current + 1) % count;
+  return (current - 1 + count) % count;
 };
 
 export const PRESET_DEFS = [

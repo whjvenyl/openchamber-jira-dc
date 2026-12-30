@@ -14,7 +14,7 @@ import {
   parseSiteFieldIds,
   type SiteFieldIds,
 } from './fields.ts';
-import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from './jira.ts';
+import { isRecord, mapStatusCategory, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from './jira.ts';
 import { markdownToWiki, wikiToMarkdown } from './wiki.ts';
 
 const TOKEN_SETTING = 'editing-token';
@@ -22,6 +22,7 @@ const FIELD_CACHE_TTL_MS = 5 * 60 * 1_000;
 const PROJECT_CACHE_TTL_MS = 5 * 60 * 1_000;
 const MAX_RESPONSE_BYTES = 8_000_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_ATTACHMENT_BYTES = 4_000_000;
 
 export type JiraJsonResult = { status: number; body: string };
 export type JiraJsonRequester = (
@@ -31,6 +32,9 @@ export type JiraJsonRequester = (
   body?: string,
 ) => Promise<JiraJsonResult>;
 
+export type JiraBinaryResult = { status: number; body: Buffer; contentType: string | null };
+export type JiraBinaryRequester = (url: string, headers: Record<string, string>) => Promise<JiraBinaryResult>;
+
 export type EditingReply = { status: number; body: unknown };
 export type EditingHandler = (path: string, body: string) => Promise<EditingReply>;
 
@@ -38,6 +42,15 @@ export type EditOption = { id: string; name: string };
 export type EditProject = { key: string; name: string };
 export type EditPerson = { username: string; name: string };
 export type EditUser = { username: string; name: string };
+export type EditAttachment = { id: string; filename: string; mime: string; size: number; url: string };
+export type EditContainer = {
+  id: string;
+  key: string | null;
+  name: string;
+  kind: 'project' | 'board' | 'sprint';
+  parent?: { id: string; key: string | null; name: string } | null;
+};
+export type EditTransition = { id: string; name: string; toId: string | null; toName: string; toCategory: string | null };
 export type EditMeta = {
   identifier: string;
   summary: string;
@@ -131,6 +144,62 @@ const defaultRequester: JiraJsonRequester = (method, rawUrl, headers, body) => n
     fail(new EditingError(`Jira could not be reached${detail}.`, 502, 'JIRA_UNREACHABLE'));
   });
   if (body !== undefined) request.write(body);
+  request.end();
+});
+
+const defaultBinaryRequester: JiraBinaryRequester = (rawUrl, headers) => new Promise((resolve, reject) => {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    reject(new EditingError('The Jira attachment URL is invalid.', 400, 'BAD_JIRA_URL'));
+    return;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    reject(new EditingError('Jira requests must use http or https.', 400, 'BAD_JIRA_URL'));
+    return;
+  }
+  let settled = false;
+  const fail = (error: Error) => {
+    if (settled) return;
+    settled = true;
+    reject(error);
+  };
+  const client = url.protocol === 'https:' ? https : http;
+  const request = client.request(url, {
+    method: 'GET',
+    headers,
+    timeout: REQUEST_TIMEOUT_MS,
+    ...(url.protocol === 'https:' ? { ca: systemCa() } : {}),
+  }, (response) => {
+    const status = response.statusCode ?? 0;
+    const contentType = typeof response.headers['content-type'] === 'string' ? response.headers['content-type'] : null;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    response.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_ATTACHMENT_BYTES) {
+        response.destroy();
+        fail(new EditingError('The attachment is too large to preview. Open it in Jira instead.', 413, 'ATTACHMENT_TOO_LARGE'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ status, body: Buffer.concat(chunks), contentType });
+    });
+    response.on('error', () => fail(new EditingError('Jira closed the connection.', 502, 'JIRA_UNREACHABLE')));
+  });
+  request.on('timeout', () => {
+    request.destroy();
+    fail(new EditingError('Jira did not answer in time.', 504, 'JIRA_TIMEOUT'));
+  });
+  request.on('error', (error) => {
+    const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
+    fail(new EditingError(`Jira could not be reached${detail}.`, 502, 'JIRA_UNREACHABLE'));
+  });
   request.end();
 });
 
@@ -239,14 +308,16 @@ const parseLabels = (value: unknown): string[] => {
 export type JiraEditingOptions = {
   readSettings: () => Promise<Record<string, string>>;
   request?: JiraJsonRequester;
+  binaryRequest?: JiraBinaryRequester;
 };
 
-export const createJiraEditing = ({ readSettings, request = defaultRequester }: JiraEditingOptions) => {
+export const createJiraEditing = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }: JiraEditingOptions) => {
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
   const projectCache = new Map<string, { projects: EditProject[]; expiresAt: number }>();
   const peopleCache = new Map<string, { people: EditPerson[]; expiresAt: number }>();
   const labelCache = new Map<string, { labels: string[]; expiresAt: number }>();
   const meCache = new Map<string, { user: EditUser; expiresAt: number }>();
+  const containerCache = new Map<string, { containers: EditContainer[]; expiresAt: number }>();
 
   const readToken = async (): Promise<string> => {
     let settings: Record<string, string> = {};
@@ -735,6 +806,237 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
     return { user };
   };
 
+  const attachments = async (input: unknown): Promise<{ identifier: string; attachments: EditAttachment[] }> => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const payload = await api(server, token, 'GET', `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      query: { fields: 'attachment' },
+    });
+    const fields = isRecord(payload) && isRecord(payload.fields) ? payload.fields : {};
+    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
+    const base = new URL(server.endsWith('/') ? server : `${server}/`);
+    const list: EditAttachment[] = [];
+    for (const raw of rawList) {
+      if (!isRecord(raw)) continue;
+      const rawId = typeof raw.id === 'number' ? String(raw.id) : textOf(raw.id);
+      const id = rawId?.trim() ?? '';
+      const filename = textOf(raw.filename)?.trim() ?? '';
+      const content = textOf(raw.content);
+      if (!/^\d+$/.test(id) || filename === '' || !content) continue;
+      let url: URL;
+      try {
+        url = new URL(content, base);
+      } catch {
+        continue;
+      }
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.origin !== base.origin) continue;
+      const sizeRaw = typeof raw.size === 'number' ? raw.size : Number(textOf(raw.size) ?? 'NaN');
+      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
+      list.push({
+        id: truncate(id, 64),
+        filename: truncate(filename, 256),
+        mime: truncate(textOf(raw.mimeType)?.trim() || 'application/octet-stream', 128),
+        size,
+        url: truncate(url.href, 2_048),
+      });
+      if (list.length >= 100) break;
+    }
+    return { identifier: key, attachments: list };
+  };
+
+  const attachment = async (input: unknown): Promise<{ id: string; mime: string; size: number; base64: string }> => {
+    parseTarget(input);
+    const rawId = isRecord(input) ? input.attachmentId ?? input.id : null;
+    const id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
+    if (!/^\d+$/.test(id)) throw new EditingError('A valid attachment id is required.', 400, 'INVALID');
+    const token = await readToken();
+    const listed = await attachments(input);
+    const found = listed.attachments.find((entry) => entry.id === id);
+    if (!found) throw new EditingError('That attachment is not on this issue.', 404, 'NOT_FOUND');
+    if (found.size > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError('The attachment is too large to preview. Open it in Jira instead.', 413, 'ATTACHMENT_TOO_LARGE');
+    }
+    const downloaded = await binaryRequest(found.url, {
+      accept: found.mime,
+      authorization: `Bearer ${token}`,
+    });
+    if (downloaded.status === 401 || downloaded.status === 403) {
+      throw new EditingError(
+        'Jira refused the editing token while loading the attachment. Check the Personal access token for editing.',
+        downloaded.status,
+        'EDIT_AUTH_FAILED',
+      );
+    }
+    if (downloaded.status === 404) throw new EditingError('The attachment is no longer available in Jira.', 404, 'NOT_FOUND');
+    if (downloaded.status < 200 || downloaded.status >= 300) {
+      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, 'JIRA_REJECTED');
+    }
+    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError('The attachment is too large to preview. Open it in Jira instead.', 413, 'ATTACHMENT_TOO_LARGE');
+    }
+    return {
+      id,
+      mime: found.mime,
+      size: found.size || downloaded.body.length,
+      base64: downloaded.body.toString('base64'),
+    };
+  };
+
+  const containers = async (input: unknown): Promise<{ containers: EditContainer[] }> => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const cached = containerCache.get(server);
+    if (cached && cached.expiresAt > Date.now()) return { containers: cached.containers };
+    const token = await readToken();
+    const projectList = (await projects({ issueUrl })).projects;
+    const result: EditContainer[] = projectList.map((project) => ({
+      id: project.key,
+      key: project.key,
+      name: project.name,
+      kind: 'project' as const,
+    }));
+    const boards: Array<{ id: string; name: string; type: string; projectKey: string | null; projectName: string | null }> = [];
+    for (let startAt = 0; startAt < 100 && boards.length < 100; startAt += 50) {
+      let payload: unknown;
+      try {
+        payload = await api(server, token, 'GET', '/rest/agile/1.0/board', {
+          query: { startAt: String(startAt), maxResults: '50' },
+        });
+      } catch {
+        break;
+      }
+      if (!isRecord(payload) || !Array.isArray(payload.values)) break;
+      for (const raw of payload.values) {
+        if (!isRecord(raw)) continue;
+        const rawId = typeof raw.id === 'number' ? String(raw.id) : textOf(raw.id);
+        const id = rawId?.trim() ?? '';
+        const name = textOf(raw.name)?.trim() ?? '';
+        if (!/^\d+$/.test(id) || name === '') continue;
+        const location = isRecord(raw.location) ? raw.location : null;
+        boards.push({
+          id,
+          name: truncate(name, 256),
+          type: textOf(raw.type)?.trim() ?? '',
+          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
+          projectName: location ? textOf(location.projectName)?.trim() ?? null : null,
+        });
+        if (boards.length >= 100) break;
+      }
+      if (payload.values.length < 50 || payload.isLast === true) break;
+    }
+    for (const board of boards) {
+      const parent = board.projectKey !== null || board.projectName !== null
+        ? {
+          id: board.projectKey ?? board.name,
+          key: board.projectKey,
+          name: board.projectName ?? board.projectKey ?? board.name,
+        }
+        : null;
+      result.push({
+        id: `board-${board.id}`,
+        key: null,
+        name: board.name,
+        kind: 'board',
+        ...(parent ? { parent } : {}),
+      });
+    }
+    const scrumBoards = boards.filter((board) => board.type !== 'simple' && board.type !== 'kanban').slice(0, 25);
+    const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
+      try {
+        const payload = await api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
+          query: { state: 'active', maxResults: '50' },
+        });
+        if (!isRecord(payload) || !Array.isArray(payload.values)) return [];
+        const sprints: Array<{ id: string; name: string }> = [];
+        for (const raw of payload.values) {
+          if (!isRecord(raw)) continue;
+          const rawId = typeof raw.id === 'number' ? String(raw.id) : textOf(raw.id);
+          const id = rawId?.trim() ?? '';
+          const name = textOf(raw.name)?.trim() ?? '';
+          if (!/^\d+$/.test(id) || name === '') continue;
+          sprints.push({ id, name: truncate(name, 256) });
+          if (sprints.length >= 50) break;
+        }
+        return sprints;
+      } catch {
+        return [];
+      }
+    }));
+    for (let index = 0; index < scrumBoards.length; index += 1) {
+      const board = scrumBoards[index];
+      if (!board) continue;
+      for (const sprint of sprintLists[index] ?? []) {
+        if (result.length >= 300) break;
+        result.push({
+          id: `sprint-${sprint.id}`,
+          key: null,
+          name: sprint.name,
+          kind: 'sprint',
+          parent: { id: `board-${board.id}`, key: null, name: board.name },
+        });
+      }
+    }
+    if (result.length > 300) result.length = 300;
+    containerCache.set(server, { containers: result, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { containers: result };
+  };
+
+  const transitions = async (input: unknown): Promise<{ identifier: string; transitions: EditTransition[] }> => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const payload = await api(server, token, 'GET', `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
+      query: { expand: 'transitions.fields' },
+    });
+    const raw = isRecord(payload) && Array.isArray(payload.transitions) ? payload.transitions : [];
+    const seen = new Set<string>();
+    const list: EditTransition[] = [];
+    for (const entry of raw) {
+      if (!isRecord(entry)) continue;
+      const id = entry.id === undefined || entry.id === null ? '' : String(entry.id).trim();
+      if (!/^\d+$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const to = isRecord(entry.to) ? entry.to : null;
+      const toId = to && (textOf(to.id) ?? (to.id === undefined || to.id === null ? null : String(to.id)));
+      const toName = (to ? textOf(to.name) : null) ?? textOf(entry.name) ?? id;
+      const name = textOf(entry.name) ?? toName;
+      list.push({
+        id,
+        name: truncate(name, 256),
+        toId: toId ? truncate(toId, 128) : null,
+        toName: truncate(toName, 256),
+        toCategory: to ? mapStatusCategory(to.statusCategory) : null,
+      });
+      if (list.length >= 100) break;
+    }
+    return { identifier: key, transitions: list };
+  };
+
+  const transition = async (input: unknown): Promise<{ identifier: string; transitioned: true }> => {
+    const { key, server } = parseTarget(input);
+    const rawId = isRecord(input) ? input.transitionId : null;
+    const transitionId = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
+    if (!/^\d+$/.test(transitionId)) throw new EditingError('A valid transition id is required.', 400, 'INVALID');
+    const token = await readToken();
+    const catalog = await loadFieldCatalog(server, token);
+    try {
+      await api(server, token, 'POST', `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
+        body: { transition: { id: transitionId } },
+      });
+    } catch (error) {
+      if (error instanceof EditingError && error.code === 'JIRA_REJECTED') {
+        const detail = error.message.replace(/^Jira answered \d+: /, '');
+        const customIds = error.fields.filter(isCustomFieldId);
+        const explained = customIds.length > 0 && catalog.names.size > 0
+          ? explainFieldErrors(detail, customIds, catalog.names)
+          : detail;
+        throw new EditingError(`Jira rejected the transition: ${explained}`, error.status, error.code);
+      }
+      throw error;
+    }
+    return { identifier: key, transitioned: true };
+  };
+
   const comment = async (input: unknown): Promise<{ identifier: string; commentId: string }> => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -789,6 +1091,26 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
         if (path === '/edit/me') {
           const input = JSON.parse(rawBody) as unknown;
           return { status: 200, body: { ok: true, data: await me(input) } };
+        }
+        if (path === '/edit/attachments') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await attachments(input) } };
+        }
+        if (path === '/edit/attachment') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await attachment(input) } };
+        }
+        if (path === '/edit/containers') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await containers(input) } };
+        }
+        if (path === '/edit/transitions') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await transitions(input) } };
+        }
+        if (path === '/edit/transition') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await transition(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: 'Unknown Jira edit route.', code: 'NOT_FOUND' } } };
       } catch (error) {

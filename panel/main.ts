@@ -30,18 +30,24 @@ import {
   mentionQueryAtCaret,
   commentsCountLabel,
   detailMetaRows,
+  filterPaletteItems,
   groupSelectOptions,
   hasActivePanelFilters,
   issueKeyFromInput,
+  isProjectScope,
+  formatBytes,
+  isImageMime,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   mergeProjectOptions,
   parseRecentPeople,
+  nextFocusedIndex,
   parseSavedQuickFilters,
   personOptionsFrom,
   presetMatchesSnapshot,
   quickFilterMatchesSnapshot,
   projectOptionsFrom,
+  scopeOptionsFrom,
   recentPeopleKey,
   removeSavedQuickFilter,
   rememberRecentPerson,
@@ -106,7 +112,11 @@ let savedFilterSeq = 0;
 let recentPeople: RecentPerson[] = [];
 let currentUser: { username: string; name: string } | null = null;
 let currentUserKey: string | null = null;
+let attachmentSeq = 0;
+let attachmentObjectUrls: string[] = [];
+let lightboxCleanup: (() => void) | null = null;
 
+type AttachmentInfo = { id: string; filename: string; mime: string; size: number; url: string };
 type EditOption = { id: string; name: string };
 type EditMeta = {
   identifier: string;
@@ -322,6 +332,10 @@ const PENCIL_ICON: SvgShape[] = [
   { tag: 'path', attrs: { d: 'M14 5l5 5' } },
 ];
 
+const CHEVRON_DOWN_ICON: SvgShape[] = [
+  { tag: 'path', attrs: { d: 'M6 9l6 6 6-6' } },
+];
+
 const style = document.createElement('style');
 style.textContent = `
   :root { color-scheme: light dark; }
@@ -413,6 +427,10 @@ style.textContent = `
   .oc-state-pill { display: inline-flex; height: 22px; align-items: center; gap: 4px; padding: 0 7px; border-radius: calc(var(--oc-radius) - 2px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); font-size: 11px; font-weight: 500; color: var(--oc-fg); max-width: 150px; min-width: 0; }
   .oc-state-pill svg { width: 13px; height: 13px; flex: none; color: var(--oc-state-color, var(--oc-muted)); }
   .oc-state-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-state-pill-button { display: inline-flex; align-items: center; gap: 1px; padding: 0; border: 0; border-radius: calc(var(--oc-radius) - 2px); background: transparent; color: inherit; cursor: pointer; }
+  .oc-state-pill-button:hover .oc-state-pill { filter: brightness(1.12); }
+  .oc-state-pill-button:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
+  .oc-state-pill-chevron { width: 12px; height: 12px; flex: none; color: var(--oc-muted); }
   .oc-detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--oc-fg); }
   .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--oc-border); align-items: center; }
   .oc-detail-rows dt { min-width: 0; font-size: 11px; color: var(--oc-muted); overflow-wrap: anywhere; }
@@ -514,6 +532,35 @@ style.textContent = `
   .oc-mention-chip .oc-avatar-fallback, .oc-mention-chip .oc-avatar { width: 14px; height: 14px; font-size: 7px; }
   .oc-md a.oc-mention-chip { color: var(--oc-fg); text-decoration: none; }
   .oc-md a.oc-mention-chip:hover { color: var(--oc-fg); text-decoration: none; }
+  .oc-attachments { display: flex; flex-direction: column; gap: 6px; }
+  .oc-attachment-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .oc-attachment-thumb-wrap { flex: none; width: 44px; height: 44px; border-radius: calc(var(--oc-radius) - 1px); overflow: hidden; background: var(--oc-muted-surface); border: 1px solid var(--oc-border); display: flex; align-items: center; justify-content: center; color: var(--oc-muted); font-size: 9px; text-align: center; }
+  .oc-attachment-thumb-wrap.oc-clickable { cursor: zoom-in; }
+  .oc-attachment-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .oc-attachment-file-tag { font-family: var(--oc-mono); font-size: 9px; font-weight: 600; text-transform: uppercase; }
+  .oc-attachment-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .oc-attachment-name { font-size: 11.5px; font-weight: 500; color: var(--oc-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-attachment-meta { font-size: 10.5px; color: var(--oc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-attachment-open { flex: none; font-size: 10.5px; }
+  .oc-lightbox { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; background: rgba(0, 0, 0, 0.78); outline: none; }
+  .oc-lightbox img { max-width: min(100%, 920px); max-height: calc(100vh - 110px); object-fit: contain; border-radius: var(--oc-radius); background: var(--oc-bg); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
+  .oc-lightbox-bar { display: flex; align-items: center; gap: 10px; max-width: 100%; color: #fff; font-size: 11.5px; }
+  .oc-lightbox-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
+  .oc-lightbox-action { border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; padding: 3px 8px; background: rgba(255, 255, 255, 0.12); color: #fff; font: inherit; font-size: 11px; cursor: pointer; }
+  .oc-lightbox-action:hover, .oc-lightbox-action:focus-visible { background: rgba(255, 255, 255, 0.24); outline: none; }
+  .oc-palette-overlay { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 10px 10px; background: rgba(0, 0, 0, 0.24); }
+  .oc-palette { width: min(420px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) + 2px); background: var(--oc-bg); color: var(--oc-fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.24); }
+  .oc-palette-input { flex: none; width: 100%; border: 0; border-bottom: 1px solid var(--oc-border); padding: 10px 12px; background: transparent; color: var(--oc-fg); font: inherit; font-size: 13px; outline: none; }
+  .oc-palette-input::placeholder { color: var(--oc-muted); }
+  .oc-palette-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px; }
+  .oc-palette-group { padding: 6px 8px 3px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--oc-muted); }
+  .oc-palette-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: calc(var(--oc-radius) - 1px); padding: 6px 8px; background: transparent; color: var(--oc-fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .oc-palette-row:hover, .oc-palette-row[data-active="true"] { background: var(--oc-hover); }
+  .oc-palette-row:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: -1.5px; }
+  .oc-palette-row-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-palette-row-hint { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--oc-muted); }
+  .oc-palette-empty { padding: 16px 10px; text-align: center; font-size: 11.5px; color: var(--oc-muted); }
+  .oc-palette-hint { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-top: 1px solid var(--oc-border); font-size: 10px; color: var(--oc-muted); }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
   .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
@@ -761,18 +808,20 @@ filters.append(filterRow);
 
 const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
   { id: 'defined-projects', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
-  { id: 'projects', label: 'Projects', options: projectCatalog },
+  { id: 'projects', label: 'Projects', options: projectCatalog.filter((option) => isProjectScope(option.id)) },
+  { id: 'boards', label: 'Boards', options: projectCatalog.filter((option) => option.id.startsWith('board-')) },
+  { id: 'sprints', label: 'Active sprints', options: projectCatalog.filter((option) => option.id.startsWith('sprint-')) },
 ]);
 const updateProjectSelect = (): void => {
   projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });
 };
 
 const projectSelect = mountGroupedSelect(filterRow, {
-  label: 'Project',
+  label: 'Scope',
   value: projectFilter ?? 'all',
   options: projectSelectOptions(),
   searchable: true,
-  searchPlaceholder: 'Search projects',
+  searchPlaceholder: 'Search projects, boards, sprints',
   onChange: (id) => {
     if (id.startsWith('group:')) return;
     projectFilter = id === 'all' ? null : id;
@@ -807,6 +856,10 @@ const updatePeopleSelect = (): void => {
 let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let peopleSearchSeq = 0;
 
+function peopleProjectParam(): { project?: string } {
+  return projectFilter !== null && isProjectScope(projectFilter) ? { project: projectFilter } : {};
+}
+
 function schedulePeopleRemoteSearch(value: string): void {
   if (peopleSearchTimer) clearTimeout(peopleSearchTimer);
   const seq = ++peopleSearchSeq;
@@ -823,7 +876,7 @@ function schedulePeopleRemoteSearch(value: string): void {
     try {
       const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
         issueUrl,
-        ...(projectFilter !== null ? { project: projectFilter } : {}),
+        ...peopleProjectParam(),
         query: remoteQuery,
       });
       if (seq !== peopleSearchSeq) return;
@@ -870,7 +923,7 @@ const saveNameField = mountTextField(saveFieldWrap, {
   label: '',
   value: saveFilterName,
   placeholder: 'Name this view',
-  helper: 'Saves the current project, state, people and search.',
+  helper: 'Saves the current scope, state, people and search.',
   onChange: (value) => {
     saveFilterName = value;
     saveErrorLine.classList.add('oc-hidden');
@@ -995,11 +1048,15 @@ const loadProjectCatalog = async (): Promise<void> => {
   if (!issueUrl) return;
   projectServiceTried = true;
   try {
-    const answer = await serviceCall<{ projects: Array<{ key: string; name: string }> }>('/edit/projects', { issueUrl });
-    const incoming = projectOptionsFrom(answer.projects.map((project) => ({ id: project.key, key: project.key, name: project.name })));
+    const answer = await serviceCall<{ containers: Array<{ id: string; key: string | null; name: string; kind: string; parent?: { id: string; key: string | null; name: string } | null }> }>('/edit/containers', { issueUrl });
+    const incoming = scopeOptionsFrom(answer.containers);
     const merged = mergeProjectOptions(projectCatalog, incoming);
     const same = merged.length === projectCatalog.length
-      && merged.every((option, index) => option.id === projectCatalog[index]?.id && option.hint === projectCatalog[index]?.hint);
+      && merged.every((option, index) => (
+        option.id === projectCatalog[index]?.id
+        && option.label === projectCatalog[index]?.label
+        && option.hint === projectCatalog[index]?.hint
+      ));
     if (!same) {
       projectCatalog = merged;
       updateProjectSelect();
@@ -1017,7 +1074,7 @@ const loadPeopleCatalog = async (): Promise<void> => {
   try {
     const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
       issueUrl,
-      ...(projectFilter !== null ? { project: projectFilter } : {}),
+      ...peopleProjectParam(),
     });
     const currentSelected = peopleFilter.startsWith('user:')
       ? peopleCatalog.find((option) => option.id === peopleFilter) ?? null
@@ -1180,31 +1237,37 @@ const setActiveRow = (id: string | null): void => {
 
 const priorityText = (priority: string): string => `${priority.charAt(0).toUpperCase()}${priority.slice(1)}`;
 
-listBox.addEventListener('keydown', (event) => {
-  if (items.length === 0) return;
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
+const listKeys = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter']);
+
+const moveListActive = (key: string): boolean => {
+  if (items.length === 0) return false;
   const currentId = activeRowId ?? selected?.identifier ?? items[0]?.identifier ?? null;
   let index = items.findIndex((item) => item.identifier === currentId);
-  if (index < 0) index = 0;
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    index = Math.min(items.length - 1, index + 1);
-    setActiveRow(items[index]?.identifier ?? null);
-    return;
-  }
-  if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    index = Math.max(0, index - 1);
-    setActiveRow(items[index]?.identifier ?? null);
-    return;
-  }
-  if (event.key === 'Enter' && event.target === listBox) {
-    const item = items[index];
+  if (index < 0) index = key === 'End' ? items.length - 1 : 0;
+  if (key === 'ArrowDown') index = Math.min(items.length - 1, index + 1);
+  else if (key === 'ArrowUp') index = Math.max(0, index - 1);
+  else if (key === 'Home') index = 0;
+  else if (key === 'End') index = items.length - 1;
+  else return index >= 0;
+  setActiveRow(items[index]?.identifier ?? null);
+  return index >= 0;
+};
+
+listBox.addEventListener('keydown', (event) => {
+  if (items.length === 0) return;
+  if (!listKeys.has(event.key)) return;
+  if (event.key === 'Enter') {
+    if (event.target !== listBox) return;
+    const currentId = activeRowId ?? items[0]?.identifier ?? null;
+    const item = items.find((entry) => entry.identifier === currentId) ?? items[0];
     if (item) {
       event.preventDefault();
       void selectItem(item.identifier);
     }
+    return;
   }
+  event.preventDefault();
+  moveListActive(event.key);
 });
 
 const moreBox = el('div', 'oc-more oc-hidden');
@@ -1761,7 +1824,7 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
         try {
           const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
             issueUrl,
-            ...(projectFilter !== null ? { project: projectFilter } : {}),
+            ...peopleProjectParam(),
             query: remoteQuery,
           });
           const incoming = personOptionsFrom(answer.people);
@@ -1861,6 +1924,59 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
       await applyFieldUpdate(item, field, selectedIds, isComponents ? 'components' : 'fix versions');
     },
   });
+};
+
+const openStateMenu = async (item: GuestTrackerItem, anchor: HTMLElement): Promise<void> => {
+  if (!connected) return;
+  try {
+    const answer = await serviceCall<{
+      identifier: string;
+      transitions: Array<{ id: string; name: string; toId: string | null; toName: string; toCategory: string | null }>;
+    }>('/edit/transitions', { identifier: item.identifier, issueUrl: item.url });
+    const currentId = item.state?.id ?? null;
+    const seen = new Set<string>();
+    const options: ChoiceOption[] = [];
+    for (const transition of answer.transitions) {
+      if (currentId !== null && transition.toId === currentId) continue;
+      const key = transition.toId ?? transition.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({
+        id: transition.id,
+        label: transition.toName,
+        ...(transition.name !== transition.toName ? { hint: transition.name } : {}),
+      });
+    }
+    if (options.length === 0) {
+      await host.toast({ kind: 'info', message: 'No workflow transitions are available for this issue.' }).catch(() => {});
+      return;
+    }
+    openChoicePopover({
+      anchor,
+      placeholder: 'Search states',
+      emptyText: 'No transitions found',
+      options,
+      onPick: (option) => {
+        void (async () => {
+          try {
+            await serviceCall<{ identifier: string; transitioned: boolean }>('/edit/transition', {
+              identifier: item.identifier,
+              issueUrl: item.url,
+              transitionId: option.id,
+            });
+            previewCache.clear();
+            await host.toast({ kind: 'success', message: `Moved ${item.identifier} to ${option.label}` });
+            await read(false);
+            await selectItem(item.identifier);
+          } catch (error) {
+            await host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
+          }
+        })();
+      },
+    });
+  } catch (error) {
+    await host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
+  }
 };
 
 const fieldPencilButton = (label: string, onClick: (anchor: HTMLButtonElement) => void): HTMLButtonElement => {
@@ -2059,7 +2175,7 @@ const searchPeopleForMention = async (query: string): Promise<PersonOption[]> =>
   try {
     const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
       issueUrl,
-      ...(projectFilter !== null ? { project: projectFilter } : {}),
+      ...peopleProjectParam(),
       query: remoteQuery,
     });
     const incoming = personOptionsFrom(answer.people);
@@ -2141,8 +2257,161 @@ const showMentionMenu = (textarea: HTMLTextAreaElement, start: number, query: st
   }, 180);
 };
 
+const revokeAttachmentUrls = (): void => {
+  for (const url of attachmentObjectUrls) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore URLs created before the panel could release them.
+    }
+  }
+  attachmentObjectUrls = [];
+};
+
+const closeLightbox = (): void => {
+  if (lightboxCleanup) {
+    const cleanup = lightboxCleanup;
+    lightboxCleanup = null;
+    cleanup();
+  }
+};
+
+const openAttachmentLightbox = (src: string, attachment: AttachmentInfo, item: GuestTrackerItem): void => {
+  closeLightbox();
+  const overlay = el('div', 'oc-lightbox');
+  overlay.tabIndex = -1;
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', `Attachment preview: ${attachment.filename}`);
+  const image = document.createElement('img');
+  image.src = src;
+  image.alt = attachment.filename;
+  const bar = el('div', 'oc-lightbox-bar');
+  bar.append(el('span', 'oc-lightbox-name', attachment.filename));
+  const open = el('button', 'oc-lightbox-action', 'Open in Jira') as HTMLButtonElement;
+  open.type = 'button';
+  open.addEventListener('click', () => {
+    if (item.url) void host.openUrl(attachment.url);
+  });
+  const close = el('button', 'oc-lightbox-action', 'Close') as HTMLButtonElement;
+  close.type = 'button';
+  close.addEventListener('click', () => closeLightbox());
+  bar.append(open, close);
+  overlay.append(image, bar);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeLightbox();
+  });
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeLightbox();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  lightboxCleanup = () => {
+    document.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+  };
+  document.body.append(overlay);
+  overlay.focus();
+};
+
+const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+};
+
+const paintAttachmentRows = (
+  attachments: AttachmentInfo[],
+  body: HTMLElement,
+  item: GuestTrackerItem,
+  seq: number,
+): void => {
+  const imageBudget = { left: 12 };
+  for (const attachment of attachments) {
+    const row = el('div', 'oc-attachment-row');
+    const thumbWrap = el('div', 'oc-attachment-thumb-wrap');
+    const info = el('div', 'oc-attachment-info');
+    info.append(el('div', 'oc-attachment-name', attachment.filename));
+    const details = [attachment.mime, formatBytes(attachment.size)].filter((part) => part !== '').join(' · ');
+    info.append(el('div', 'oc-attachment-meta', details));
+    const open = el('button', 'oc-link-btn oc-attachment-open', 'Open in Jira') as HTMLButtonElement;
+    open.type = 'button';
+    open.addEventListener('click', () => void host.openUrl(attachment.url));
+    row.append(thumbWrap, info, open);
+    body.append(row);
+
+    const canPreview = isImageMime(attachment.mime) && attachment.size <= 4_000_000 && imageBudget.left > 0;
+    if (!canPreview) {
+      const ext = /\.([a-z0-9]{1,5})$/i.exec(attachment.filename)?.[1] ?? 'FILE';
+      thumbWrap.append(el('span', 'oc-attachment-file-tag', ext.toUpperCase()));
+      continue;
+    }
+    imageBudget.left -= 1;
+    const img = document.createElement('img');
+    img.className = 'oc-attachment-thumb';
+    img.alt = attachment.filename;
+    img.loading = 'lazy';
+    const showFallback = (): void => {
+      if (!thumbWrap.isConnected) return;
+      const ext = /\.([a-z0-9]{1,5})$/i.exec(attachment.filename)?.[1] ?? 'FILE';
+      thumbWrap.replaceChildren(el('span', 'oc-attachment-file-tag', ext.toUpperCase()));
+      thumbWrap.classList.remove('oc-clickable');
+    };
+    img.addEventListener('error', showFallback);
+    void serviceCall<{ id: string; mime: string; size: number; base64: string }>('/edit/attachment', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+      attachmentId: attachment.id,
+    }).then((payload) => {
+      if (seq !== attachmentSeq || !thumbWrap.isConnected) return;
+      const bytes = decodeBase64(payload.base64);
+      const blob = new Blob([bytes], { type: payload.mime || attachment.mime });
+      const objectUrl = URL.createObjectURL(blob);
+      attachmentObjectUrls.push(objectUrl);
+      img.src = objectUrl;
+      thumbWrap.replaceChildren(img);
+      thumbWrap.classList.add('oc-clickable');
+      thumbWrap.title = `Preview ${attachment.filename}`;
+      thumbWrap.addEventListener('click', () => openAttachmentLightbox(objectUrl, attachment, item));
+    }).catch(() => {
+      showFallback();
+    });
+  }
+};
+
+const loadAttachments = async (
+  item: GuestTrackerItem,
+  section: HTMLElement,
+  title: HTMLElement,
+  body: HTMLElement,
+  seq: number,
+): Promise<void> => {
+  if (!connected || !item.url) return;
+  try {
+    const answer = await serviceCall<{ identifier: string; attachments: AttachmentInfo[] }>('/edit/attachments', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+    });
+    if (seq !== attachmentSeq || !section.isConnected || selected?.identifier !== item.identifier) return;
+    if (answer.attachments.length === 0) return;
+    section.classList.remove('oc-hidden');
+    title.append(el('span', 'oc-section-count', String(answer.attachments.length)));
+    paintAttachmentRows(answer.attachments, body, item, seq);
+  } catch {
+    // Attachments need the editing token; leave the Markdown attachment links usable.
+  }
+};
+
 const paintDetail = (): void => {
   closeMentionMenu();
+  closeLightbox();
+  attachmentSeq += 1;
+  const detailSeq = attachmentSeq;
+  revokeAttachmentUrls();
   pencilEntries = [];
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
@@ -2172,7 +2441,15 @@ const paintDetail = (): void => {
     },
   });
   const keyWrap = el('div', 'oc-detail-key');
-  if (item.state?.name) keyWrap.append(statePill(item.state.category, item.state.name));
+  if (item.state?.name) {
+    const stateButton = el('button', 'oc-state-pill-button') as HTMLButtonElement;
+    stateButton.type = 'button';
+    stateButton.title = 'Change state';
+    stateButton.setAttribute('aria-label', `Change state (currently ${item.state.name})`);
+    stateButton.append(statePill(item.state.category, item.state.name), svgNode(CHEVRON_DOWN_ICON, 'oc-state-pill-chevron'));
+    stateButton.addEventListener('click', () => void openStateMenu(item, stateButton));
+    keyWrap.append(stateButton);
+  }
   keyWrap.append(el('span', 'oc-detail-key-code', item.identifier));
   top.append(keyWrap);
   const registerPencil = (field: EditableField, button: HTMLButtonElement): HTMLButtonElement => {
@@ -2286,6 +2563,12 @@ const paintDetail = (): void => {
     descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void openInlineEdit(item, 'description'))));
   }
   detailScroll.append(descriptionWrap);
+
+  const attachmentsSection = el('section', 'oc-detail-section oc-hidden');
+  const attachmentsTitle = el('h3', 'oc-detail-section-title', 'Attachments');
+  const attachmentsBody = el('div', 'oc-attachments');
+  attachmentsSection.append(attachmentsTitle, attachmentsBody);
+  detailScroll.append(attachmentsSection);
 
   const children = item.children ?? [];
   if (children.length > 0) {
@@ -2455,6 +2738,7 @@ const paintDetail = (): void => {
   });
   syncPencilVisibility();
   void ensureEditMeta(item);
+  void loadAttachments(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq);
 };
 
 const copyBranch = async (): Promise<void> => {
@@ -2626,6 +2910,354 @@ const selectItem = async (identifier: string): Promise<void> => {
   paintDetail();
   paintList();
 };
+
+type PaletteItem = { id: string; label: string; hint?: string; group: string; run: () => void };
+
+let paletteClose: (() => void) | null = null;
+
+const closeDetailPane = (): void => {
+  selected = null;
+  inlineEdit = null;
+  inlineError = null;
+  inlineSaving = false;
+  closeMentionMenu();
+  paintDetail();
+  paintList();
+  if (connected) listPane.classList.remove('oc-hidden');
+  listBox.focus();
+};
+
+const refreshIssues = (): void => {
+  previewCache.clear();
+  projectServiceTried = false;
+  peopleServiceTried = false;
+  if (selected) {
+    inlineMeta = null;
+    inlineMetaKey = null;
+    metaFailed.delete(selected.identifier);
+    void selectItem(selected.identifier);
+    return;
+  }
+  void reload();
+};
+
+const buildPaletteItems = (): PaletteItem[] => {
+  const entries: PaletteItem[] = [];
+  const push = (entry: PaletteItem): void => {
+    entries.push(entry);
+  };
+  const iconButtons = Array.from(quickActions.querySelectorAll<HTMLButtonElement>('button'));
+  if (connected) {
+    const refreshButton = iconButtons.find((button) => (button.getAttribute('aria-label') ?? button.title).toLowerCase().includes('refresh'));
+    push({
+      id: 'refresh',
+      label: 'Refresh issues',
+      hint: 'Reload the list',
+      group: 'Actions',
+      run: () => refreshButton ? refreshButton.click() : refreshIssues(),
+    });
+  }
+  for (const preset of PRESET_DEFS) {
+    push({
+      id: `preset:${preset.id}`,
+      label: preset.label,
+      hint: 'Quick filter',
+      group: 'Quick filters',
+      run: () => void applyPreset(preset.id),
+    });
+  }
+  if (currentFiltersActive()) {
+    push({
+      id: 'clear-filters',
+      label: 'Clear filters',
+      hint: 'Reset scope, state, people and search',
+      group: 'Actions',
+      run: () => clearAllFilters(),
+    });
+    if (!currentViewIsAlreadySaved()) {
+      push({
+        id: 'save-view',
+        label: 'Save view',
+        hint: 'Save the current filters',
+        group: 'Actions',
+        run: () => openSaveFilter(),
+      });
+    }
+  }
+  if (!selected) return entries;
+  const item = selected;
+  if (item.state?.name && connected) {
+    push({
+      id: 'change-state',
+      label: 'Change state',
+      hint: item.state.name,
+      group: 'Issue',
+      run: () => detailScroll.querySelector<HTMLButtonElement>('.oc-state-pill-button')?.click(),
+    });
+  }
+  const meta = selected && inlineMetaKey === selected.identifier ? inlineMeta : null;
+  const priorityLabel = meta?.priorityOptions.find((option) => option.id === meta.priority)?.name ?? '';
+  const fieldEntries: Array<{ field: EditableField; label: string; hint: string }> = [
+    { field: 'summary', label: 'Edit title', hint: 'Summary' },
+    { field: 'description', label: 'Edit description', hint: 'Markdown' },
+    { field: 'priority', label: 'Edit priority', hint: priorityLabel },
+    { field: 'assignee', label: 'Edit assignee', hint: meta?.assigneeLabel ?? '' },
+    { field: 'labels', label: 'Edit labels', hint: meta?.labels ?? '' },
+    { field: 'dueDate', label: 'Edit due date', hint: meta?.dueDate ?? '' },
+    { field: 'components', label: 'Edit components', hint: '' },
+    { field: 'fixVersions', label: 'Edit fix versions', hint: '' },
+    { field: 'storyPoints', label: 'Edit story points', hint: meta?.storyPoints?.value ?? '' },
+  ];
+  for (const entry of fieldEntries) {
+    const pencil = pencilEntries.find((candidate) => candidate.field === entry.field && !candidate.button.classList.contains('oc-hidden'));
+    if (!pencil || !connected) continue;
+    push({
+      id: `edit:${entry.field}`,
+      label: entry.label,
+      ...(entry.hint ? { hint: entry.hint } : {}),
+      group: 'Issue',
+      run: () => pencil.button.click(),
+    });
+  }
+  if (connected) {
+    push({
+      id: 'comment',
+      label: 'Add comment',
+      hint: 'Write below the thread',
+      group: 'Actions',
+      run: () => {
+        const textarea = detailScroll.querySelector<HTMLTextAreaElement>('.oc-comment-form textarea');
+        if (!textarea) return;
+        textarea.scrollIntoView?.({ block: 'nearest' });
+        textarea.focus();
+      },
+    });
+  }
+  push({
+    id: 'copy-link',
+    label: 'Copy issue link',
+    hint: item.identifier,
+    group: 'Actions',
+    run: () => void copyIssueLink(),
+  });
+  push({
+    id: 'copy-branch',
+    label: 'Copy branch name',
+    hint: branchHintFor(item),
+    group: 'Actions',
+    run: () => void copyBranch(),
+  });
+  if (connected) {
+    push({
+      id: 'start-work',
+      label: 'Start work',
+      hint: 'Create worktree and session',
+      group: 'Actions',
+      run: () => void startWork(),
+    });
+    push({
+      id: 'link-chat',
+      label: 'Link to chat',
+      hint: item.identifier,
+      group: 'Actions',
+      run: () => {
+        if (!connected || !selected) return;
+        void host.attach(chipOf(selected)).catch(() => {
+          if (selected) void host.compose({ text: selected.url, mode: 'append' });
+        });
+      },
+    });
+  }
+  push({
+    id: 'summarize',
+    label: 'Summarize issue to chat',
+    hint: item.identifier,
+    group: 'Actions',
+    run: () => void summarizeToChat(),
+  });
+  if (item.url) {
+    push({
+      id: 'open-jira',
+      label: 'Open in Jira',
+      hint: item.identifier,
+      group: 'Actions',
+      run: () => {
+        if (item.url) void host.openUrl(item.url);
+      },
+    });
+  }
+  push({
+    id: 'back',
+    label: 'Back to issue list',
+    hint: 'Escape',
+    group: 'Navigation',
+    run: () => closeDetailPane(),
+  });
+  return entries;
+};
+
+const openPalette = (): void => {
+  if (paletteClose) return;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const allItems = buildPaletteItems();
+  let visible = allItems;
+  let activeIndex = allItems.length > 0 ? 0 : -1;
+  const overlay = el('div', 'oc-palette-overlay');
+  const dialog = el('div', 'oc-palette');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Command palette');
+  const input = document.createElement('input');
+  input.className = 'oc-palette-input';
+  input.type = 'text';
+  input.placeholder = 'Type a command or quick filter';
+  input.setAttribute('aria-label', 'Search commands');
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  const list = el('div', 'oc-palette-list');
+  list.setAttribute('role', 'listbox');
+  const hint = el('div', 'oc-palette-hint');
+  hint.textContent = '↑↓ navigate · Enter run · Tab cycle · Esc close · / open';
+  dialog.append(input, list, hint);
+  overlay.append(dialog);
+
+  const close = (): void => {
+    if (paletteClose !== close) return;
+    paletteClose = null;
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    overlay.remove();
+    if (opener && opener.isConnected) opener.focus();
+  };
+
+  const paint = (): void => {
+    list.replaceChildren();
+    if (visible.length === 0) {
+      list.append(el('div', 'oc-palette-empty', 'No matching commands'));
+      activeIndex = -1;
+      return;
+    }
+    activeIndex = Math.max(0, Math.min(activeIndex, visible.length - 1));
+    let groupName: string | null = null;
+    visible.forEach((item, index) => {
+      if (item.group !== groupName) {
+        groupName = item.group;
+        list.append(el('div', 'oc-palette-group', item.group));
+      }
+      const row = el('button', 'oc-palette-row') as HTMLButtonElement;
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.dataset.active = index === activeIndex ? 'true' : 'false';
+      row.dataset.paletteIndex = String(index);
+      row.append(el('span', 'oc-palette-row-label', item.label));
+      if (item.hint) row.append(el('span', 'oc-palette-row-hint', item.hint));
+      row.addEventListener('pointerenter', () => {
+        if (activeIndex === index) return;
+        activeIndex = index;
+        for (const child of Array.from(list.querySelectorAll<HTMLElement>('.oc-palette-row'))) {
+          child.dataset.active = child.dataset.paletteIndex === String(index) ? 'true' : 'false';
+        }
+      });
+      row.addEventListener('click', () => runItem(item));
+      list.append(row);
+    });
+    const activeRow = list.querySelector<HTMLElement>(`.oc-palette-row[data-palette-index="${activeIndex}"]`);
+    activeRow?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const runItem = (item: PaletteItem): void => {
+    close();
+    item.run();
+  };
+
+  const onInput = (): void => {
+    visible = filterPaletteItems(allItems, input.value);
+    activeIndex = visible.length > 0 ? 0 : -1;
+    paint();
+  };
+
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      activeIndex = nextFocusedIndex(activeIndex, visible.length, event.key);
+      paint();
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      activeIndex = nextFocusedIndex(activeIndex, visible.length, event.shiftKey ? 'ArrowUp' : 'ArrowDown');
+      paint();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const item = visible[activeIndex];
+      if (item) runItem(item);
+    }
+  };
+
+  const onPointerDown = (event: Event): void => {
+    if (event.target instanceof Node && dialog.contains(event.target)) return;
+    close();
+  };
+
+  input.addEventListener('input', onInput);
+  overlay.addEventListener('keydown', onKey);
+  document.addEventListener('pointerdown', onPointerDown, true);
+  paletteClose = close;
+  document.body.append(overlay);
+  paint();
+  input.focus();
+};
+
+const isTypingTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName.toLowerCase();
+  if (tag === 'textarea' || tag === 'select') return true;
+  if (tag === 'input') {
+    const type = (target as HTMLInputElement).type.toLowerCase();
+    return type !== 'checkbox' && type !== 'radio' && type !== 'button';
+  }
+  return false;
+};
+
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.altKey) return;
+  if (paletteClose) return;
+  if (lightboxCleanup) return;
+  if (isTypingTarget(event.target)) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('.oc-sdk-popup, .oc-palette, .oc-filters')) return;
+
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    openPalette();
+    return;
+  }
+  if (event.key === 'Escape' && selected) {
+    event.preventDefault();
+    closeDetailPane();
+    return;
+  }
+  if (!selected && items.length > 0 && event.target !== listBox && listKeys.has(event.key)) {
+    if (event.key === 'Enter') {
+      const currentId = activeRowId ?? items[0]?.identifier ?? null;
+      const item = items.find((entry) => entry.identifier === currentId) ?? items[0];
+      if (item) {
+        event.preventDefault();
+        void selectItem(item.identifier);
+      }
+      return;
+    }
+    if (moveListActive(event.key)) event.preventDefault();
+  }
+});
 
 document.addEventListener('keydown', (event) => {
   if (event.altKey) return;

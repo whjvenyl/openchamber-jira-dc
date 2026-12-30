@@ -2905,7 +2905,7 @@ var createServiceServer = ({ token, tracker, editing }) => {
       }
       return;
     }
-    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects" || request.url === "/edit/people" || request.url === "/edit/labels" || request.url === "/edit/me")) {
+    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects" || request.url === "/edit/people" || request.url === "/edit/labels" || request.url === "/edit/me" || request.url === "/edit/attachments" || request.url === "/edit/attachment" || request.url === "/edit/containers" || request.url === "/edit/transitions" || request.url === "/edit/transition")) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);
@@ -2927,12 +2927,12 @@ var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Cen
 
 Jira Data Center:
 - Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, Summarize Jira issue to chat adds the issue description and newest comments to the composer, and Start session from Jira issue creates a worktree/branch and session with the issue attached.
-- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes. The Jira rail panel provides segmented quick filters with your own saved views (Save view stores the current project/state/people/search per account and renders it beside the built-in presets), recent searches, grouped token-searching project and person pickers (names and usernames match in any word order) plus a compact state filter, search that accepts a pasted issue key or Jira link, issue-key autocomplete, a natural-language JQL preview with Apply, rich issue rows (state glyph, assignee, age, priority, label tags), an issue preview with state pill, metadata, rendered Markdown description and comments, sub-issues, pencil editing (shown only for fields the issue editmeta allows) for title/description/priority/due date/story points inline and searchable pickers for assignee (Pinned Assigned to me / Unassigned, Recently used, then People), labels (with create), components and fix versions, a Leave a comment box with an @ mention picker and mention-chip draft preview that posts Jira [~username] mentions, rendered as mention chips in markdown bodies, and a pinned action bar (Start work, Link to chat, Summarize, branch-name copy, Open issue). Panel editing (including label suggestions, project and people catalogs) needs a Personal access token for editing saved in Settings → Extensions → Jira Data Center; the native tracker surfaces remain read-only for fields.
+- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes. The Jira rail panel provides segmented quick filters with your own saved views (Save view stores the current scope/state/people/search per account and renders it beside the built-in presets), recent searches, grouped token-searching scope (Defined filters, Projects, Boards, Active sprints) and person pickers (names and usernames match in any word order) plus a compact state filter, search that accepts a pasted issue key or Jira link, issue-key autocomplete, a natural-language JQL preview with Apply, rich issue rows (state glyph, assignee, age, priority, label tags), an issue preview with a clickable state pill opening available workflow transitions, metadata, rendered Markdown description and comments, sub-issues, attachment thumbnails with a lightbox for images and Open in Jira for all files, pencil editing (shown only for fields the issue editmeta allows) for title/description/priority/due date/story points inline and searchable pickers for assignee (Pinned Assigned to me / Unassigned, Recently used, then People), labels (with create), components and fix versions, a Leave a comment box with an @ mention picker and mention-chip draft preview that posts Jira [~username] mentions, rendered as mention chips in markdown bodies, keyboard navigation (Arrow/Home/End/Enter/Esc in the list and detail, / opens a command palette with actions and quick filters), and a pinned action bar (Start work, Link to chat, Summarize, branch-name copy, Open issue). Panel editing (including transitions, label suggestions, scope and people catalogs and attachment previews) needs a Personal access token for editing saved in Settings → Extensions → Jira Data Center; the native tracker surfaces remain read-only for fields.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.
-- State changes use the issue's available workflow transition to the target status. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
+- State changes use the issue's available workflow transition to the target status, from the panel state pill or the native tracker surfaces. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
 - A refused write marks the Jira account as needing attention on its card until a write succeeds or the account is reconnected.
-- The extension has no create/edit-issue or attachment API; use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
+- The extension has no create-issue or attachment-upload API; attachment previews are read-only. Use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
 - Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you. Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
@@ -2946,6 +2946,7 @@ var FIELD_CACHE_TTL_MS = 5 * 60 * 1000;
 var PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
 var MAX_RESPONSE_BYTES = 8000000;
 var REQUEST_TIMEOUT_MS = 15000;
+var MAX_ATTACHMENT_BYTES = 4000000;
 
 class EditingError extends Error {
   status;
@@ -3015,6 +3016,63 @@ var defaultRequester = (method, rawUrl, headers, body) => new Promise((resolve, 
   });
   if (body !== undefined)
     request.write(body);
+  request.end();
+});
+var defaultBinaryRequester = (rawUrl, headers) => new Promise((resolve, reject) => {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    reject(new EditingError("The Jira attachment URL is invalid.", 400, "BAD_JIRA_URL"));
+    return;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    reject(new EditingError("Jira requests must use http or https.", 400, "BAD_JIRA_URL"));
+    return;
+  }
+  let settled = false;
+  const fail = (error) => {
+    if (settled)
+      return;
+    settled = true;
+    reject(error);
+  };
+  const client = url.protocol === "https:" ? https2 : http2;
+  const request = client.request(url, {
+    method: "GET",
+    headers,
+    timeout: REQUEST_TIMEOUT_MS,
+    ...url.protocol === "https:" ? { ca: systemCa() } : {}
+  }, (response) => {
+    const status = response.statusCode ?? 0;
+    const contentType = typeof response.headers["content-type"] === "string" ? response.headers["content-type"] : null;
+    const chunks = [];
+    let size = 0;
+    response.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_ATTACHMENT_BYTES) {
+        response.destroy();
+        fail(new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on("end", () => {
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, body: Buffer.concat(chunks), contentType });
+    });
+    response.on("error", () => fail(new EditingError("Jira closed the connection.", 502, "JIRA_UNREACHABLE")));
+  });
+  request.on("timeout", () => {
+    request.destroy();
+    fail(new EditingError("Jira did not answer in time.", 504, "JIRA_TIMEOUT"));
+  });
+  request.on("error", (error) => {
+    const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+    fail(new EditingError(`Jira could not be reached${detail}.`, 502, "JIRA_UNREACHABLE"));
+  });
   request.end();
 });
 var instanceFromIssueUrl = (issueUrl) => {
@@ -3126,12 +3184,13 @@ var parseLabels = (value) => {
   }
   return labels;
 };
-var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
+var createJiraEditing = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }) => {
   const fieldCache = new Map;
   const projectCache = new Map;
   const peopleCache = new Map;
   const labelCache = new Map;
   const meCache = new Map;
+  const containerCache = new Map;
   const readToken = async () => {
     let settings = {};
     try {
@@ -3601,6 +3660,249 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
     meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { user };
   };
+  const attachments = async (input) => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      query: { fields: "attachment" }
+    });
+    const fields = isRecord(payload) && isRecord(payload.fields) ? payload.fields : {};
+    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
+    const base = new URL(server.endsWith("/") ? server : `${server}/`);
+    const list = [];
+    for (const raw of rawList) {
+      if (!isRecord(raw))
+        continue;
+      const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+      const id = rawId?.trim() ?? "";
+      const filename = textOf(raw.filename)?.trim() ?? "";
+      const content = textOf(raw.content);
+      if (!/^\d+$/.test(id) || filename === "" || !content)
+        continue;
+      let url;
+      try {
+        url = new URL(content, base);
+      } catch {
+        continue;
+      }
+      if (url.protocol !== "https:" && url.protocol !== "http:" || url.origin !== base.origin)
+        continue;
+      const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
+      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
+      list.push({
+        id: truncate(id, 64),
+        filename: truncate(filename, 256),
+        mime: truncate(textOf(raw.mimeType)?.trim() || "application/octet-stream", 128),
+        size,
+        url: truncate(url.href, 2048)
+      });
+      if (list.length >= 100)
+        break;
+    }
+    return { identifier: key, attachments: list };
+  };
+  const attachment = async (input) => {
+    parseTarget(input);
+    const rawId = isRecord(input) ? input.attachmentId ?? input.id : null;
+    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
+    if (!/^\d+$/.test(id))
+      throw new EditingError("A valid attachment id is required.", 400, "INVALID");
+    const token = await readToken();
+    const listed = await attachments(input);
+    const found = listed.attachments.find((entry) => entry.id === id);
+    if (!found)
+      throw new EditingError("That attachment is not on this issue.", 404, "NOT_FOUND");
+    if (found.size > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    const downloaded = await binaryRequest(found.url, {
+      accept: found.mime,
+      authorization: `Bearer ${token}`
+    });
+    if (downloaded.status === 401 || downloaded.status === 403) {
+      throw new EditingError("Jira refused the editing token while loading the attachment. Check the Personal access token for editing.", downloaded.status, "EDIT_AUTH_FAILED");
+    }
+    if (downloaded.status === 404)
+      throw new EditingError("The attachment is no longer available in Jira.", 404, "NOT_FOUND");
+    if (downloaded.status < 200 || downloaded.status >= 300) {
+      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, "JIRA_REJECTED");
+    }
+    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    return {
+      id,
+      mime: found.mime,
+      size: found.size || downloaded.body.length,
+      base64: downloaded.body.toString("base64")
+    };
+  };
+  const containers = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const cached = containerCache.get(server);
+    if (cached && cached.expiresAt > Date.now())
+      return { containers: cached.containers };
+    const token = await readToken();
+    const projectList = (await projects({ issueUrl })).projects;
+    const result = projectList.map((project) => ({
+      id: project.key,
+      key: project.key,
+      name: project.name,
+      kind: "project"
+    }));
+    const boards = [];
+    for (let startAt = 0;startAt < 100 && boards.length < 100; startAt += 50) {
+      let payload;
+      try {
+        payload = await api(server, token, "GET", "/rest/agile/1.0/board", {
+          query: { startAt: String(startAt), maxResults: "50" }
+        });
+      } catch {
+        break;
+      }
+      if (!isRecord(payload) || !Array.isArray(payload.values))
+        break;
+      for (const raw of payload.values) {
+        if (!isRecord(raw))
+          continue;
+        const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+        const id = rawId?.trim() ?? "";
+        const name = textOf(raw.name)?.trim() ?? "";
+        if (!/^\d+$/.test(id) || name === "")
+          continue;
+        const location = isRecord(raw.location) ? raw.location : null;
+        boards.push({
+          id,
+          name: truncate(name, 256),
+          type: textOf(raw.type)?.trim() ?? "",
+          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
+          projectName: location ? textOf(location.projectName)?.trim() ?? null : null
+        });
+        if (boards.length >= 100)
+          break;
+      }
+      if (payload.values.length < 50 || payload.isLast === true)
+        break;
+    }
+    for (const board of boards) {
+      const parent = board.projectKey !== null || board.projectName !== null ? {
+        id: board.projectKey ?? board.name,
+        key: board.projectKey,
+        name: board.projectName ?? board.projectKey ?? board.name
+      } : null;
+      result.push({
+        id: `board-${board.id}`,
+        key: null,
+        name: board.name,
+        kind: "board",
+        ...parent ? { parent } : {}
+      });
+    }
+    const scrumBoards = boards.filter((board) => board.type !== "simple" && board.type !== "kanban").slice(0, 25);
+    const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
+      try {
+        const payload = await api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
+          query: { state: "active", maxResults: "50" }
+        });
+        if (!isRecord(payload) || !Array.isArray(payload.values))
+          return [];
+        const sprints = [];
+        for (const raw of payload.values) {
+          if (!isRecord(raw))
+            continue;
+          const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+          const id = rawId?.trim() ?? "";
+          const name = textOf(raw.name)?.trim() ?? "";
+          if (!/^\d+$/.test(id) || name === "")
+            continue;
+          sprints.push({ id, name: truncate(name, 256) });
+          if (sprints.length >= 50)
+            break;
+        }
+        return sprints;
+      } catch {
+        return [];
+      }
+    }));
+    for (let index = 0;index < scrumBoards.length; index += 1) {
+      const board = scrumBoards[index];
+      if (!board)
+        continue;
+      for (const sprint of sprintLists[index] ?? []) {
+        if (result.length >= 300)
+          break;
+        result.push({
+          id: `sprint-${sprint.id}`,
+          key: null,
+          name: sprint.name,
+          kind: "sprint",
+          parent: { id: `board-${board.id}`, key: null, name: board.name }
+        });
+      }
+    }
+    if (result.length > 300)
+      result.length = 300;
+    containerCache.set(server, { containers: result, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { containers: result };
+  };
+  const transitions = async (input) => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
+      query: { expand: "transitions.fields" }
+    });
+    const raw = isRecord(payload) && Array.isArray(payload.transitions) ? payload.transitions : [];
+    const seen = new Set;
+    const list = [];
+    for (const entry of raw) {
+      if (!isRecord(entry))
+        continue;
+      const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim();
+      if (!/^\d+$/.test(id) || seen.has(id))
+        continue;
+      seen.add(id);
+      const to = isRecord(entry.to) ? entry.to : null;
+      const toId = to && (textOf(to.id) ?? (to.id === undefined || to.id === null ? null : String(to.id)));
+      const toName = (to ? textOf(to.name) : null) ?? textOf(entry.name) ?? id;
+      const name = textOf(entry.name) ?? toName;
+      list.push({
+        id,
+        name: truncate(name, 256),
+        toId: toId ? truncate(toId, 128) : null,
+        toName: truncate(toName, 256),
+        toCategory: to ? mapStatusCategory(to.statusCategory) : null
+      });
+      if (list.length >= 100)
+        break;
+    }
+    return { identifier: key, transitions: list };
+  };
+  const transition = async (input) => {
+    const { key, server } = parseTarget(input);
+    const rawId = isRecord(input) ? input.transitionId : null;
+    const transitionId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
+    if (!/^\d+$/.test(transitionId))
+      throw new EditingError("A valid transition id is required.", 400, "INVALID");
+    const token = await readToken();
+    const catalog = await loadFieldCatalog(server, token);
+    try {
+      await api(server, token, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
+        body: { transition: { id: transitionId } }
+      });
+    } catch (error) {
+      if (error instanceof EditingError && error.code === "JIRA_REJECTED") {
+        const detail = error.message.replace(/^Jira answered \d+: /, "");
+        const customIds = error.fields.filter(isCustomFieldId);
+        const explained = customIds.length > 0 && catalog.names.size > 0 ? explainFieldErrors(detail, customIds, catalog.names) : detail;
+        throw new EditingError(`Jira rejected the transition: ${explained}`, error.status, error.code);
+      }
+      throw error;
+    }
+    return { identifier: key, transitioned: true };
+  };
   const comment = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -3655,6 +3957,26 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
         if (path === "/edit/me") {
           const input = JSON.parse(rawBody);
           return { status: 200, body: { ok: true, data: await me(input) } };
+        }
+        if (path === "/edit/attachments") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await attachments(input) } };
+        }
+        if (path === "/edit/attachment") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await attachment(input) } };
+        }
+        if (path === "/edit/containers") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await containers(input) } };
+        }
+        if (path === "/edit/transitions") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await transitions(input) } };
+        }
+        if (path === "/edit/transition") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await transition(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: "Unknown Jira edit route.", code: "NOT_FOUND" } } };
       } catch (error) {

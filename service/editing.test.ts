@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { createJiraEditing, type JiraJsonRequester, type JiraJsonResult } from './editing.ts';
+import { createJiraEditing, type JiraBinaryRequester, type JiraJsonRequester, type JiraJsonResult } from './editing.ts';
 
 const issueUrl = 'https://jira.example.com/jira/browse/PROJ-1';
 const fieldCatalog = [
@@ -33,6 +33,11 @@ const issue = {
     fixVersions: [{ id: 'v1', name: '1.0' }],
     project: { key: 'PROJ', name: 'Project One' },
     customfield_10002: 5,
+    attachment: [
+      { id: '9', filename: 'diagram.png', mimeType: 'image/png', size: 4, content: 'https://jira.example.com/jira/secure/attachment/9/diagram.png' },
+      { id: '10', filename: 'big.png', mimeType: 'image/png', size: 9_000_000, content: 'https://jira.example.com/jira/secure/attachment/10/big.png' },
+      { id: '11', filename: 'evil.png', mimeType: 'image/png', size: 10, content: 'https://evil.example.com/steal' },
+    ],
   },
 };
 
@@ -40,6 +45,11 @@ const json = (body: unknown, status = 200): JiraJsonResult => ({ status, body: s
 
 const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editmeta?: unknown } = {}) => {
   const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string }> = [];
+  const binaryCalls: Array<{ url: string; headers: Record<string, string> }> = [];
+  const binaryRequest: JiraBinaryRequester = async (url, headers) => {
+    binaryCalls.push({ url, headers });
+    return { status: 200, body: Buffer.from([1, 2, 3, 4]), contentType: 'image/png' };
+  };
   const request: JiraJsonRequester = async (method, url, headers, body) => {
     calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
     const path = new URL(url).pathname;
@@ -47,6 +57,18 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editme
     if (method === 'GET' && path.endsWith('/rest/api/2/myself')) return json({ name: 'arivera', displayName: 'Rivera Alex' });
     if (method === 'GET' && path.endsWith('/rest/api/2/project')) {
       return json([{ id: '10001', key: 'PROJ', name: 'Project One' }, { id: '10002', key: 'ENG', name: 'Engineering' }, { key: '' }]);
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/board')) {
+      return json({
+        values: [
+          { id: 11, name: 'Orbit Scrum', type: 'scrum', location: { projectKey: 'PROJ', projectName: 'Project One' } },
+          { id: 12, name: 'Orbit Kanban', type: 'kanban', location: { projectKey: 'PROJ', projectName: 'Project One' } },
+        ],
+        isLast: true,
+      });
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11/sprint')) {
+      return json({ values: [{ id: 501, name: 'Sprint 1' }] });
     }
     if (method === 'GET' && path.endsWith('/rest/api/2/user/assignable/search')) {
       const username = new URL(url).searchParams.get('username') ?? '';
@@ -73,6 +95,17 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editme
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
       return json(options.updateBody ?? {}, options.updateStatus ?? 204);
     }
+    if (method === 'GET' && path.endsWith('/issue/PROJ-1/transitions')) {
+      return json({
+        transitions: [
+          { id: '31', name: 'Start progress', to: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate', name: 'In Progress' } } },
+          { id: '41', name: 'Resolve', to: { id: '5', name: 'Done', statusCategory: { key: 'done', name: 'Done' } } },
+        ],
+      });
+    }
+    if (method === 'POST' && path.endsWith('/issue/PROJ-1/transitions')) {
+      return json(options.updateBody ?? {}, options.updateStatus ?? 204);
+    }
     if (method === 'POST' && path.endsWith('/issue/PROJ-1/comment')) {
       return json(options.updateBody ?? { id: '10001' }, options.updateStatus ?? 201);
     }
@@ -81,8 +114,9 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editme
   const editing = createJiraEditing({
     readSettings: async () => ({ 'editing-token': 'tok' }),
     request,
+    binaryRequest,
   });
-  return { calls, editing };
+  return { calls, binaryCalls, editing };
 };
 
 describe('Jira panel editing service', () => {
@@ -307,6 +341,73 @@ describe('Jira panel editing service', () => {
     const second = await editing.handle('/edit/me', JSON.stringify({ issueUrl }));
     expect(second.status).toBe(200);
     expect(calls.filter((call) => call.url.endsWith('/rest/api/2/myself'))).toHaveLength(1);
+  });
+
+  test('lists issue attachments and downloads images on the Jira origin only', async () => {
+    const { binaryCalls, editing } = fakeJira();
+    const listed = await editing.handle('/edit/attachments', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(listed).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PROJ-1', attachments: [
+        { id: '9', filename: 'diagram.png', mime: 'image/png', size: 4, url: 'https://jira.example.com/jira/secure/attachment/9/diagram.png' },
+        { id: '10', filename: 'big.png', mime: 'image/png', size: 9_000_000, url: 'https://jira.example.com/jira/secure/attachment/10/big.png' },
+      ] } },
+    });
+    const downloaded = await editing.handle('/edit/attachment', JSON.stringify({ identifier: 'PROJ-1', issueUrl, attachmentId: '9' }));
+    expect(downloaded).toEqual({
+      status: 200,
+      body: { ok: true, data: { id: '9', mime: 'image/png', size: 4, base64: Buffer.from([1, 2, 3, 4]).toString('base64') } },
+    });
+    expect(binaryCalls).toEqual([{
+      url: 'https://jira.example.com/jira/secure/attachment/9/diagram.png',
+      headers: { accept: 'image/png', authorization: 'Bearer tok' },
+    }]);
+    const tooBig = await editing.handle('/edit/attachment', JSON.stringify({ identifier: 'PROJ-1', issueUrl, attachmentId: '10' }));
+    expect(tooBig.status).toBe(413);
+    expect(tooBig.body).toMatchObject({ ok: false, error: { code: 'ATTACHMENT_TOO_LARGE' } });
+    const notOnIssue = await editing.handle('/edit/attachment', JSON.stringify({ identifier: 'PROJ-1', issueUrl, attachmentId: '11' }));
+    expect(notOnIssue.status).toBe(404);
+    expect(binaryCalls).toHaveLength(1);
+  });
+
+  test('lists projects, boards and active sprints as scopes', async () => {
+    const { editing } = fakeJira();
+    const listed = await editing.handle('/edit/containers', JSON.stringify({ issueUrl }));
+    expect(listed).toEqual({
+      status: 200,
+      body: { ok: true, data: { containers: [
+        { id: 'ENG', key: 'ENG', name: 'Engineering', kind: 'project' },
+        { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
+        { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' } },
+        { id: 'board-12', key: null, name: 'Orbit Kanban', kind: 'board', parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' } },
+        { id: 'sprint-501', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
+      ] } },
+    });
+  });
+
+  test('lists workflow transitions and performs a state transition', async () => {
+    const { calls, editing } = fakeJira();
+    const listed = await editing.handle('/edit/transitions', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(listed).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PROJ-1', transitions: [
+        { id: '31', name: 'Start progress', toId: '3', toName: 'In Progress', toCategory: 'in-progress' },
+        { id: '41', name: 'Resolve', toId: '5', toName: 'Done', toCategory: 'done' },
+      ] } },
+    });
+    const moved = await editing.handle('/edit/transition', JSON.stringify({ identifier: 'PROJ-1', issueUrl, transitionId: '31' }));
+    expect(moved).toEqual({ status: 200, body: { ok: true, data: { identifier: 'PROJ-1', transitioned: true } } });
+    const post = calls.find((call) => call.method === 'POST' && call.url.endsWith('/transitions'));
+    expect(JSON.parse(post?.body ?? '{}')).toEqual({ transition: { id: '31' } });
+    const invalid = await editing.handle('/edit/transition', JSON.stringify({ identifier: 'PROJ-1', issueUrl, transitionId: 'next' }));
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+
+    const refused = fakeJira({ updateStatus: 400, updateBody: { errorMessages: [], errors: { customfield_10002: 'required' } } });
+    const rejected = await refused.editing.handle('/edit/transition', JSON.stringify({ identifier: 'PROJ-1', issueUrl, transitionId: '41' }));
+    expect(rejected.status).toBe(400);
+    expect(rejected.body).toMatchObject({ ok: false, error: { code: 'JIRA_REJECTED' } });
+    expect((rejected.body as { error: { message: string } }).error.message).toContain('Story Points (customfield_10002): required');
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

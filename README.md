@@ -53,6 +53,11 @@ Multiple account/server pairs can be connected and switched.
 - **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
   links. Search matches Jira text (summary, description, comments) and issue
   keys.
+- **Natural-language search**: phrases like `my open bugs in ENG this sprint`
+  in the board/picker search field map to JQL filters (assignee, status,
+  issue type, open sprint, uppercase project keys); plain text stays text
+  search. The structured filters remain additive with state, people, priority,
+  saved filter and group scopes.
 - **Epic Link**: company-managed Epic Link issues resolve to their parent epic
   and an epic lists its Epic Link children alongside subtasks, with progress.
 - **Attachments**: wiki attachment and image references become clickable

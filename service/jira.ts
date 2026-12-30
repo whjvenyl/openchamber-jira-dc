@@ -177,6 +177,68 @@ const peopleCondition = (people: JiraListFilters['people']): string | null => {
   }
 };
 
+const JQL_KEYWORDS = new Set(['AND', 'OR', 'NOT', 'IN', 'IS', 'EMPTY', 'ORDER', 'BY', 'ASC', 'DESC']);
+
+export type NaturalJql = {
+  conditions: string[];
+  /** True when the query looks like a natural-language filter rather than text search. */
+  matched: boolean;
+};
+
+/**
+ * Translate a natural-language query such as "my open bugs in ENG this sprint"
+ * into JQL conditions. A bare word or two stays text search; a query needs a
+ * person/project/sprint anchor or at least three cues to become structured.
+ */
+export const parseNaturalJql = (query: string): NaturalJql => {
+  const trimmed = query.trim();
+  if (trimmed === '' || isIssueKey(trimmed)) return { conditions: [], matched: false };
+  const lower = trimmed.toLowerCase();
+  const conditions: string[] = [];
+  let anchor = false;
+
+  const hasPerson = /\bmy\b|\bme\b|\bmine\b|\bassigned\s+to\s+me\b/.test(lower);
+  if (hasPerson) {
+    conditions.push('assignee = currentUser()');
+    anchor = true;
+  }
+
+  if (/\bopen\b|\bunresolved\b/.test(lower)) conditions.push('statusCategory != Done');
+  if (/\b(done|closed|resolved)\b/.test(lower)) conditions.push('statusCategory = Done');
+  if (/\bto\s+do\b|\btodo\b/.test(lower)) conditions.push('statusCategory = "To Do"');
+  if (/\bin\s+progress\b/.test(lower)) conditions.push('statusCategory = "In Progress"');
+
+  if (/\bbugs?\b/.test(lower)) conditions.push('issuetype = Bug');
+  else if (/\btasks?\b/.test(lower)) conditions.push('issuetype = Task');
+  else if (/\bstor(?:y|ies)\b(?!\s+points?)/.test(lower)) conditions.push('issuetype = Story');
+  else if (/\bepics?\b/.test(lower)) conditions.push('issuetype = Epic');
+
+  if (/\b(?:this|current|open)\s+sprint\b|\bsprint\b/.test(lower)) {
+    conditions.push('sprint in openSprints()');
+    if (/\b(this|current)\s+sprint\b/.test(lower)) anchor = true;
+  }
+
+  const ignore = new Set<string>();
+  for (const match of trimmed.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? []) {
+    const prefix = match.split('-')[0];
+    if (prefix) ignore.add(prefix.toUpperCase());
+  }
+  const projects: string[] = [];
+  for (const match of trimmed.match(/\b[A-Z][A-Z0-9]{1,9}\b/g) ?? []) {
+    if (JQL_KEYWORDS.has(match) || ignore.has(match) || projects.includes(match)) continue;
+    if (!PROJECT_KEY.test(match)) continue;
+    projects.push(match);
+  }
+  for (const project of projects) {
+    conditions.push(`project = "${escapeJqlString(project)}"`);
+    anchor = true;
+  }
+
+  const unique = [...new Set(conditions)];
+  const matched = unique.length > 0 && (anchor || unique.length >= 3);
+  return { conditions: unique, matched };
+};
+
 /** Build the JQL for a board or picker read. An empty jql means no issue can match. */
 export const buildJql = (input: JiraListFilters, priorityNames: readonly string[]): { jql: string; matchesNothing: boolean } => {
   if (!['any', 'me', 'created'].includes(input.people)) throw new Error(`unknown people filter "${String(input.people)}"`);
@@ -217,10 +279,20 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
 
   const query = input.query?.trim() ?? '';
   if (query !== '') {
-    const escaped = escapeJqlString(query);
-    conditions.push(isIssueKey(query)
-      ? `(key = "${escaped}" OR text ~ "${escaped}")`
-      : `(text ~ "${escaped}" OR key = "${escaped}")`);
+    if (isIssueKey(query)) {
+      const escaped = escapeJqlString(query);
+      conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
+    } else {
+      const natural = parseNaturalJql(query);
+      if (natural.matched) {
+        for (const condition of natural.conditions) {
+          if (!conditions.includes(condition)) conditions.push(condition);
+        }
+      } else {
+        const escaped = escapeJqlString(query);
+        conditions.push(`(text ~ "${escaped}" OR key = "${escaped}")`);
+      }
+    }
   }
   return {
     jql: `${conditions.length > 0 ? conditions.join(' AND ') : ''}${conditions.length > 0 ? ' ' : ''}ORDER BY updated DESC`,

@@ -520,6 +520,62 @@ var peopleCondition = (people) => {
       return "assignee = currentUser()";
   }
 };
+var JQL_KEYWORDS = new Set(["AND", "OR", "NOT", "IN", "IS", "EMPTY", "ORDER", "BY", "ASC", "DESC"]);
+var parseNaturalJql = (query) => {
+  const trimmed = query.trim();
+  if (trimmed === "" || isIssueKey(trimmed))
+    return { conditions: [], matched: false };
+  const lower = trimmed.toLowerCase();
+  const conditions = [];
+  let anchor = false;
+  const hasPerson = /\bmy\b|\bme\b|\bmine\b|\bassigned\s+to\s+me\b/.test(lower);
+  if (hasPerson) {
+    conditions.push("assignee = currentUser()");
+    anchor = true;
+  }
+  if (/\bopen\b|\bunresolved\b/.test(lower))
+    conditions.push("statusCategory != Done");
+  if (/\b(done|closed|resolved)\b/.test(lower))
+    conditions.push("statusCategory = Done");
+  if (/\bto\s+do\b|\btodo\b/.test(lower))
+    conditions.push('statusCategory = "To Do"');
+  if (/\bin\s+progress\b/.test(lower))
+    conditions.push('statusCategory = "In Progress"');
+  if (/\bbugs?\b/.test(lower))
+    conditions.push("issuetype = Bug");
+  else if (/\btasks?\b/.test(lower))
+    conditions.push("issuetype = Task");
+  else if (/\bstor(?:y|ies)\b(?!\s+points?)/.test(lower))
+    conditions.push("issuetype = Story");
+  else if (/\bepics?\b/.test(lower))
+    conditions.push("issuetype = Epic");
+  if (/\b(?:this|current|open)\s+sprint\b|\bsprint\b/.test(lower)) {
+    conditions.push("sprint in openSprints()");
+    if (/\b(this|current)\s+sprint\b/.test(lower))
+      anchor = true;
+  }
+  const ignore = new Set;
+  for (const match of trimmed.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? []) {
+    const prefix = match.split("-")[0];
+    if (prefix)
+      ignore.add(prefix.toUpperCase());
+  }
+  const projects = [];
+  for (const match of trimmed.match(/\b[A-Z][A-Z0-9]{1,9}\b/g) ?? []) {
+    if (JQL_KEYWORDS.has(match) || ignore.has(match) || projects.includes(match))
+      continue;
+    if (!PROJECT_KEY.test(match))
+      continue;
+    projects.push(match);
+  }
+  for (const project of projects) {
+    conditions.push(`project = "${escapeJqlString(project)}"`);
+    anchor = true;
+  }
+  const unique = [...new Set(conditions)];
+  const matched = unique.length > 0 && (anchor || unique.length >= 3);
+  return { conditions: unique, matched };
+};
 var buildJql = (input, priorityNames) => {
   if (!["any", "me", "created"].includes(input.people))
     throw new Error(`unknown people filter "${String(input.people)}"`);
@@ -563,8 +619,21 @@ var buildJql = (input, priorityNames) => {
   }
   const query = input.query?.trim() ?? "";
   if (query !== "") {
-    const escaped = escapeJqlString(query);
-    conditions.push(isIssueKey(query) ? `(key = "${escaped}" OR text ~ "${escaped}")` : `(text ~ "${escaped}" OR key = "${escaped}")`);
+    if (isIssueKey(query)) {
+      const escaped = escapeJqlString(query);
+      conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
+    } else {
+      const natural = parseNaturalJql(query);
+      if (natural.matched) {
+        for (const condition of natural.conditions) {
+          if (!conditions.includes(condition))
+            conditions.push(condition);
+        }
+      } else {
+        const escaped = escapeJqlString(query);
+        conditions.push(`(text ~ "${escaped}" OR key = "${escaped}")`);
+      }
+    }
   }
   return {
     jql: `${conditions.length > 0 ? conditions.join(" AND ") : ""}${conditions.length > 0 ? " " : ""}ORDER BY updated DESC`,
@@ -2350,7 +2419,7 @@ var createServiceServer = ({ token, tracker }) => {
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, and Summarize Jira issue to chat adds the issue description and newest comments to the composer.
+- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, open/done, bug/task/story/epic, sprint, uppercase project keys); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, and Summarize Jira issue to chat adds the issue description and newest comments to the composer.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.

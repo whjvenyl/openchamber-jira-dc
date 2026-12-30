@@ -9,6 +9,7 @@ import {
   mapStatusCategory,
   normalizeIssueKey,
   normalizeProjectKey,
+  parseNaturalJql,
   priorityFilterNames,
   refusalMessage,
 } from './jira.ts';
@@ -59,6 +60,29 @@ describe('Jira Data Center helpers', () => {
     expect(buildJql({ state: 'all', people: 'me', priority: 'urgent', containerId: null }, ['High']).matchesNothing).toBe(true);
     expect(buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, query: 'PROJ-7' }, []).jql)
       .toContain('key = "PROJ-7"');
+    const natural = buildJql({
+      state: 'all', people: 'any', priority: 'all', containerId: null,
+      query: 'my open bugs in ENG this sprint',
+    }, []).jql;
+    expect(natural).toContain('assignee = currentUser()');
+    expect(natural).toContain('statusCategory != Done');
+    expect(natural).toContain('issuetype = Bug');
+    expect(natural).toContain('sprint in openSprints()');
+    expect(natural).toContain('project = "ENG"');
+    expect(natural).not.toContain('text ~');
+    expect(parseNaturalJql('open redirect vulnerability')).toEqual({ conditions: ['statusCategory != Done'], matched: false });
+    expect(parseNaturalJql('open bug in login')).toEqual({
+      conditions: ['statusCategory != Done', 'issuetype = Bug'],
+      matched: false,
+    });
+    expect(buildJql({
+      state: 'all', people: 'any', priority: 'all', containerId: null, query: 'open bug in login',
+    }, []).jql).toContain('text ~ "open bug in login"');
+    expect(parseNaturalJql('my open issues').matched).toBe(true);
+    expect(parseNaturalJql('PROJ-123').matched).toBe(false);
+    expect(parseNaturalJql('done tasks in PROJ').conditions).toEqual([
+      'statusCategory = Done', 'issuetype = Task', 'project = "PROJ"',
+    ]);
     expect(() => buildJql({ state: 'bogus', people: 'any', priority: 'all', containerId: null }, [])).toThrow('unknown state filter');
     expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: 'bad key' }, [])).toThrow('not a Jira project key');
     expect(buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: '10001' }, []).jql)

@@ -1,5 +1,5 @@
-import { explainFieldErrors, isCustomFieldId } from '../fields.ts';
-import { isRecord, mapStatusCategory, textOf, truncate } from '../jira.ts';
+import { explainFieldErrors, isCustomFieldId } from '../jira/fields.ts';
+import { isRecord, mapStatusCategory, textOf, truncate } from '../jira/rules.ts';
 import {
   EDIT_ROUTES,
   type EditTransition,

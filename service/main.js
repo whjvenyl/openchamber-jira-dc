@@ -361,10 +361,8 @@ var TRACKER_PROVIDER_HEALTH_REASON_MAX = 256;
 // node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
-// service/jira.ts
-var truncate = (value, max) => value.length <= max ? value : value.slice(0, max);
-var textOf = (value) => typeof value === "string" && value !== "" ? value : null;
-var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+// src/shared/jql.ts
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var normalize = (value) => value.trim().toLowerCase().replace(/\s+/g, " ");
 var STATUS_CATEGORIES = {
   new: "todo",
@@ -454,88 +452,6 @@ var normalizeProjectKey = (value) => {
     return null;
   const key = value.trim().toUpperCase();
   return isProjectKey(key) ? key : null;
-};
-var parseProjectKeyList = (value) => {
-  if (typeof value !== "string" || value.trim() === "")
-    return [];
-  const seen = new Set;
-  const keys = [];
-  for (const token of value.split(/[\s,;]+/)) {
-    const key = normalizeProjectKey(token);
-    if (!key || seen.has(key))
-      continue;
-    seen.add(key);
-    keys.push(key);
-    if (keys.length >= 100)
-      break;
-  }
-  return keys;
-};
-var failureCode = (status) => {
-  if (status === 401)
-    return "JIRA_UNAUTHORIZED";
-  if (status === 403)
-    return "JIRA_FORBIDDEN";
-  if (status === 404)
-    return "JIRA_NOT_FOUND";
-  if (status === 409)
-    return "JIRA_CONFLICT";
-  if (status === 429)
-    return "JIRA_RATE_LIMITED";
-  if (status >= 500)
-    return "JIRA_UPSTREAM";
-  return "JIRA_REJECTED";
-};
-var sentence = (detail) => {
-  const text = detail.trim();
-  if (text === "")
-    return "";
-  return /[.!?]$/.test(text) ? text : `${text}.`;
-};
-var refusalMessage = (status, detail, waitMs) => {
-  const said = sentence(detail);
-  const lead = (opening) => said === "" ? `${opening}.` : `${opening}: ${said}`;
-  if (status === 401) {
-    return `${lead("Jira refused the credential (401)")} Check the personal access token or reconnect the account in Settings → Integrations.`;
-  }
-  if (status === 403) {
-    return `${lead("Jira answered 403")} The account or token does not have permission for this project.`;
-  }
-  if (status === 404) {
-    return `${lead("Jira answered 404")} The issue or project may be gone, or this account cannot see it.`;
-  }
-  if (status === 429) {
-    const wait = waitMs === null ? "" : ` Try again in ${Math.ceil(waitMs / 1000)} s.`;
-    return `${lead("Jira rate-limited the request (429)")}${wait}`;
-  }
-  return lead(`Jira answered ${status}`);
-};
-var stateCondition = (state) => {
-  switch (state) {
-    case "open":
-      return "statusCategory != Done";
-    case "all":
-      return null;
-    case "todo":
-      return 'statusCategory = "To Do"';
-    case "in-progress":
-      return 'statusCategory = "In Progress"';
-    case "done":
-      return "statusCategory = Done";
-    default:
-      throw new Error(`unknown state filter "${state}"`);
-  }
-};
-var peopleCondition = (people) => {
-  switch (people) {
-    case "any":
-      return null;
-    case "created":
-      return "reporter = currentUser()";
-    case "me":
-    default:
-      return "assignee = currentUser()";
-  }
 };
 var JQL_KEYWORDS = new Set(["AND", "OR", "NOT", "IN", "IS", "EMPTY", "ORDER", "BY", "ASC", "DESC"]);
 var extractExplicitAssignee = (query) => {
@@ -668,6 +584,93 @@ var parseNaturalJql = (query, priorityNames = []) => {
   }
   return { conditions: unique, matched };
 };
+
+// service/jira/rules.ts
+var truncate = (value, max) => value.length <= max ? value : value.slice(0, max);
+var textOf = (value) => typeof value === "string" && value !== "" ? value : null;
+var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var parseProjectKeyList = (value) => {
+  if (typeof value !== "string" || value.trim() === "")
+    return [];
+  const seen = new Set;
+  const keys = [];
+  for (const token of value.split(/[\s,;]+/)) {
+    const key = normalizeProjectKey(token);
+    if (!key || seen.has(key))
+      continue;
+    seen.add(key);
+    keys.push(key);
+    if (keys.length >= 100)
+      break;
+  }
+  return keys;
+};
+var failureCode = (status) => {
+  if (status === 401)
+    return "JIRA_UNAUTHORIZED";
+  if (status === 403)
+    return "JIRA_FORBIDDEN";
+  if (status === 404)
+    return "JIRA_NOT_FOUND";
+  if (status === 409)
+    return "JIRA_CONFLICT";
+  if (status === 429)
+    return "JIRA_RATE_LIMITED";
+  if (status >= 500)
+    return "JIRA_UPSTREAM";
+  return "JIRA_REJECTED";
+};
+var sentence = (detail) => {
+  const text = detail.trim();
+  if (text === "")
+    return "";
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+};
+var refusalMessage = (status, detail, waitMs) => {
+  const said = sentence(detail);
+  const lead = (opening) => said === "" ? `${opening}.` : `${opening}: ${said}`;
+  if (status === 401) {
+    return `${lead("Jira refused the credential (401)")} Check the personal access token or reconnect the account in Settings → Integrations.`;
+  }
+  if (status === 403) {
+    return `${lead("Jira answered 403")} The account or token does not have permission for this project.`;
+  }
+  if (status === 404) {
+    return `${lead("Jira answered 404")} The issue or project may be gone, or this account cannot see it.`;
+  }
+  if (status === 429) {
+    const wait = waitMs === null ? "" : ` Try again in ${Math.ceil(waitMs / 1000)} s.`;
+    return `${lead("Jira rate-limited the request (429)")}${wait}`;
+  }
+  return lead(`Jira answered ${status}`);
+};
+var stateCondition = (state) => {
+  switch (state) {
+    case "open":
+      return "statusCategory != Done";
+    case "all":
+      return null;
+    case "todo":
+      return 'statusCategory = "To Do"';
+    case "in-progress":
+      return 'statusCategory = "In Progress"';
+    case "done":
+      return "statusCategory = Done";
+    default:
+      throw new Error(`unknown state filter "${state}"`);
+  }
+};
+var peopleCondition = (people) => {
+  switch (people) {
+    case "any":
+      return null;
+    case "created":
+      return "reporter = currentUser()";
+    case "me":
+    default:
+      return "assignee = currentUser()";
+  }
+};
 var buildJql = (input, priorityNames) => {
   if (!["any", "me", "created"].includes(input.people))
     throw new Error(`unknown people filter "${String(input.people)}"`);
@@ -689,7 +692,7 @@ var buildJql = (input, priorityNames) => {
     const sprint = /^sprint-(\d+)$/.exec(input.containerId);
     if (sprint) {
       conditions.push(`sprint = ${sprint[1]}`);
-    } else if (!PROJECT_KEY.test(input.containerId)) {
+    } else if (!isProjectKey(input.containerId)) {
       throw new Error(`"${input.containerId}" is not a Jira project key, sprint, or board.`);
     } else {
       conditions.push(`project = "${escapeJqlString(input.containerId)}"`);
@@ -742,7 +745,7 @@ var buildJql = (input, priorityNames) => {
   };
 };
 
-// service/jira-api.ts
+// service/jira/api.ts
 class CallError extends Error {
   status;
   code;
@@ -992,7 +995,7 @@ var requestHttp = async (rawUrl, options = {}) => {
   });
 };
 
-// service/avatar.ts
+// service/jira/avatar.ts
 var MAX_IMAGE_BYTES = 2000000;
 var IMAGE_TIMEOUT_MS = 4000;
 var MAX_REDIRECTS = 3;
@@ -1094,16 +1097,16 @@ var initialsAvatarDataUrl = (name) => {
   return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
 };
 
-// service/fields.ts
+// service/jira/fields.ts
 var EMPTY_SITE_FIELDS = { sprint: null, storyPoints: null, epicLink: null, epicName: null };
 var fieldDefs = (payload) => {
   if (!Array.isArray(payload))
     return [];
   const result = [];
   for (const raw of payload) {
-    if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "")
+    if (!isRecord2(raw) || typeof raw.id !== "string" || raw.id.trim() === "")
       continue;
-    const schema = isRecord(raw.schema) ? raw.schema : {};
+    const schema = isRecord2(raw.schema) ? raw.schema : {};
     result.push({
       id: raw.id,
       name: typeof raw.name === "string" ? raw.name.trim() : "",
@@ -1155,7 +1158,7 @@ var namesOf = (value) => {
         const text = textOf(entry.trim());
         return text === null ? [] : [text];
       }
-      if (isRecord(entry)) {
+      if (isRecord2(entry)) {
         const name = valueText(entry.name);
         return name === null ? [] : [name];
       }
@@ -1163,12 +1166,12 @@ var namesOf = (value) => {
     });
     return names.length > 0 ? names.join(", ") : null;
   }
-  if (isRecord(value))
+  if (isRecord2(value))
     return valueText(value.name);
   return valueText(value);
 };
 var personName = (value) => {
-  if (!isRecord(value))
+  if (!isRecord2(value))
     return valueText(value);
   return valueText(value.displayName) ?? valueText(value.emailAddress) ?? valueText(value.name);
 };
@@ -1189,7 +1192,7 @@ var itemRowsOf = (issueFields, ids) => {
       return;
     rows.push({ id, label, value: truncate(text, 1024) });
   };
-  const issueType = isRecord(issueFields.issuetype) ? valueText(issueFields.issuetype.name) : null;
+  const issueType = isRecord2(issueFields.issuetype) ? valueText(issueFields.issuetype.name) : null;
   push("issue-type", "Type", issueType);
   if (ids.epicName)
     push("epic-name", "Epic name", valueText(issueFields[ids.epicName]));
@@ -1216,10 +1219,10 @@ var jiraFieldNames = (payload) => {
   return names;
 };
 var jiraFieldSearchName = (payload, id) => {
-  if (!isRecord(payload) || !Array.isArray(payload.values))
+  if (!isRecord2(payload) || !Array.isArray(payload.values))
     return null;
   for (const value of payload.values) {
-    if (!isRecord(value) || value.id !== id)
+    if (!isRecord2(value) || value.id !== id)
       continue;
     const name = typeof value.name === "string" ? value.name.trim() : "";
     if (name !== "" && name !== id)
@@ -1240,7 +1243,7 @@ var explainFieldErrors = (message, ids, names) => {
   return explained;
 };
 
-// service/wiki.ts
+// service/jira/wiki.ts
 var PLACEHOLDER = (index) => `\x00WIKI${index}\x00`;
 var INLINE_PLACEHOLDER = (index) => `\x00WI${index}\x00`;
 var resolveWikiTarget = (raw, options) => {
@@ -1760,12 +1763,12 @@ var absoluteJiraUrl = (instance, raw) => {
   }
 };
 var avatarUrlOf = (instance, person) => {
-  const avatars = isRecord(person.avatarUrls) ? person.avatarUrls : {};
+  const avatars = isRecord2(person.avatarUrls) ? person.avatarUrls : {};
   const raw = textOf(avatars["48x48"]) ?? textOf(avatars["32x32"]) ?? textOf(avatars["24x24"]) ?? textOf(avatars["16x16"]);
   return absoluteJiraUrl(instance, raw);
 };
 var personOf = (person) => {
-  if (!isRecord(person))
+  if (!isRecord2(person))
     return null;
   const name = textOf(person.displayName) ?? textOf(person.emailAddress) ?? jiraTextOf(person.name);
   return {
@@ -1774,7 +1777,7 @@ var personOf = (person) => {
   };
 };
 var stateOf = (status) => {
-  if (!isRecord(status))
+  if (!isRecord2(status))
     return null;
   const id = textOf(status.id) ?? (typeof status.id === "number" ? String(status.id) : null);
   const name = textOf(status.name);
@@ -1787,7 +1790,7 @@ var stateOf = (status) => {
   };
 };
 var containerOf = (project) => {
-  if (!isRecord(project))
+  if (!isRecord2(project))
     return null;
   const key = textOf(project.key);
   const id = key ?? textOf(project.id) ?? (typeof project.id === "number" ? String(project.id) : null);
@@ -1800,7 +1803,7 @@ var epicLinkOf = (value) => {
   const direct = textOf(value);
   if (direct)
     return normalizeIssueKey(direct);
-  if (isRecord(value)) {
+  if (isRecord2(value)) {
     const key = textOf(value.key);
     if (key)
       return normalizeIssueKey(key);
@@ -1808,7 +1811,7 @@ var epicLinkOf = (value) => {
   return null;
 };
 var isEpicIssue = (fields, ids) => {
-  const type = isRecord(fields.issuetype) ? textOf(fields.issuetype.name)?.trim().toLowerCase() : null;
+  const type = isRecord2(fields.issuetype) ? textOf(fields.issuetype.name)?.trim().toLowerCase() : null;
   if (type === "epic" || type === "epik")
     return true;
   return ids.epicName !== null && textOf(fields[ids.epicName]) !== null;
@@ -1818,7 +1821,7 @@ var attachmentsOf = (instance, value) => {
   if (!Array.isArray(value))
     return map;
   for (const raw of value) {
-    if (!isRecord(raw))
+    if (!isRecord2(raw))
       continue;
     const filename = textOf(raw.filename)?.trim();
     const content = textOf(raw.content);
@@ -1849,23 +1852,23 @@ var labelsOf = (labels) => {
   return result;
 };
 var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE_FIELDS) => {
-  if (!isRecord(issue))
+  if (!isRecord2(issue))
     return null;
   const key = textOf(issue.key) ?? (typeof issue.id === "number" || typeof issue.id === "string" ? String(issue.id) : null);
   if (!key)
     return null;
-  const fields = isRecord(issue.fields) ? issue.fields : {};
+  const fields = isRecord2(issue.fields) ? issue.fields : {};
   const labels = labelsOf(fields.labels);
-  const parent = includeParent && isRecord(fields.parent) ? summaryOf(instance, fields.parent, false, siteFields) : null;
+  const parent = includeParent && isRecord2(fields.parent) ? summaryOf(instance, fields.parent, false, siteFields) : null;
   const summary = {
     id: truncate(key, 1024),
     identifier: truncate(key, 128),
     title: truncate(textOf(fields.summary) ?? "(no summary)", 4096),
     url: itemUrl(instance, key),
-    state: stateOf(isRecord(fields.status) ? fields.status : undefined),
-    priority: isRecord(fields.priority) ? mapPriorityName(fields.priority.name) : "none",
-    assignee: personOf(isRecord(fields.assignee) ? fields.assignee : null),
-    container: containerOf(isRecord(fields.project) ? fields.project : null)
+    state: stateOf(isRecord2(fields.status) ? fields.status : undefined),
+    priority: isRecord2(fields.priority) ? mapPriorityName(fields.priority.name) : "none",
+    assignee: personOf(isRecord2(fields.assignee) ? fields.assignee : null),
+    container: containerOf(isRecord2(fields.project) ? fields.project : null)
   };
   if (labels.length > 0)
     summary.labels = labels;
@@ -1880,7 +1883,7 @@ var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE
   return summary;
 };
 var commentOf = (comment, wikiOptions = {}) => {
-  if (!isRecord(comment))
+  if (!isRecord2(comment))
     return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
   if (!id)
@@ -1891,24 +1894,24 @@ var commentOf = (comment, wikiOptions = {}) => {
     id: truncate(id, 1024),
     body: truncate(body, 65536),
     createdAt: textOf(comment.created),
-    author: personOf(isRecord(comment.author) ? comment.author : null)
+    author: personOf(isRecord2(comment.author) ? comment.author : null)
   };
 };
 var priorityNamesOf = (payload) => {
-  const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : [];
-  return values.flatMap((value) => isRecord(value) && typeof value.name === "string" && value.name.trim() !== "" ? [value.name] : []);
+  const values = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : [];
+  return values.flatMap((value) => isRecord2(value) && typeof value.name === "string" && value.name.trim() !== "" ? [value.name] : []);
 };
 var projectsOf = (payload) => {
-  const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : null;
+  const values = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : null;
   if (!values)
     throw new CallError("Jira answered an invalid project list.", 502, { code: "JIRA_MALFORMED" });
-  return values.filter(isRecord);
+  return values.filter(isRecord2);
 };
 var issueListOf = (payload) => {
-  if (!isRecord(payload) || !Array.isArray(payload.issues)) {
+  if (!isRecord2(payload) || !Array.isArray(payload.issues)) {
     throw new CallError("Jira answered an invalid search result.", 502, { code: "JIRA_MALFORMED" });
   }
-  return payload.issues.filter(isRecord);
+  return payload.issues.filter(isRecord2);
 };
 
 // service/provider/auth.ts
@@ -1937,7 +1940,7 @@ var createAuthHandlers = (ctx) => {
       } catch {
         return { supported: false, message: `${call.instance} answered something other than JSON from /rest/api/2/serverInfo.` };
       }
-      if (!isRecord(info))
+      if (!isRecord2(info))
         return { supported: false, message: `${call.instance} is not a Jira server.` };
       const deploymentType = textOf(info.deploymentType);
       if (deploymentType && deploymentType.toLowerCase() === "cloud") {
@@ -1948,11 +1951,11 @@ var createAuthHandlers = (ctx) => {
     },
     "auth.verify": async (call) => {
       const info = await client.request(call, "GET", "/rest/api/2/serverInfo");
-      if (isRecord(info) && typeof info.deploymentType === "string" && info.deploymentType.toLowerCase() === "cloud") {
+      if (isRecord2(info) && typeof info.deploymentType === "string" && info.deploymentType.toLowerCase() === "cloud") {
         throw new CallError("Only Jira Data Center and Server are supported; this is a Jira Cloud site.", 400, { code: "UNSUPPORTED_SITE" });
       }
       const me = await client.request(call, "GET", "/rest/api/2/myself");
-      if (!isRecord(me))
+      if (!isRecord2(me))
         throw new CallError("Jira answered an invalid user record.", 502, { code: "JIRA_MALFORMED" });
       const id = textOf(me.key) ?? textOf(me.accountId) ?? textOf(me.name);
       if (!id)
@@ -1988,20 +1991,20 @@ var createAuthHandlers = (ctx) => {
   };
 };
 
-// service/agile.ts
+// service/jira/agile.ts
 var AGILE_PAGE_MAX = 50;
 var CACHE_TTL_MS = 5 * 60 * 1000;
 var seg = encodeURIComponent;
-var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isRecord3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var boardOf = (value) => {
-  if (!isRecord2(value))
+  if (!isRecord3(value))
     return null;
   const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
   const id = rawId === null ? null : rawId.trim();
   const name = textOf(value.name)?.trim() ?? null;
   if (!id || !name)
     return null;
-  const location = isRecord2(value.location) ? value.location : null;
+  const location = isRecord3(value.location) ? value.location : null;
   return {
     id,
     name,
@@ -2035,7 +2038,7 @@ var createJiraAgile = (client) => {
           return boards;
         throw error;
       }
-      if (!isRecord2(answer))
+      if (!isRecord3(answer))
         throw new CallError("Jira answered an invalid board list.", 502, { code: "JIRA_MALFORMED" });
       const values = Array.isArray(answer.values) ? answer.values : [];
       for (const value of values) {
@@ -2064,12 +2067,12 @@ var createJiraAgile = (client) => {
         return [];
       throw error;
     }
-    if (!isRecord2(answer))
+    if (!isRecord3(answer))
       return [];
     const values = Array.isArray(answer.values) ? answer.values : [];
     const sprints = [];
     for (const value of values.slice(0, AGILE_PAGE_MAX)) {
-      if (!isRecord2(value))
+      if (!isRecord3(value))
         continue;
       const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
       const id = rawId === null ? null : rawId.trim();
@@ -2088,7 +2091,7 @@ var createJiraAgile = (client) => {
     let id = null;
     try {
       const config = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}/configuration`);
-      if (isRecord2(config) && isRecord2(config.filter)) {
+      if (isRecord3(config) && isRecord3(config.filter)) {
         const raw = typeof config.filter.id === "number" ? String(config.filter.id) : textOf(config.filter.id);
         id = raw === null ? null : raw.trim() || null;
       }
@@ -2117,7 +2120,7 @@ var createJiraAgile = (client) => {
   const sprintBoardId = async (call, sprintId) => {
     try {
       const sprint = await client.request(call, "GET", `/rest/agile/1.0/sprint/${seg(sprintId)}`);
-      if (!isRecord2(sprint))
+      if (!isRecord3(sprint))
         return null;
       const raw = typeof sprint.originBoardId === "number" ? String(sprint.originBoardId) : textOf(sprint.originBoardId);
       const id = raw === null ? null : raw.trim();
@@ -2272,10 +2275,10 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       const answer = await client.request(call, "GET", "/rest/api/2/project/search", {
         query: { startAt: String(startAt), maxResults: "100" }
       });
-      if (!isRecord(answer) || !Array.isArray(answer.values)) {
+      if (!isRecord2(answer) || !Array.isArray(answer.values)) {
         throw new CallError("Jira answered an invalid project list.", 502, { code: "JIRA_MALFORMED" });
       }
-      const values = answer.values.filter(isRecord);
+      const values = answer.values.filter(isRecord2);
       collected.push(...values);
       const total = typeof answer.total === "number" && Number.isFinite(answer.total) && answer.total >= 0 ? answer.total : null;
       startAt += values.length;
@@ -2297,12 +2300,12 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       const answer = await client.request(call, "GET", "/rest/api/2/search", {
         query: { jql, maxResults: "100", fields: "project" }
       });
-      if (!isRecord(answer) || !Array.isArray(answer.issues))
+      if (!isRecord2(answer) || !Array.isArray(answer.issues))
         return [];
       const projects = [];
-      for (const issue of answer.issues.filter(isRecord)) {
-        const fields = isRecord(issue.fields) ? issue.fields : {};
-        if (isRecord(fields.project))
+      for (const issue of answer.issues.filter(isRecord2)) {
+        const fields = isRecord2(issue.fields) ? issue.fields : {};
+        if (isRecord2(fields.project))
           projects.push(fields.project);
       }
       issueProjectCache.set(cacheKey, { projects, expiresAt: Date.now() + 5 * 60 * 1000 });
@@ -2316,15 +2319,15 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
   const recentProjects = async (call) => {
     try {
       const answer = await client.request(call, "GET", "/rest/api/2/project/recent");
-      const values = Array.isArray(answer) ? answer : isRecord(answer) && Array.isArray(answer.values) ? answer.values : [];
-      return values.filter(isRecord);
+      const values = Array.isArray(answer) ? answer : isRecord2(answer) && Array.isArray(answer.values) ? answer.values : [];
+      return values.filter(isRecord2);
     } catch {
       return [];
     }
   };
   const projectOwnedBy = (project, call) => {
     const account = call.account;
-    const lead = isRecord(project.lead) ? project.lead : null;
+    const lead = isRecord2(project.lead) ? project.lead : null;
     if (!account || !lead)
       return false;
     const ids = [account.id, account.login].filter((value) => typeof value === "string" && value.trim() !== "").map((value) => value.trim().toLowerCase());
@@ -2337,7 +2340,7 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
   const hasBrowseableProject = async (call) => {
     try {
       const page = await client.request(call, "GET", "/rest/api/2/project/search", { query: { maxResults: "1" } });
-      const values = isRecord(page) && Array.isArray(page.values) ? page.values : null;
+      const values = isRecord2(page) && Array.isArray(page.values) ? page.values : null;
       if (values)
         return values.length > 0;
     } catch (error) {
@@ -2359,12 +2362,12 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
     const issue = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}`, {
       query: { fields: requestedFields }
     }));
-    if (!issue || !isRecord(issue))
+    if (!issue || !isRecord2(issue))
       return null;
     const summary = summaryOf(call.instance, issue, true, ids);
     if (!summary)
       return null;
-    const fields = isRecord(issue.fields) ? issue.fields : {};
+    const fields = isRecord2(issue.fields) ? issue.fields : {};
     const attachments = attachmentsOf(call.instance, fields.attachment);
     const wikiOptions = { baseUrl: call.instance, attachments };
     const description = textOf(fields.description);
@@ -2381,7 +2384,7 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
         const epic = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(epicKey)}`, {
           query: { fields: requestedFields }
         }));
-        if (epic && isRecord(epic)) {
+        if (epic && isRecord2(epic)) {
           const parent = summaryOf(call.instance, epic, false, ids);
           if (parent)
             item.parent = parent;
@@ -2397,7 +2400,7 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       seen.add(mapped.id);
       children.push(mapped);
     };
-    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) : []) {
+    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord2) : []) {
       addChild(child);
     }
     let moreChildren = false;
@@ -2421,7 +2424,7 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
         const found = issueListOf(answer);
         for (const child of found)
           addChild(child);
-        const total = isRecord(answer) && typeof answer.total === "number" && Number.isFinite(answer.total) ? answer.total : found.length;
+        const total = isRecord2(answer) && typeof answer.total === "number" && Number.isFinite(answer.total) ? answer.total : found.length;
         if (found.length >= 100 || total > found.length)
           moreChildren = true;
       } catch {}
@@ -2445,8 +2448,8 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       if (!fetched.ok)
         throw fetched.error;
       const answer = fetched.value;
-      const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const newestFirst = rawComments.filter(isRecord).map((comment) => commentOf(comment, wikiOptions)).filter((comment) => comment !== null);
+      const rawComments = isRecord2(answer) && Array.isArray(answer.comments) ? answer.comments : [];
+      const newestFirst = rawComments.filter(isRecord2).map((comment) => commentOf(comment, wikiOptions)).filter((comment) => comment !== null);
       let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4096;
       const kept = [];
       for (const comment of newestFirst) {
@@ -2610,18 +2613,18 @@ var createItemHandlers = (ctx) => {
       const current = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}`, {
         query: { fields: "status" }
       }));
-      if (!current || !isRecord(current))
+      if (!current || !isRecord2(current))
         return { item: null };
-      const fields = isRecord(current.fields) ? current.fields : {};
-      const currentId = isRecord(fields.status) ? textOf(fields.status.id) : null;
+      const fields = isRecord2(current.fields) ? current.fields : {};
+      const currentId = isRecord2(fields.status) ? textOf(fields.status.id) : null;
       if (currentId === stateId)
         return { item: await loadItem(call, key, true) };
       const transitions = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}/transitions`));
-      const options = transitions && Array.isArray(transitions.transitions) ? transitions.transitions.filter(isRecord) : [];
-      const transition = options.find((entry) => isRecord(entry.to) && textOf(entry.to.id) === stateId);
+      const options = transitions && Array.isArray(transitions.transitions) ? transitions.transitions.filter(isRecord2) : [];
+      const transition = options.find((entry) => isRecord2(entry.to) && textOf(entry.to.id) === stateId);
       if (!transition || transition.id === undefined || transition.id === null) {
         const allowed = options.flatMap((entry) => {
-          const to = isRecord(entry.to) ? entry.to : null;
+          const to = isRecord2(entry.to) ? entry.to : null;
           const label = (to ? textOf(to.name) : null) ?? textOf(entry.name);
           return label ? [label] : [];
         });
@@ -2658,9 +2661,9 @@ var createItemHandlers = (ctx) => {
         const issue = byKey.get(key);
         if (!issue)
           return [];
-        const fields = isRecord(issue.fields) ? issue.fields : {};
+        const fields = isRecord2(issue.fields) ? issue.fields : {};
         const title = textOf(fields.summary) ?? "(no summary)";
-        const status = isRecord(fields.status) ? fields.status : undefined;
+        const status = isRecord2(fields.status) ? fields.status : undefined;
         const name = textOf(status?.name);
         if (!name)
           return [];
@@ -2680,7 +2683,7 @@ var createItemHandlers = (ctx) => {
       }));
       if (!comment)
         return { comment: null };
-      if (!isRecord(comment))
+      if (!isRecord2(comment))
         throw new CallError("Jira answered an invalid comment record.", 502, { code: "JIRA_MALFORMED" });
       const id = comment.id === undefined || comment.id === null ? "" : String(comment.id);
       if (!id)
@@ -2715,15 +2718,15 @@ var createWorkspaceHandlers = (ctx) => {
         const groups = await client.request(call, "GET", `/rest/api/2/project/${seg(projectKey)}/statuses`);
         if (!Array.isArray(groups))
           throw new CallError("Jira answered invalid project statuses.", 502, { code: "JIRA_MALFORMED" });
-        for (const group of groups.filter(isRecord)) {
+        for (const group of groups.filter(isRecord2)) {
           if (Array.isArray(group.statuses))
-            statuses.push(...group.statuses.filter(isRecord));
+            statuses.push(...group.statuses.filter(isRecord2));
         }
       } else {
         const list = await client.request(call, "GET", "/rest/api/2/status");
         if (!Array.isArray(list))
           throw new CallError("Jira answered an invalid status list.", 502, { code: "JIRA_MALFORMED" });
-        statuses = list.filter(isRecord);
+        statuses = list.filter(isRecord2);
       }
       const seen = new Set;
       const states = [];
@@ -2836,10 +2839,10 @@ var createWorkspaceHandlers = (ctx) => {
           throw error;
         payload = await client.request(call, "GET", "/rest/api/2/filter/my");
       }
-      const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : [];
+      const values = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : [];
       const filters = [];
       const seen = new Set;
-      for (const value of values.filter(isRecord)) {
+      for (const value of values.filter(isRecord2)) {
         const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
         const name = textOf(value.name)?.trim() ?? null;
         if (!rawId || !name)
@@ -3090,12 +3093,12 @@ var createAttachmentHandlers = (ctx) => {
     const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
       query: { fields: "attachment" }
     });
-    const fields = isRecord(payload) && isRecord(payload.fields) ? payload.fields : {};
+    const fields = isRecord2(payload) && isRecord2(payload.fields) ? payload.fields : {};
     const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
     const base = new URL(server.endsWith("/") ? server : `${server}/`);
     const list = [];
     for (const raw of rawList) {
-      if (!isRecord(raw))
+      if (!isRecord2(raw))
         continue;
       const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
       const id = rawId?.trim() ?? "";
@@ -3128,7 +3131,7 @@ var createAttachmentHandlers = (ctx) => {
   };
   const attachment = async (input) => {
     parseTarget(input);
-    const rawId = isRecord(input) ? input.attachmentId ?? input.id : null;
+    const rawId = isRecord2(input) ? input.attachmentId ?? input.id : null;
     const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
     if (!/^\d+$/.test(id))
       throw new EditingError("A valid attachment id is required.", 400, "INVALID");
@@ -3206,12 +3209,12 @@ var parseFailure = (body) => {
   const fields = [];
   try {
     const parsed = JSON.parse(body);
-    if (isRecord(parsed)) {
+    if (isRecord2(parsed)) {
       const messages = [];
       if (Array.isArray(parsed.errorMessages)) {
         messages.push(...parsed.errorMessages.filter((value) => typeof value === "string" && value.trim() !== ""));
       }
-      if (isRecord(parsed.errors)) {
+      if (isRecord2(parsed.errors)) {
         for (const [field, value] of Object.entries(parsed.errors)) {
           if (typeof value === "string" && value.trim() !== "") {
             messages.push(`${field}: ${value}`);
@@ -3228,7 +3231,7 @@ var parseFailure = (body) => {
   return { message: truncate(body.trim(), 300), fields };
 };
 var optionOf = (value) => {
-  if (!isRecord(value))
+  if (!isRecord2(value))
     return null;
   const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
   const name = textOf(value.name)?.trim() ?? textOf(value.value)?.trim() ?? null;
@@ -3254,7 +3257,7 @@ var idsOf = (value) => {
   if (!Array.isArray(value))
     return [];
   return value.flatMap((entry) => {
-    if (isRecord(entry) && entry.id !== undefined && entry.id !== null)
+    if (isRecord2(entry) && entry.id !== undefined && entry.id !== null)
       return [String(entry.id)];
     if (typeof entry === "string" || typeof entry === "number")
       return [String(entry)];
@@ -3286,7 +3289,7 @@ var createCatalogHandlers = (ctx) => {
   const labelCache = new Map;
   const meCache = new Map;
   const projects = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const issueUrl = isRecord2(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
@@ -3294,12 +3297,12 @@ var createCatalogHandlers = (ctx) => {
     return { projects: await loadProjects(server, token) };
   };
   const people = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const issueUrl = isRecord2(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
-    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
+    const projectKey = isRecord2(input) ? normalizeProjectKey(input.project) : null;
+    const query = isRecord2(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
     const cacheKey = `${server}\x00${projectKey ?? "*"}\x00${query.toLowerCase()}`;
     const cached = peopleCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now())
@@ -3333,7 +3336,7 @@ var createCatalogHandlers = (ctx) => {
     for (const attempt of attempts) {
       try {
         const payload = await api(server, token, "GET", attempt.path, { query: attempt.query });
-        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.users) ? payload.users : null;
+        const found = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.users) ? payload.users : null;
         if (found) {
           foundAny = true;
           values = found;
@@ -3350,7 +3353,7 @@ var createCatalogHandlers = (ctx) => {
     const seen = new Set;
     const list = [];
     for (const entry of values ?? []) {
-      if (!isRecord(entry) || entry.active === false)
+      if (!isRecord2(entry) || entry.active === false)
         continue;
       const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? "";
       const name = textOf(entry.displayName)?.trim() ?? textOf(entry.emailAddress)?.trim() ?? username;
@@ -3374,12 +3377,12 @@ var createCatalogHandlers = (ctx) => {
     return { people: list };
   };
   const labels = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const issueUrl = isRecord2(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
-    const key = isRecord(input) ? normalizeIssueKey(input.identifier) : null;
+    const query = isRecord2(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
+    const key = isRecord2(input) ? normalizeIssueKey(input.identifier) : null;
     const cacheKey = `${server}\x00${query.toLowerCase()}`;
     const cached = labelCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now())
@@ -3389,8 +3392,8 @@ var createCatalogHandlers = (ctx) => {
     if (key) {
       try {
         const meta = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`);
-        const fields = isRecord(meta) && isRecord(meta.fields) ? meta.fields : {};
-        const field = isRecord(fields.labels) ? fields.labels : null;
+        const fields = isRecord2(meta) && isRecord2(meta.fields) ? meta.fields : {};
+        const field = isRecord2(fields.labels) ? fields.labels : null;
         const auto = field ? textOf(field.autoCompleteUrl) : null;
         if (auto) {
           const filled = auto.replace("{query}", encodeURIComponent(query));
@@ -3415,7 +3418,7 @@ var createCatalogHandlers = (ctx) => {
     for (const attempt of attempts) {
       try {
         const payload = await api(server, token, "GET", attempt.path, attempt.query ? { query: attempt.query } : {});
-        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : isRecord(payload) && Array.isArray(payload.labels) ? payload.labels : null;
+        const found = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : isRecord2(payload) && Array.isArray(payload.labels) ? payload.labels : null;
         if (found) {
           foundAny = true;
           values = found;
@@ -3432,7 +3435,7 @@ var createCatalogHandlers = (ctx) => {
     const seen = new Set;
     const list = [];
     for (const entry of values ?? []) {
-      const raw = typeof entry === "string" ? entry : isRecord(entry) ? textOf(entry.label) ?? textOf(entry.name) ?? textOf(entry.value) ?? "" : "";
+      const raw = typeof entry === "string" ? entry : isRecord2(entry) ? textOf(entry.label) ?? textOf(entry.name) ?? textOf(entry.value) ?? "" : "";
       const label = raw.trim();
       if (label === "")
         continue;
@@ -3454,7 +3457,7 @@ var createCatalogHandlers = (ctx) => {
     return { labels: list };
   };
   const me = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const issueUrl = isRecord2(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
@@ -3463,7 +3466,7 @@ var createCatalogHandlers = (ctx) => {
       return { user: cached.user };
     const token = await readToken();
     const payload = await api(server, token, "GET", "/rest/api/2/myself");
-    if (!isRecord(payload))
+    if (!isRecord2(payload))
       throw new EditingError("Jira answered an invalid user record.", 502, "JIRA_MALFORMED");
     const username = (textOf(payload.name) ?? textOf(payload.key) ?? textOf(payload.accountId) ?? "").trim();
     if (username === "")
@@ -3487,14 +3490,14 @@ var createCommentHandlers = (ctx) => {
   const comment = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
-    const markdown = isRecord(input) && typeof input.body === "string" ? input.body.trim() : "";
+    const markdown = isRecord2(input) && typeof input.body === "string" ? input.body.trim() : "";
     if (markdown === "")
       throw new EditingError("A comment cannot be empty.", 400, "INVALID");
     const body = markdownToWiki(markdown).trim() || markdown;
     const created = await api(server, token, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
       body: { body }
     });
-    const commentId = isRecord(created) && created.id !== undefined && created.id !== null ? String(created.id) : "";
+    const commentId = isRecord2(created) && created.id !== undefined && created.id !== null ? String(created.id) : "";
     if (commentId === "")
       throw new EditingError("Jira created the comment but answered no id.", 502, "JIRA_MALFORMED");
     return { identifier: key, commentId };
@@ -3507,7 +3510,7 @@ var createContainerHandlers = (ctx) => {
   const { api, readToken, loadProjects } = ctx;
   const containerCache = new Map;
   const containers = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const issueUrl = isRecord2(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
@@ -3532,17 +3535,17 @@ var createContainerHandlers = (ctx) => {
       } catch {
         break;
       }
-      if (!isRecord(payload) || !Array.isArray(payload.values))
+      if (!isRecord2(payload) || !Array.isArray(payload.values))
         break;
       for (const raw of payload.values) {
-        if (!isRecord(raw))
+        if (!isRecord2(raw))
           continue;
         const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
         const id = rawId?.trim() ?? "";
         const name = textOf(raw.name)?.trim() ?? "";
         if (!/^\d+$/.test(id) || name === "")
           continue;
-        const location = isRecord(raw.location) ? raw.location : null;
+        const location = isRecord2(raw.location) ? raw.location : null;
         boards.push({
           id,
           name: truncate(name, 256),
@@ -3576,11 +3579,11 @@ var createContainerHandlers = (ctx) => {
         const payload = await api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
           query: { state: "active", maxResults: "50" }
         });
-        if (!isRecord(payload) || !Array.isArray(payload.values))
+        if (!isRecord2(payload) || !Array.isArray(payload.values))
           return [];
         const sprints = [];
         for (const raw of payload.values) {
-          if (!isRecord(raw))
+          if (!isRecord2(raw))
             continue;
           const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
           const id = rawId?.trim() ?? "";
@@ -3727,7 +3730,7 @@ var createEditingContext = ({ readSettings, request = defaultRequester, binaryRe
     return parseJson(response.body);
   };
   const parseTarget = (input) => {
-    if (!isRecord(input))
+    if (!isRecord2(input))
       throw new EditingError("Invalid edit request.", 400, "BAD_REQUEST");
     const key = normalizeIssueKey(input.identifier);
     if (!key)
@@ -3742,13 +3745,13 @@ var createEditingContext = ({ readSettings, request = defaultRequester, binaryRe
     if (cached && cached.expiresAt > Date.now())
       return cached.projects;
     const payload = await api(server, token, "GET", "/rest/api/2/project");
-    const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : null;
+    const values = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : null;
     if (!values)
       throw new EditingError("Jira answered an invalid project list.", 502, "JIRA_MALFORMED");
     const seen = new Set;
     const list = [];
     for (const entry of values) {
-      if (!isRecord(entry))
+      if (!isRecord2(entry))
         continue;
       const key = normalizeProjectKey(entry.key);
       const name = textOf(entry.name)?.trim() ?? "";
@@ -3789,13 +3792,13 @@ var createIssueFieldHandlers = (ctx) => {
       api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`),
       api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, { query: { fields } })
     ]);
-    const editFields = isRecord(editmetaRaw) && isRecord(editmetaRaw.fields) ? editmetaRaw.fields : {};
-    const issueFields = isRecord(issueRaw) && isRecord(issueRaw.fields) ? issueRaw.fields : {};
-    const projectKey = (isRecord(issueFields.project) ? normalizeProjectKey(issueFields.project.key) : null) ?? normalizeProjectKey(key.split("-")[0] ?? "");
-    const isEditable = (field) => isRecord(editFields[field]);
+    const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
+    const issueFields = isRecord2(issueRaw) && isRecord2(issueRaw.fields) ? issueRaw.fields : {};
+    const projectKey = (isRecord2(issueFields.project) ? normalizeProjectKey(issueFields.project.key) : null) ?? normalizeProjectKey(key.split("-")[0] ?? "");
+    const isEditable = (field) => isRecord2(editFields[field]);
     const allowedOf = (field) => {
       const entry = editFields[field];
-      return isRecord(entry) ? entry.allowedValues : undefined;
+      return isRecord2(entry) ? entry.allowedValues : undefined;
     };
     const fallback = async (path) => {
       try {
@@ -3820,7 +3823,7 @@ var createIssueFieldHandlers = (ctx) => {
       versionOptions = optionsOf(Array.isArray(versions) ? versions : []);
     }
     const storyPointsField = catalog.ids.storyPoints;
-    const storyPointsEditable = storyPointsField !== null && isRecord(editFields[storyPointsField]);
+    const storyPointsEditable = storyPointsField !== null && isRecord2(editFields[storyPointsField]);
     const editable = {
       summary: isEditable("summary"),
       description: isEditable("description"),
@@ -3835,7 +3838,7 @@ var createIssueFieldHandlers = (ctx) => {
     if (!Object.values(editable).some(Boolean)) {
       throw new EditingError(`Jira does not allow this account to edit issue ${key}.`, 403, "NO_EDIT_PERMISSION");
     }
-    const assigneeRaw = isRecord(issueFields.assignee) ? issueFields.assignee : null;
+    const assigneeRaw = isRecord2(issueFields.assignee) ? issueFields.assignee : null;
     const assigneeName = assigneeRaw ? textOf(assigneeRaw.name) ?? textOf(assigneeRaw.key) ?? textOf(assigneeRaw.accountId) ?? "" : "";
     const assigneeLabel = assigneeRaw ? textOf(assigneeRaw.displayName) ?? textOf(assigneeRaw.name) ?? null : null;
     const storyRaw = storyPointsField ? issueFields[storyPointsField] : null;
@@ -3846,7 +3849,7 @@ var createIssueFieldHandlers = (ctx) => {
       description: wikiToMarkdown(textOf(issueFields.description) ?? ""),
       assignee: assigneeName,
       assigneeLabel,
-      priority: isRecord(issueFields.priority) && issueFields.priority.id !== undefined ? String(issueFields.priority.id) : "",
+      priority: isRecord2(issueFields.priority) && issueFields.priority.id !== undefined ? String(issueFields.priority.id) : "",
       priorityOptions,
       labels: parseLabels(issueFields.labels).join(", "),
       dueDate: textOf(issueFields.duedate) ?? "",
@@ -3859,15 +3862,15 @@ var createIssueFieldHandlers = (ctx) => {
   const update = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
-    const fields = isRecord(input) && isRecord(input.fields) ? input.fields : null;
+    const fields = isRecord2(input) && isRecord2(input.fields) ? input.fields : null;
     if (!fields)
       throw new EditingError("The edit payload is missing fields.", 400, "BAD_REQUEST");
     const [editmetaRaw, catalog] = await Promise.all([
       api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`),
       loadFieldCatalog(server, token)
     ]);
-    const editFields = isRecord(editmetaRaw) && isRecord(editmetaRaw.fields) ? editmetaRaw.fields : {};
-    const isEditable = (field) => isRecord(editFields[field]);
+    const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
+    const isEditable = (field) => isRecord2(editFields[field]);
     const payload = {};
     if ("summary" in fields) {
       if (!isEditable("summary"))
@@ -3971,17 +3974,17 @@ var createWorkflowHandlers = (ctx) => {
     const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
       query: { expand: "transitions.fields" }
     });
-    const raw = isRecord(payload) && Array.isArray(payload.transitions) ? payload.transitions : [];
+    const raw = isRecord2(payload) && Array.isArray(payload.transitions) ? payload.transitions : [];
     const seen = new Set;
     const list = [];
     for (const entry of raw) {
-      if (!isRecord(entry))
+      if (!isRecord2(entry))
         continue;
       const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim();
       if (!/^\d+$/.test(id) || seen.has(id))
         continue;
       seen.add(id);
-      const to = isRecord(entry.to) ? entry.to : null;
+      const to = isRecord2(entry.to) ? entry.to : null;
       const toId = to && (textOf(to.id) ?? (to.id === undefined || to.id === null ? null : String(to.id)));
       const toName = (to ? textOf(to.name) : null) ?? textOf(entry.name) ?? id;
       const name = textOf(entry.name) ?? toName;
@@ -3999,7 +4002,7 @@ var createWorkflowHandlers = (ctx) => {
   };
   const transition = async (input) => {
     const { key, server } = parseTarget(input);
-    const rawId = isRecord(input) ? input.transitionId : null;
+    const rawId = isRecord2(input) ? input.transitionId : null;
     const transitionId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
     if (!/^\d+$/.test(transitionId))
       throw new EditingError("A valid transition id is required.", 400, "INVALID");

@@ -15,7 +15,7 @@ import {
   type JiraStatus,
   CallError,
   jiraTextOf,
-} from '../jira-api.ts';
+} from '../jira/api.ts';
 import {
   isRecord,
   mapPriorityName,
@@ -23,10 +23,10 @@ import {
   normalizeIssueKey,
   textOf,
   truncate,
-} from '../jira.ts';
-import { EMPTY_SITE_FIELDS, type SiteFieldIds, itemRowsOf } from '../fields.ts';
-import { wikiToMarkdown, type WikiToMarkdownOptions } from '../wiki.ts';
-import { initialsAvatarDataUrl } from '../avatar.ts';
+} from '../jira/rules.ts';
+import { EMPTY_SITE_FIELDS, type SiteFieldIds, itemRowsOf } from '../jira/fields.ts';
+import { wikiToMarkdown, type WikiToMarkdownOptions } from '../jira/wiki.ts';
+import { initialsAvatarDataUrl } from '../jira/avatar.ts';
 
 export const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment';
 export const LIST_FIELDS = 'summary,status,priority,labels,assignee,reporter,issuetype,project,created,updated';

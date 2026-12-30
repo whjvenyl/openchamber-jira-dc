@@ -24,24 +24,24 @@ import {
   recentPeopleKey,
   rememberRecentPerson,
   type RecentPerson,
-} from './view.ts';
-import type { MentionPerson } from './mention-chip.ts';
-import { installPanelStyle } from './styles.ts';
-import { createPanelClient } from './client.ts';
-import { createAttachmentController } from './attachments.ts';
-import { createCommentsController } from './comments.ts';
-import { createTransitionsController } from './transitions.ts';
-import { renderIssueDetail } from './detail.ts';
-import { createListController, LIST_KEYS } from './list.ts';
-import { createSearchController } from './search.ts';
-import { createFiltersController } from './filters.ts';
+} from './model/index.ts';
+import type { MentionPerson } from './ui/mention-chip.ts';
+import { installPanelStyle } from './ui/styles.ts';
+import { createPanelClient } from './client/api.ts';
+import { createAttachmentController } from './features/attachments.ts';
+import { createCommentsController } from './features/comments.ts';
+import { createTransitionsController } from './features/transitions.ts';
+import { renderIssueDetail } from './features/detail.ts';
+import { createListController, LIST_KEYS } from './features/list.ts';
+import { createSearchController } from './features/search.ts';
+import { createFiltersController } from './features/filters.ts';
 import {
   createEditingController,
-} from './editing.ts';
-import { openCommandPalette } from './palette.ts';
-import { buildPaletteItems } from './commands.ts';
-import { isTypingTarget } from './keyboard.ts';
-import { el } from './dom.ts';
+} from './features/editing.ts';
+import { openCommandPalette } from './features/palette.ts';
+import { buildPaletteItems } from './features/commands.ts';
+import { isTypingTarget } from './ui/keyboard.ts';
+import { el } from './ui/dom.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');

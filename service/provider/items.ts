@@ -13,7 +13,7 @@ import {
   type JiraStatus,
   type JiraTransition,
   type JiraTransitions,
-} from '../jira-api.ts';
+} from '../jira/api.ts';
 import {
   buildJql,
   isRecord,
@@ -24,9 +24,9 @@ import {
   textOf,
   truncate,
   type JiraListFilters,
-} from '../jira.ts';
-import { rowFieldsFor } from '../fields.ts';
-import { markdownToWiki } from '../wiki.ts';
+} from '../jira/rules.ts';
+import { rowFieldsFor } from '../jira/fields.ts';
+import { markdownToWiki } from '../jira/wiki.ts';
 import {
   LIST_FIELDS,
   PAGE_SIZE,
@@ -35,7 +35,7 @@ import {
   serializedBytes,
   summaryOf,
 } from './mappers.ts';
-import { isBoardContainer, boardIdOf, isSprintContainer } from '../agile.ts';
+import { isBoardContainer, boardIdOf, isSprintContainer } from '../jira/agile.ts';
 import type { ProviderContext } from './context.ts';
 import type { ProviderHandlerMap } from './types.ts';
 

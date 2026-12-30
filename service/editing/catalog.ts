@@ -1,4 +1,4 @@
-import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira.ts';
+import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
 import {
   EDIT_ROUTES,
   type EditLabelsData,

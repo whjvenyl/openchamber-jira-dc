@@ -1,5 +1,5 @@
-import { isRecord } from '../jira.ts';
-import { markdownToWiki } from '../wiki.ts';
+import { isRecord } from '../jira/rules.ts';
+import { markdownToWiki } from '../jira/wiki.ts';
 import { EDIT_ROUTES, type EditCommentData } from '../../src/shared/edit-contract.ts';
 import type { EditingContext } from './context.ts';
 import { EditingError, type EditHandler } from './types.ts';

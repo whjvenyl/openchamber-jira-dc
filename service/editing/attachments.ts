@@ -1,4 +1,4 @@
-import { isRecord, textOf, truncate } from '../jira.ts';
+import { isRecord, textOf, truncate } from '../jira/rules.ts';
 import {
   EDIT_ROUTES,
   type EditAttachment,

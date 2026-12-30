@@ -10,13 +10,13 @@ import {
   type JiraProject,
   type JiraProjectStatuses,
   type JiraStatus,
-} from '../jira-api.ts';
+} from '../jira/api.ts';
 import {
   isRecord,
   mapStatusCategory,
   textOf,
   truncate,
-} from '../jira.ts';
+} from '../jira/rules.ts';
 import { containerOf, projectsOf } from './mappers.ts';
 import type { ProviderContext } from './context.ts';
 import type { ProviderHandlerMap } from './types.ts';

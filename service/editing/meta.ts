@@ -1,6 +1,6 @@
-import { explainFieldErrors, isCustomFieldId } from '../fields.ts';
-import { isRecord, normalizeProjectKey, textOf, truncate } from '../jira.ts';
-import { markdownToWiki, wikiToMarkdown } from '../wiki.ts';
+import { explainFieldErrors, isCustomFieldId } from '../jira/fields.ts';
+import { isRecord, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
+import { markdownToWiki, wikiToMarkdown } from '../jira/wiki.ts';
 import { EDIT_ROUTES, type EditMeta, type EditUpdateData } from '../../src/shared/edit-contract.ts';
 import type { EditingContext } from './context.ts';
 import { idsOf, optionsOf, parseLabels } from './parsing.ts';

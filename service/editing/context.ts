@@ -1,5 +1,5 @@
-import { jiraFieldNames, parseSiteFieldIds, type SiteFieldIds } from '../fields.ts';
-import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira.ts';
+import { jiraFieldNames, parseSiteFieldIds, type SiteFieldIds } from '../jira/fields.ts';
+import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
 import type { EditProject } from '../../src/shared/edit-contract.ts';
 import { FIELD_CACHE_TTL_MS, PROJECT_CACHE_TTL_MS, TOKEN_SETTING } from './constants.ts';
 import { instanceFromIssueUrl, parseFailure, parseJson } from './parsing.ts';

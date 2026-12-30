@@ -6,7 +6,7 @@ import {
   type JiraProject,
   CallError,
   type JiraClient,
-} from '../jira-api.ts';
+} from '../jira/api.ts';
 import {
   escapeJqlString,
   isRecord,
@@ -14,7 +14,7 @@ import {
   parseProjectKeyList,
   textOf,
   truncate,
-} from '../jira.ts';
+} from '../jira/rules.ts';
 import {
   EMPTY_SITE_FIELDS,
   type SiteFieldIds,
@@ -24,9 +24,9 @@ import {
   jiraFieldSearchName,
   parseSiteFieldIds,
   rowFieldsFor,
-} from '../fields.ts';
-import { wikiToMarkdown, type WikiToMarkdownOptions } from '../wiki.ts';
-import type { AvatarFetcher } from '../avatar.ts';
+} from '../jira/fields.ts';
+import { wikiToMarkdown, type WikiToMarkdownOptions } from '../jira/wiki.ts';
+import type { AvatarFetcher } from '../jira/avatar.ts';
 import {
   boardContainerOf,
   boardIdOf,
@@ -35,7 +35,7 @@ import {
   isSprintContainer,
   sprintContainerOf,
   sprintIdOf,
-} from '../agile.ts';
+} from '../jira/agile.ts';
 import {
   COMMENT_MAX,
   ISSUE_FIELDS,

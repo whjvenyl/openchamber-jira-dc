@@ -1,5 +1,5 @@
 import type { EditOption } from '../../src/shared/edit-contract.ts';
-import { isRecord, normalizeIssueKey, textOf, truncate } from '../jira.ts';
+import { isRecord, normalizeIssueKey, textOf, truncate } from '../jira/rules.ts';
 import { EditingError } from './types.ts';
 
 export const instanceFromIssueUrl = (issueUrl: unknown): string | null => {

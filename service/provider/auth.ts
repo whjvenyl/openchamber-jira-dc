@@ -1,9 +1,9 @@
 import {
   CallError,
   type JiraPerson,
-} from '../jira-api.ts';
-import { isRecord, textOf, truncate } from '../jira.ts';
-import { avatarDataUrl, initialsAvatarDataUrl, smallAvatarUrl } from '../avatar.ts';
+} from '../jira/api.ts';
+import { isRecord, textOf, truncate } from '../jira/rules.ts';
+import { avatarDataUrl, initialsAvatarDataUrl, smallAvatarUrl } from '../jira/avatar.ts';
 import type {
   SourceControlOutboundResponse,
   TrackerProviderAccountData,

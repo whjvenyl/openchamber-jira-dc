@@ -16,9 +16,9 @@ import {
   type Call,
   CallError,
   createJiraClient,
-} from '../jira-api.ts';
-import { truncate } from '../jira.ts';
-import { fetchAvatarBytes, type AvatarFetcher } from '../avatar.ts';
+} from '../jira/api.ts';
+import { truncate } from '../jira/rules.ts';
+import { fetchAvatarBytes, type AvatarFetcher } from '../jira/avatar.ts';
 import { createAuthHandlers } from './auth.ts';
 import { createProviderContext } from './context.ts';
 import { createItemHandlers } from './items.ts';

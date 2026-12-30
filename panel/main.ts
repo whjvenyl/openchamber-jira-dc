@@ -16,7 +16,6 @@ import {
   mountEmpty,
   mountSearchField,
   mountSelect,
-  type SelectOption,
   mountSpinner,
   mountTextField,
 } from '@openchamber/sdk/ui';
@@ -56,6 +55,7 @@ import {
   stateOptionsOf,
 } from './view.ts';
 import { previewJql } from './jql-assist.ts';
+import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
 
 const host = connectHost();
@@ -702,8 +702,6 @@ async function persistSavedFilters(): Promise<void> {
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);
 
-type GroupedSelectOption = SelectOption & { disabled?: boolean };
-
 const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
   { id: 'defined-projects', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
   { id: 'projects', label: 'Projects', options: projectCatalog },
@@ -712,7 +710,7 @@ const updateProjectSelect = (): void => {
   projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });
 };
 
-const projectSelect = mountSelect(filterRow, {
+const projectSelect = mountGroupedSelect(filterRow, {
   label: 'Project',
   value: projectFilter ?? 'all',
   options: projectSelectOptions(),
@@ -749,12 +747,54 @@ const peopleSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
 const updatePeopleSelect = (): void => {
   peopleSelect.update({ options: peopleSelectOptions(), value: peopleFilter });
 };
-const peopleSelect = mountSelect(filterRow, {
+let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let peopleSearchSeq = 0;
+
+function schedulePeopleRemoteSearch(value: string): void {
+  if (peopleSearchTimer) clearTimeout(peopleSearchTimer);
+  const seq = ++peopleSearchSeq;
+  const personQuery = value.trim();
+  if (personQuery === '') return;
+  const tokens = personQuery.split(/\s+/).filter((token) => token !== '');
+  const remoteQuery = tokens.length > 1
+    ? [...tokens].sort((left, right) => right.length - left.length)[0] ?? personQuery
+    : personQuery;
+  peopleSearchTimer = setTimeout(async () => {
+    if (seq !== peopleSearchSeq) return;
+    const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
+    if (!issueUrl) return;
+    try {
+      const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+        issueUrl,
+        ...(projectFilter !== null ? { project: projectFilter } : {}),
+        query: remoteQuery,
+      });
+      if (seq !== peopleSearchSeq) return;
+      const incoming = personOptionsFrom(answer.people);
+      if (incoming.length === 0) return;
+      const merged = mergePersonOptions(peopleCatalog, incoming);
+      const same = merged.length === peopleCatalog.length
+        && merged.every((option, index) => (
+          option.id === peopleCatalog[index]?.id
+          && option.label === peopleCatalog[index]?.label
+          && option.hint === peopleCatalog[index]?.hint
+        ));
+      if (same) return;
+      peopleCatalog = merged;
+      updatePeopleSelect();
+    } catch {
+      // Local matches stay visible when the remote search is unavailable.
+    }
+  }, 180);
+}
+
+const peopleSelect = mountGroupedSelect(filterRow, {
   label: 'People',
   value: peopleFilter,
   options: peopleSelectOptions(),
   searchable: true,
   searchPlaceholder: 'Search people',
+  onSearch: (value) => schedulePeopleRemoteSearch(value),
   onChange: (id) => {
     if (id.startsWith('group:')) return;
     peopleFilter = id === 'created' || id === 'any' ? id : (id.startsWith('user:') ? id : 'me');
@@ -764,46 +804,6 @@ const peopleSelect = mountSelect(filterRow, {
     void reload();
   },
 });
-const peopleElement = filterRow.lastElementChild;
-let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
-let peopleSearchSeq = 0;
-if (peopleElement instanceof HTMLElement) {
-  peopleElement.addEventListener('input', (event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement) || !target.closest('.oc-sdk-popup')) return;
-    if (peopleSearchTimer) clearTimeout(peopleSearchTimer);
-    const seq = ++peopleSearchSeq;
-    const personQuery = target.value.trim();
-    if (personQuery === '') return;
-    peopleSearchTimer = setTimeout(async () => {
-      if (seq !== peopleSearchSeq) return;
-      const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
-      if (!issueUrl) return;
-      try {
-        const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
-          issueUrl,
-          ...(projectFilter !== null ? { project: projectFilter } : {}),
-          query: personQuery,
-        });
-        if (seq !== peopleSearchSeq) return;
-        const incoming = personOptionsFrom(answer.people);
-        if (incoming.length === 0) return;
-        const merged = mergePersonOptions(peopleCatalog, incoming);
-        const same = merged.length === peopleCatalog.length
-          && merged.every((option, index) => (
-            option.id === peopleCatalog[index]?.id
-            && option.label === peopleCatalog[index]?.label
-            && option.hint === peopleCatalog[index]?.hint
-          ));
-        if (same) return;
-        peopleCatalog = merged;
-        updatePeopleSelect();
-      } catch {
-        // Local matches stay visible when the remote search is unavailable.
-      }
-    }, 180);
-  });
-}
 
 const saveFilterBox = el('div', 'oc-save-filter oc-hidden');
 const saveFieldWrap = el('div');

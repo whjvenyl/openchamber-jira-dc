@@ -20,4 +20,12 @@ describe('Jira panel natural-language JQL preview', () => {
     expect(previewJql('say "hi"')).toEqual({ jql: 'text ~ "say \\"hi\\""' });
     expect(previewJql('   ')).toEqual({ jql: '', warning: 'No keywords recognized' });
   });
+
+  test('combines a selected person with search text and overrides "my"', () => {
+    expect(previewJql('', 'mona')).toEqual({ jql: 'assignee = "mona"' });
+    expect(previewJql('login timeout', 'mona')).toEqual({ jql: 'assignee = "mona" AND text ~ "login timeout"' });
+    expect(previewJql('my open bugs', 'mona').jql).toContain('assignee = "mona"');
+    expect(previewJql('my open bugs', 'mona').jql).not.toContain('currentUser()');
+    expect(previewJql('PROJ-1', 'mona')).toEqual({ jql: 'assignee = "mona" AND key = "PROJ-1"' });
+  });
 });

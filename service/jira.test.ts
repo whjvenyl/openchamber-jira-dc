@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildJql,
   escapeJqlString,
+  extractExplicitAssignee,
   isIssueKey,
   isProjectKey,
   mapPriorityName,
@@ -89,6 +90,25 @@ describe('Jira Data Center helpers', () => {
     expect(buildJql({
       state: 'open', people: 'any', priority: 'all', containerId: null, query: 'PROJ-123',
     }, []).jql).toContain('key = "PROJ-123"');
+    const explicitAssignee = buildJql({
+      state: 'all', people: 'any', priority: 'all', containerId: null,
+      query: 'login assignee = "mona"',
+    }, []).jql;
+    expect(explicitAssignee).toContain('assignee = "mona"');
+    expect(explicitAssignee).toContain('text ~ "login"');
+    const explicitOverride = buildJql({
+      state: 'open', people: 'any', priority: 'all', containerId: null,
+      query: 'my open bugs assignee = "mona"',
+    }, []).jql;
+    expect(explicitOverride).toContain('assignee = "mona"');
+    expect(explicitOverride).not.toContain('currentUser()');
+    expect(explicitOverride).toContain('issuetype = Bug');
+    expect(buildJql({
+      state: 'all', people: 'any', priority: 'all', containerId: null,
+      query: 'PROJ-7 assignee = "mona"',
+    }, []).jql).toContain('key = "PROJ-7"');
+    expect(extractExplicitAssignee('fix login')).toEqual({ conditions: [], rest: 'fix login' });
+    expect(extractExplicitAssignee('assignee = "mona" login')).toEqual({ conditions: ['assignee = "mona"'], rest: 'login' });
     expect(parseNaturalJql('my open issues').matched).toBe(true);
     expect(parseNaturalJql('PROJ-123').matched).toBe(false);
     expect(parseNaturalJql('done tasks in PROJ').conditions).toEqual([

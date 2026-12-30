@@ -79,7 +79,7 @@ export const createServiceServer = ({ token, tracker, editing }: ServiceServerOp
       }
       return;
     }
-    if (request.method === 'POST' && editing && (request.url === '/edit/meta' || request.url === '/edit/update' || request.url === '/edit/comment' || request.url === '/edit/projects')) {
+    if (request.method === 'POST' && editing && (request.url === '/edit/meta' || request.url === '/edit/update' || request.url === '/edit/comment' || request.url === '/edit/projects' || request.url === '/edit/people')) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);

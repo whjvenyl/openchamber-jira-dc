@@ -2,7 +2,7 @@
 // The service does the actual translation; this mirrors it for the panel's
 // read-only preview and Apply button.
 
-import { parseNaturalJql } from '../service/jira.ts';
+import { extractExplicitAssignee, parseNaturalJql } from '../service/jira.ts';
 import { issueKeyFromInput } from './view.ts';
 
 export type PreviewJqlResult = {
@@ -12,17 +12,41 @@ export type PreviewJqlResult = {
 
 const PREVIEW_PRIORITIES = ['Highest', 'Urgent', 'Critical', 'High', 'Medium', 'Low', 'Lowest'];
 
-export const previewJql = (nl: string): PreviewJqlResult => {
-  if (typeof nl !== 'string' || nl.trim() === '') return { jql: '', warning: 'No keywords recognized' };
-  const trimmed = nl.trim();
-  const key = issueKeyFromInput(trimmed);
-  if (key !== null) {
-    return { jql: `key = "${key}"` };
+export const previewJql = (nl: string, personUsername?: string | null): PreviewJqlResult => {
+  const trimmed = typeof nl === 'string' ? nl.trim() : '';
+  const conditions: string[] = [];
+  let explicitPerson = false;
+  if (typeof personUsername === 'string' && personUsername.trim() !== '') {
+    const escaped = personUsername.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const condition = `assignee = "${escaped}"`;
+    if (!conditions.includes(condition)) conditions.push(condition);
+    explicitPerson = true;
   }
-  const parsed = parseNaturalJql(trimmed, PREVIEW_PRIORITIES);
-  if (!parsed.matched || parsed.conditions.length === 0) {
-    const escaped = trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return { jql: `text ~ "${escaped}"` };
+  if (trimmed !== '') {
+    const explicit = extractExplicitAssignee(trimmed);
+    for (const condition of explicit.conditions) {
+      if (!conditions.includes(condition)) conditions.push(condition);
+      explicitPerson = true;
+    }
+    const rest = explicit.rest.trim();
+    if (rest !== '') {
+      const key = issueKeyFromInput(rest);
+      if (key !== null) {
+        conditions.push(`key = "${key}"`);
+      } else {
+        const parsed = parseNaturalJql(rest, PREVIEW_PRIORITIES);
+        if (!parsed.matched || parsed.conditions.length === 0) {
+          const escaped = rest.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          conditions.push(`text ~ "${escaped}"`);
+        } else {
+          for (const condition of parsed.conditions) {
+            const overridden = explicitPerson && condition === 'assignee = currentUser()';
+            if (!overridden && !conditions.includes(condition)) conditions.push(condition);
+          }
+        }
+      }
+    }
   }
-  return { jql: parsed.conditions.join(' AND ') };
+  if (conditions.length > 0) return { jql: conditions.join(' AND ') };
+  return { jql: '', warning: 'No keywords recognized' };
 };

@@ -205,6 +205,24 @@ export type NaturalJql = {
  * into JQL conditions. A bare word or two stays text search; a query needs a
  * person/project/sprint anchor or at least three cues to become structured.
  */
+// Explicit JQL-ish assignee clauses let the panel filter by a chosen person
+// without changing the tracker list contract (whose people option is only
+// any/me/created). The clause is removed before natural-language parsing.
+export const extractExplicitAssignee = (query: string): { conditions: string[]; rest: string } => {
+  const conditions: string[] = [];
+  if (typeof query !== 'string' || query === '') return { conditions, rest: '' };
+  const rest = query.replace(/(?:^|\s)assignee\s*=\s*"(?:\\.|[^"\\])*"(?=\s|$)/gi, (match) => {
+    const raw = /assignee\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(match)?.[1] ?? '';
+    const value = raw.replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+    if (value !== '') {
+      const condition = `assignee = "${escapeJqlString(value)}"`;
+      if (!conditions.includes(condition)) conditions.push(condition);
+    }
+    return ' ';
+  }).trim();
+  return { conditions, rest };
+};
+
 export const queryMentionsPriority = (query: string): boolean =>
   /\bpriority\b|\bp[1-5]\b/i.test(query);
 
@@ -352,20 +370,28 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
     conditions.push(`priority in (${names.map((name) => `"${escapeJqlString(name)}"`).join(', ')})`);
   }
 
-  const query = input.query?.trim() ?? '';
-  if (query !== '') {
-    if (isIssueKey(query)) {
-      const escaped = escapeJqlString(query);
-      conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
-    } else {
-      const natural = parseNaturalJql(query, priorityNames);
-      if (natural.matched) {
-        for (const condition of natural.conditions) {
-          if (!conditions.includes(condition)) conditions.push(condition);
-        }
-      } else {
+  const rawQuery = input.query?.trim() ?? '';
+  if (rawQuery !== '') {
+    const explicit = extractExplicitAssignee(rawQuery);
+    for (const condition of explicit.conditions) {
+      if (!conditions.includes(condition)) conditions.push(condition);
+    }
+    const query = explicit.rest.trim();
+    if (query !== '') {
+      if (isIssueKey(query)) {
         const escaped = escapeJqlString(query);
-        conditions.push(`text ~ "${escaped}"`);
+        conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
+      } else {
+        const natural = parseNaturalJql(query, priorityNames);
+        if (natural.matched) {
+          for (const condition of natural.conditions) {
+            const overridden = explicit.conditions.length > 0 && condition === 'assignee = currentUser()';
+            if (!overridden && !conditions.includes(condition)) conditions.push(condition);
+          }
+        } else {
+          const escaped = escapeJqlString(query);
+          conditions.push(`text ~ "${escaped}"`);
+        }
       }
     }
   }

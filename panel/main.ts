@@ -30,14 +30,18 @@ import {
   detailMetaRows,
   issueKeyFromInput,
   MAX_SAVED_FILTERS,
+  mergePersonOptions,
   mergeProjectOptions,
   parseSavedQuickFilters,
+  personOptionsFrom,
   projectOptionsFrom,
   removeSavedQuickFilter,
   savedFiltersKey,
   upsertSavedQuickFilter,
+  type PersonOption,
   type ProjectOption,
   type SavedQuickFilter,
+  type SavedQuickFilterPerson,
   stateLook,
   PEOPLE_OPTIONS,
   PRESET_DEFS,
@@ -59,7 +63,7 @@ let ready = false;
 let connected = false;
 let accountName: string | null = null;
 let stateFilter = 'open';
-let peopleFilter: 'me' | 'created' | 'any' = 'me';
+let peopleFilter = 'me';
 let search = '';
 let query: string | null = null;
 let items: GuestTrackerItemSummary[] = [];
@@ -76,6 +80,9 @@ let latestPreview: { jql: string; warning?: string } = { jql: '' };
 let projectFilter: string | null = null;
 let projectCatalog: ProjectOption[] = [];
 let projectServiceTried = false;
+let peopleCatalog: PersonOption[] = [];
+let peopleServiceTried = false;
+let knownIssueUrl: string | null = null;
 let activePreset: string | null = PRESET_DEFS[0]?.id ?? null;
 let savedFilters: SavedQuickFilter[] = [];
 let activeSavedFilter: string | null = null;
@@ -491,6 +498,7 @@ mountButton(quickActions, {
 iconButton(quickActions, 'Refresh issues', REFRESH_ICON, () => {
   previewCache.clear();
   projectServiceTried = false;
+  peopleServiceTried = false;
   if (selected) {
     void selectItem(selected.identifier);
     return;
@@ -548,6 +556,21 @@ function paintSavedFilters(): void {
   }
 }
 
+function selectedPersonUsername(): string | null {
+  return peopleFilter.startsWith('user:') ? peopleFilter.slice(5) : null;
+}
+
+function selectedPerson(): SavedQuickFilterPerson | null {
+  const username = selectedPersonUsername();
+  if (username === null) return null;
+  const option = peopleCatalog.find((entry) => entry.id === peopleFilter);
+  return { username, name: option?.label ?? username };
+}
+
+function escapeJqlValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 function clearQuickSelection(): void {
   const hadSaved = activeSavedFilter !== null;
   activePreset = null;
@@ -561,9 +584,17 @@ function applySavedFilter(filter: SavedQuickFilter): void {
   activeSavedFilter = filter.id;
   syncPresetButtons();
   paintSavedFilters();
-  peopleFilter = filter.people === 'created' || filter.people === 'any' ? filter.people : 'me';
+  if (filter.person) {
+    peopleCatalog = mergePersonOptions(
+      peopleCatalog,
+      personOptionsFrom([{ username: filter.person.username, name: filter.person.name }]),
+    );
+    peopleFilter = `user:${filter.person.username}`;
+  } else {
+    peopleFilter = filter.people === 'created' || filter.people === 'any' ? filter.people : 'me';
+  }
   stateFilter = filter.state;
-  peopleSelect.update({ value: peopleFilter });
+  updatePeopleSelect();
   stateSelect.update({ value: stateFilter });
   if (filter.project) {
     projectFilter = filter.project.id;
@@ -622,6 +653,7 @@ const projectSelect = mountSelect(filterRow, {
   onChange: (id) => {
     projectFilter = id === 'all' ? null : id;
     projectSelect.update({ value: projectFilter ?? 'all' });
+    peopleServiceTried = false;
     clearQuickSelection();
     void reload();
   },
@@ -637,14 +669,24 @@ const stateSelect = mountSelect(filterRow, {
     void reload();
   },
 });
+const peopleSelectOptions = (): Array<{ id: string; label: string; hint?: string }> => [
+  ...PEOPLE_OPTIONS.map((option) => ({ id: option.id, label: option.label })),
+  ...peopleCatalog,
+];
+const updatePeopleSelect = (): void => {
+  peopleSelect.update({ options: peopleSelectOptions(), value: peopleFilter });
+};
 const peopleSelect = mountSelect(filterRow, {
   label: 'People',
   value: peopleFilter,
-  options: [...PEOPLE_OPTIONS],
+  options: peopleSelectOptions(),
+  searchable: true,
+  searchPlaceholder: 'Search people',
   onChange: (id) => {
-    peopleFilter = id === 'created' || id === 'any' ? id : 'me';
-    peopleSelect.update({ value: peopleFilter });
+    peopleFilter = id === 'created' || id === 'any' ? id : (id.startsWith('user:') ? id : 'me');
+    updatePeopleSelect();
     clearQuickSelection();
+    updatePreview(search);
     void reload();
   },
 });
@@ -737,10 +779,12 @@ function saveCurrentView(): void {
   const id = existingIndex >= 0
     ? savedFilters[existingIndex]!.id
     : `user-${Date.now().toString(36)}-${savedFilterSeq++}`;
+  const person = selectedPerson();
   const result = upsertSavedQuickFilter(savedFilters, {
     id,
     name,
-    people: peopleFilter,
+    people: person ? 'any' : peopleFilter,
+    person,
     state: stateFilter,
     query: search.trim().slice(0, 300),
     project,
@@ -768,7 +812,7 @@ const absorbProjectsFromItems = (): void => {
 
 const loadProjectCatalog = async (): Promise<void> => {
   if (projectServiceTried) return;
-  const issueUrl = selected?.url ?? items[0]?.url;
+  const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
   if (!issueUrl) return;
   projectServiceTried = true;
   try {
@@ -783,6 +827,46 @@ const loadProjectCatalog = async (): Promise<void> => {
     }
   } catch {
     // The editing token is optional; projects seen in loaded issues still filter.
+  }
+};
+
+const loadPeopleCatalog = async (): Promise<void> => {
+  if (peopleServiceTried) return;
+  const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
+  if (!issueUrl) return;
+  peopleServiceTried = true;
+  try {
+    const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+      issueUrl,
+      ...(projectFilter !== null ? { project: projectFilter } : {}),
+    });
+    const currentSelected = peopleFilter.startsWith('user:')
+      ? peopleCatalog.find((option) => option.id === peopleFilter) ?? null
+      : null;
+    const incoming = personOptionsFrom(answer.people);
+    const merged = mergePersonOptions(currentSelected ? [currentSelected] : [], incoming);
+    if (merged.length === 0) {
+      const derived = personOptionsFrom(items.flatMap((item) => (
+        item.assignee?.name ? [{ username: item.assignee.name, name: item.assignee.name }] : []
+      )));
+      if (derived.length > 0) {
+        peopleCatalog = mergePersonOptions(currentSelected ? [currentSelected] : [], derived);
+        updatePeopleSelect();
+        return;
+      }
+    }
+    peopleCatalog = merged;
+    updatePeopleSelect();
+  } catch {
+    if (peopleCatalog.length === 0) {
+      const derived = personOptionsFrom(items.flatMap((item) => (
+        item.assignee?.name ? [{ username: item.assignee.name, name: item.assignee.name }] : []
+      )));
+      if (derived.length > 0) {
+        peopleCatalog = derived;
+        updatePeopleSelect();
+      }
+    }
   }
 };
 
@@ -805,11 +889,21 @@ let updatePreview: (value: string) => void = () => {};
 let searchField: ReturnType<typeof mountSearchField>;
 
 const applyPreviewFilters = (jql: string) => {
-  const nextPeople = jql.includes('assignee = currentUser()')
-    ? 'me'
-    : (jql.includes('reporter = currentUser()') ? 'any' : 'any');
-  peopleFilter = nextPeople;
-  peopleSelect.update({ value: peopleFilter });
+  const explicitAssignee = /assignee\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(jql);
+  const currentUserAssignee = /assignee\s*=\s*currentUser\(\)/i.test(jql);
+  if (currentUserAssignee) {
+    peopleFilter = 'me';
+  } else if (explicitAssignee?.[1]) {
+    const username = explicitAssignee[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    const personId = `user:${username}`;
+    if (!peopleCatalog.some((option) => option.id === personId)) {
+      peopleCatalog = mergePersonOptions(peopleCatalog, personOptionsFrom([{ username, name: username }]));
+    }
+    peopleFilter = personId;
+  } else {
+    peopleFilter = 'any';
+  }
+  updatePeopleSelect();
   const nextState = jql.includes('statusCategory != Done') ? 'open' : 'all';
   stateFilter = nextState;
   stateSelect.update({ value: stateFilter });
@@ -1042,8 +1136,8 @@ const applyPreset = async (id: string): Promise<void> => {
   peopleFilter = preset.people === 'created' || preset.people === 'any' ? preset.people : 'me';
   stateFilter = preset.state;
   search = preset.query;
-  query = preset.query.trim() === '' ? null : preset.query.trim();
-  peopleSelect.update({ value: peopleFilter });
+  query = preset.query.trim() === '' ? null : (issueKeyFromInput(preset.query) ?? preset.query.trim());
+  updatePeopleSelect();
   stateSelect.update({ value: stateFilter });
   searchField.update({ value: search });
   suggestBox.classList.add('oc-hidden');
@@ -1062,7 +1156,7 @@ const showError = (message: string | null): void => {
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 updatePreview = (value: string): void => {
-  const preview = previewJql(value);
+  const preview = previewJql(value, selectedPersonUsername());
   latestPreview = preview;
   if (value.trim() === '' || (preview.jql === '' && !preview.warning)) {
     jqlPreviewBox.classList.add('oc-hidden');
@@ -1741,11 +1835,19 @@ const read = async (append: boolean): Promise<void> => {
   spinnerBox.classList.remove('oc-hidden');
   paintList();
   try {
+    const personUsername = selectedPersonUsername();
+    const personClause = personUsername === null ? null : `assignee = "${escapeJqlValue(personUsername)}"`;
+    const requestQuery = personClause === null
+      ? query
+      : (query !== null && query.trim() !== '' ? `${query} ${personClause}` : personClause);
+    const peopleMode = peopleFilter === 'created'
+      ? 'created'
+      : (peopleFilter === 'any' || personUsername !== null ? 'any' : 'me');
     const answer = await host.tracker.list({
-      ...(query !== null ? { query } : {}),
+      ...(requestQuery !== null ? { query: requestQuery } : {}),
       ...(append && cursor !== null ? { cursor } : {}),
       state: stateFilter,
-      people: peopleFilter,
+      people: peopleMode,
       priority: 'all',
       ...(projectFilter !== null ? { containerId: projectFilter } : {}),
     });
@@ -1764,8 +1866,10 @@ const read = async (append: boolean): Promise<void> => {
     items = [...items, ...answer.items.filter((item) => !known.has(item.id))];
     cursor = answer.cursor;
     hasMore = answer.hasMore;
+    if (items[0]?.url) knownIssueUrl = items[0].url;
     absorbProjectsFromItems();
     void loadProjectCatalog();
+    void loadPeopleCatalog();
   } catch (error) {
     if (seq !== requestSeq) return;
     if (!append) items = [];
@@ -1809,6 +1913,7 @@ const selectItem = async (identifier: string): Promise<void> => {
       paintStatus();
     } else {
       selected = answer.item;
+      if (selected?.url) knownIssueUrl = selected.url;
       if (selected && selected.identifier !== previousId) {
         commentDraft = '';
         commentPosting = false;

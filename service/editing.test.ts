@@ -47,6 +47,14 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {})
     if (method === 'GET' && path.endsWith('/rest/api/2/project')) {
       return json([{ id: '10001', key: 'PROJ', name: 'Project One' }, { id: '10002', key: 'ENG', name: 'Engineering' }, { key: '' }]);
     }
+    if (method === 'GET' && path.endsWith('/rest/api/2/user/assignable/search')) {
+      return json([
+        { name: 'mona', displayName: 'Mona Lisa', active: true },
+        { name: 'zoe', displayName: 'Zoe', active: false },
+        { name: 'alan', displayName: 'Alan', active: true },
+        { name: '', displayName: 'No username' },
+      ]);
+    }
     if (method === 'GET' && path.endsWith('/editmeta')) return json(editmeta);
     if (method === 'GET' && path.endsWith('/issue/PROJ-1')) return json(issue);
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
@@ -183,6 +191,23 @@ describe('Jira panel editing service', () => {
     const second = await editing.handle('/edit/projects', JSON.stringify({ issueUrl }));
     expect(second.status).toBe(200);
     expect(calls.filter((call) => call.url.endsWith('/rest/api/2/project')).length).toBe(1);
+  });
+
+  test('lists assignable people for the person filter and caches per project', async () => {
+    const { calls, editing } = fakeJira();
+    const first = await editing.handle('/edit/people', JSON.stringify({ issueUrl, project: 'PROJ' }));
+    expect(first).toEqual({
+      status: 200,
+      body: { ok: true, data: { people: [
+        { username: 'alan', name: 'Alan' },
+        { username: 'mona', name: 'Mona Lisa' },
+      ] } },
+    });
+    const request = calls.find((call) => call.url.includes('/user/assignable/search'));
+    expect(new URL(request?.url ?? 'https://x').searchParams.get('project')).toBe('PROJ');
+    const second = await editing.handle('/edit/people', JSON.stringify({ issueUrl, project: 'PROJ' }));
+    expect(second.status).toBe(200);
+    expect(calls.filter((call) => call.url.includes('/user/')).length).toBe(1);
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

@@ -165,10 +165,13 @@ export const mergeProjectOptions = (
   return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
 };
 
+export type SavedQuickFilterPerson = { username: string; name: string };
+
 export type SavedQuickFilter = {
   id: string;
   name: string;
   people: string;
+  person: SavedQuickFilterPerson | null;
   state: string;
   query: string;
   project: ProjectOption | null;
@@ -195,6 +198,12 @@ export const parseSavedQuickFilters = (value: unknown): SavedQuickFilter[] => {
     const people = entry.people === 'created' || entry.people === 'any' || entry.people === 'me' ? entry.people : 'me';
     const state = typeof entry.state === 'string' && entry.state.trim() !== '' ? entry.state.trim().slice(0, 40) : 'open';
     const query = typeof entry.query === 'string' ? entry.query.slice(0, 300) : '';
+    let person: SavedQuickFilterPerson | null = null;
+    if (isRecord(entry.person)) {
+      const username = typeof entry.person.username === 'string' ? entry.person.username.trim().slice(0, 128) : '';
+      const display = typeof entry.person.name === 'string' ? entry.person.name.trim().slice(0, 256) : '';
+      if (username !== '') person = { username, name: display !== '' ? display : username };
+    }
     let project: ProjectOption | null = null;
     if (isRecord(entry.project)) {
       const id = typeof entry.project.id === 'string' ? entry.project.id.trim().toUpperCase() : '';
@@ -213,7 +222,7 @@ export const parseSavedQuickFilters = (value: unknown): SavedQuickFilter[] => {
     }
     names.add(name.toLowerCase());
     ids.add(id);
-    result.push({ id, name, people, state, query, project });
+    result.push({ id, name, people, person, state, query, project });
     if (result.length >= MAX_SAVED_FILTERS) break;
   }
   return result;
@@ -239,6 +248,35 @@ export const removeSavedQuickFilter = (
   list: readonly SavedQuickFilter[],
   id: string,
 ): SavedQuickFilter[] => list.filter((entry) => entry.id !== id);
+
+export type PersonOption = { id: string; label: string; hint?: string };
+
+export const personOptionsFrom = (
+  people: ReadonlyArray<{ username?: string | null; name?: string | null }>,
+): PersonOption[] => {
+  const options = new Map<string, PersonOption>();
+  for (const person of people) {
+    const username = typeof person.username === 'string' ? person.username.trim().replace(/\s+/g, ' ').slice(0, 128) : '';
+    if (username === '') continue;
+    const display = typeof person.name === 'string' ? person.name.trim().replace(/\s+/g, ' ').slice(0, 256) : '';
+    const label = display !== '' ? display : username;
+    options.set(`user:${username}`, { id: `user:${username}`, label, ...(label !== username ? { hint: username } : {}) });
+  }
+  return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
+};
+
+export const mergePersonOptions = (
+  current: readonly PersonOption[],
+  incoming: readonly PersonOption[],
+): PersonOption[] => {
+  const options = new Map<string, PersonOption>();
+  for (const option of current) options.set(option.id, option);
+  for (const option of incoming) {
+    const previous = options.get(option.id);
+    options.set(option.id, { ...previous, ...option });
+  }
+  return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
+};
 
 export const PEOPLE_OPTIONS = [
   { id: 'me', label: 'Assigned to me' },

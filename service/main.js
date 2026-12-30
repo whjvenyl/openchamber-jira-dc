@@ -538,6 +538,22 @@ var peopleCondition = (people) => {
   }
 };
 var JQL_KEYWORDS = new Set(["AND", "OR", "NOT", "IN", "IS", "EMPTY", "ORDER", "BY", "ASC", "DESC"]);
+var extractExplicitAssignee = (query) => {
+  const conditions = [];
+  if (typeof query !== "string" || query === "")
+    return { conditions, rest: "" };
+  const rest = query.replace(/(?:^|\s)assignee\s*=\s*"(?:\\.|[^"\\])*"(?=\s|$)/gi, (match) => {
+    const raw = /assignee\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(match)?.[1] ?? "";
+    const value = raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
+    if (value !== "") {
+      const condition = `assignee = "${escapeJqlString(value)}"`;
+      if (!conditions.includes(condition))
+        conditions.push(condition);
+    }
+    return " ";
+  }).trim();
+  return { conditions, rest };
+};
 var queryMentionsPriority = (query) => /\bpriority\b|\bp[1-5]\b/i.test(query);
 var parseNaturalJql = (query, priorityNames = []) => {
   const trimmed = query.trim();
@@ -693,21 +709,30 @@ var buildJql = (input, priorityNames) => {
       return { jql: "", matchesNothing: true };
     conditions.push(`priority in (${names.map((name) => `"${escapeJqlString(name)}"`).join(", ")})`);
   }
-  const query = input.query?.trim() ?? "";
-  if (query !== "") {
-    if (isIssueKey(query)) {
-      const escaped = escapeJqlString(query);
-      conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
-    } else {
-      const natural = parseNaturalJql(query, priorityNames);
-      if (natural.matched) {
-        for (const condition of natural.conditions) {
-          if (!conditions.includes(condition))
-            conditions.push(condition);
-        }
-      } else {
+  const rawQuery = input.query?.trim() ?? "";
+  if (rawQuery !== "") {
+    const explicit = extractExplicitAssignee(rawQuery);
+    for (const condition of explicit.conditions) {
+      if (!conditions.includes(condition))
+        conditions.push(condition);
+    }
+    const query = explicit.rest.trim();
+    if (query !== "") {
+      if (isIssueKey(query)) {
         const escaped = escapeJqlString(query);
-        conditions.push(`text ~ "${escaped}"`);
+        conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
+      } else {
+        const natural = parseNaturalJql(query, priorityNames);
+        if (natural.matched) {
+          for (const condition of natural.conditions) {
+            const overridden = explicit.conditions.length > 0 && condition === "assignee = currentUser()";
+            if (!overridden && !conditions.includes(condition))
+              conditions.push(condition);
+          }
+        } else {
+          const escaped = escapeJqlString(query);
+          conditions.push(`text ~ "${escaped}"`);
+        }
       }
     }
   }
@@ -2880,7 +2905,7 @@ var createServiceServer = ({ token, tracker, editing }) => {
       }
       return;
     }
-    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects")) {
+    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects" || request.url === "/edit/people")) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);
@@ -2902,7 +2927,7 @@ var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Cen
 
 Jira Data Center:
 - Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, Summarize Jira issue to chat adds the issue description and newest comments to the composer, and Start session from Jira issue creates a worktree/branch and session with the issue attached.
-- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes. The Jira rail panel provides segmented quick filters with your own saved views (Save view stores the current project/state/people/search per account and renders it beside the built-in presets), recent searches, compact project/state/people filters, search that accepts a pasted issue key or Jira link, issue-key autocomplete, a natural-language JQL preview with Apply, rich issue rows (state glyph, assignee, age, priority, label tags), an issue preview with state pill, metadata, rendered Markdown description and comments, sub-issues, a Leave a comment box and a pinned action bar (Start work, Edit issue, Link to chat, Summarize, branch-name copy, Open issue). Panel editing needs a Personal access token for editing saved in Settings → Extensions → Jira Data Center; the native tracker surfaces remain read-only for fields.
+- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes. The Jira rail panel provides segmented quick filters with your own saved views (Save view stores the current project/state/people/search per account and renders it beside the built-in presets), recent searches, searchable project and person pickers plus a compact state filter, search that accepts a pasted issue key or Jira link, issue-key autocomplete, a natural-language JQL preview with Apply, rich issue rows (state glyph, assignee, age, priority, label tags), an issue preview with state pill, metadata, rendered Markdown description and comments, sub-issues, a Leave a comment box and a pinned action bar (Start work, Edit issue, Link to chat, Summarize, branch-name copy, Open issue). Panel editing needs a Personal access token for editing saved in Settings → Extensions → Jira Data Center; the native tracker surfaces remain read-only for fields.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.
 - State changes use the issue's available workflow transition to the target status. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
@@ -3104,6 +3129,7 @@ var parseLabels = (value) => {
 var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
   const fieldCache = new Map;
   const projectCache = new Map;
+  const peopleCache = new Map;
   const readToken = async () => {
     let settings = {};
     try {
@@ -3393,6 +3419,66 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
     projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { projects: list };
   };
+  const people = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
+    const cacheKey = `${server}\x00${projectKey ?? "*"}`;
+    const cached = peopleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return { people: cached.people };
+    const token = await readToken();
+    const attempts = [];
+    if (projectKey) {
+      attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, maxResults: "100" } });
+    }
+    attempts.push({ path: "/rest/api/2/user/search", query: { username: ".", maxResults: "100" } });
+    if (projectKey) {
+      attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: ".", project: projectKey, maxResults: "100" } });
+    }
+    attempts.push({ path: "/rest/api/2/user/picker", query: { query: ".", maxResults: "100" } });
+    let values = null;
+    let lastError = null;
+    for (const attempt of attempts) {
+      try {
+        const payload = await api(server, token, "GET", attempt.path, { query: attempt.query });
+        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.users) ? payload.users : null;
+        if (found) {
+          values = found;
+          break;
+        }
+      } catch (error) {
+        lastError = error;
+        if (error instanceof EditingError && error.code === "EDIT_AUTH_FAILED")
+          throw error;
+      }
+    }
+    if (!values) {
+      throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return people for filtering.", 502, "JIRA_MALFORMED");
+    }
+    const seen = new Set;
+    const list = [];
+    for (const entry of values) {
+      if (!isRecord(entry) || entry.active === false)
+        continue;
+      const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? "";
+      const name = textOf(entry.displayName)?.trim() ?? textOf(entry.emailAddress)?.trim() ?? username;
+      if (username.trim() === "")
+        continue;
+      const dedupe = username.trim().toLowerCase();
+      if (seen.has(dedupe))
+        continue;
+      seen.add(dedupe);
+      list.push({ username: truncate(username.trim(), 128), name: truncate(name || username.trim(), 256) });
+      if (list.length >= 100)
+        break;
+    }
+    list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
+    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { people: list };
+  };
   const comment = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -3435,6 +3521,10 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
         if (path === "/edit/projects") {
           const input = JSON.parse(rawBody);
           return { status: 200, body: { ok: true, data: await projects(input) } };
+        }
+        if (path === "/edit/people") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await people(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: "Unknown Jira edit route.", code: "NOT_FOUND" } } };
       } catch (error) {

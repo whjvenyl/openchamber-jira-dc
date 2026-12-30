@@ -7,6 +7,8 @@ import {
   detailMetaRows,
   issueKeyFromInput,
   MAX_SAVED_FILTERS,
+  mergePersonOptions,
+  personOptionsFrom,
   parseSavedQuickFilters,
   removeSavedQuickFilter,
   savedFiltersKey,
@@ -97,6 +99,22 @@ describe('Jira rail panel helpers', () => {
     expect(merged.map((option) => option.id)).toEqual(['ENG', 'JEAP', 'SBIM']);
   });
 
+  test('builds and merges searchable person options with username hints', () => {
+    const options = personOptionsFrom([
+      { username: 'mona', name: 'Mona Lisa' },
+      { username: 'zoe', name: '' },
+      { username: 'MONA', name: 'Duplicate' },
+      { username: '  ', name: 'Bad' },
+    ]);
+    expect(options).toEqual([
+      { id: 'user:MONA', label: 'Duplicate', hint: 'MONA' },
+      { id: 'user:mona', label: 'Mona Lisa', hint: 'mona' },
+      { id: 'user:zoe', label: 'zoe' },
+    ]);
+    const merged = mergePersonOptions(options, personOptionsFrom([{ username: 'alan', name: 'Alan' }]));
+    expect(merged.map((option) => option.id)).toEqual(['user:alan', 'user:MONA', 'user:mona', 'user:zoe']);
+  });
+
   test('maps state options, presets and recent searches', () => {
     expect(stateOptionsOf(['open', 'all', 'in-progress']).map((option) => option.id)).toEqual(['open', 'all', 'in-progress']);
     expect(presetToFilters('my-bugs')).toMatchObject({ people: 'me', state: 'open', query: 'my open bugs' });
@@ -132,27 +150,29 @@ describe('Jira rail panel helpers', () => {
       { name: '   ' },
       'bad',
       { id: 'b', name: 'All', people: 'unknown', state: '', query: 4 },
+      { id: 'c', name: 'Mona bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'open', query: '' },
     ]);
     expect(parsed).toEqual([
-      { id: 'a', name: 'My open PISA', people: 'me', state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA', hint: 'PISA NG' } },
-      { id: 'saved-2', name: 'Duplicate id', people: 'any', state: 'all', query: '', project: null },
-      { id: 'b', name: 'All', people: 'me', state: 'open', query: '', project: null },
+      { id: 'a', name: 'My open PISA', people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA', hint: 'PISA NG' } },
+      { id: 'saved-2', name: 'Duplicate id', people: 'any', person: null, state: 'all', query: '', project: null },
+      { id: 'b', name: 'All', people: 'me', person: null, state: 'open', query: '', project: null },
+      { id: 'c', name: 'Mona bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'open', query: '', project: null },
     ]);
 
     const created = upsertSavedQuickFilter(parsed, {
-      id: 'new-id', name: 'Bugs', people: 'me', state: 'open', query: 'my bugs', project: null,
+      id: 'new-id', name: 'Bugs', people: 'me', person: null, state: 'open', query: 'my bugs', project: null,
     });
     expect(created.replaced).toBe(false);
     expect(created.saved.id).toBe('new-id');
-    expect(created.list.map((entry) => entry.name)).toEqual(['My open PISA', 'Duplicate id', 'All', 'Bugs']);
+    expect(created.list.map((entry) => entry.name)).toEqual(['My open PISA', 'Duplicate id', 'All', 'Mona bugs', 'Bugs']);
 
     const replaced = upsertSavedQuickFilter(created.list, {
-      id: 'ignored', name: 'bugs', people: 'any', state: 'all', query: 'timeout', project: { id: 'ENG', label: 'ENG' },
+      id: 'ignored', name: 'bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'all', query: 'timeout', project: { id: 'ENG', label: 'ENG' },
     });
     expect(replaced.replaced).toBe(true);
-    expect(replaced.saved).toMatchObject({ id: 'new-id', name: 'bugs', people: 'any', state: 'all', query: 'timeout' });
-    expect(replaced.list).toHaveLength(4);
-    expect(removeSavedQuickFilter(replaced.list, 'new-id').map((entry) => entry.id)).toEqual(['a', 'saved-2', 'b']);
+    expect(replaced.saved).toMatchObject({ id: 'new-id', name: 'bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'all', query: 'timeout' });
+    expect(replaced.list).toHaveLength(5);
+    expect(removeSavedQuickFilter(replaced.list, 'new-id').map((entry) => entry.id)).toEqual(['a', 'saved-2', 'b', 'c']);
     expect(MAX_SAVED_FILTERS).toBe(12);
   });
 

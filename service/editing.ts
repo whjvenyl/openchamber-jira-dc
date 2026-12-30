@@ -36,6 +36,7 @@ export type EditingHandler = (path: string, body: string) => Promise<EditingRepl
 
 export type EditOption = { id: string; name: string };
 export type EditProject = { key: string; name: string };
+export type EditPerson = { username: string; name: string };
 export type EditMeta = {
   identifier: string;
   summary: string;
@@ -242,6 +243,7 @@ export type JiraEditingOptions = {
 export const createJiraEditing = ({ readSettings, request = defaultRequester }: JiraEditingOptions) => {
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
   const projectCache = new Map<string, { projects: EditProject[]; expiresAt: number }>();
+  const peopleCache = new Map<string, { people: EditPerson[]; expiresAt: number }>();
 
   const readToken = async (): Promise<string> => {
     let settings: Record<string, string> = {};
@@ -545,6 +547,66 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
     return { projects: list };
   };
 
+  const people = async (input: unknown): Promise<{ people: EditPerson[] }> => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
+    const cacheKey = `${server}\0${projectKey ?? '*'}`;
+    const cached = peopleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return { people: cached.people };
+    const token = await readToken();
+    const attempts: Array<{ path: string; query: Record<string, string> }> = [];
+    if (projectKey) {
+      attempts.push({ path: '/rest/api/2/user/assignable/search', query: { project: projectKey, maxResults: '100' } });
+    }
+    attempts.push({ path: '/rest/api/2/user/search', query: { username: '.', maxResults: '100' } });
+    if (projectKey) {
+      attempts.push({ path: '/rest/api/2/user/assignable/search', query: { username: '.', project: projectKey, maxResults: '100' } });
+    }
+    attempts.push({ path: '/rest/api/2/user/picker', query: { query: '.', maxResults: '100' } });
+    let values: unknown[] | null = null;
+    let lastError: unknown = null;
+    for (const attempt of attempts) {
+      try {
+        const payload = await api(server, token, 'GET', attempt.path, { query: attempt.query });
+        const found = Array.isArray(payload)
+          ? payload
+          : isRecord(payload) && Array.isArray(payload.users)
+            ? payload.users
+            : null;
+        if (found) {
+          values = found;
+          break;
+        }
+      } catch (error) {
+        lastError = error;
+        if (error instanceof EditingError && error.code === 'EDIT_AUTH_FAILED') throw error;
+      }
+    }
+    if (!values) {
+      throw lastError instanceof EditingError
+        ? lastError
+        : new EditingError('Jira did not return people for filtering.', 502, 'JIRA_MALFORMED');
+    }
+    const seen = new Set<string>();
+    const list: EditPerson[] = [];
+    for (const entry of values) {
+      if (!isRecord(entry) || entry.active === false) continue;
+      const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? '';
+      const name = textOf(entry.displayName)?.trim() ?? textOf(entry.emailAddress)?.trim() ?? username;
+      if (username.trim() === '') continue;
+      const dedupe = username.trim().toLowerCase();
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      list.push({ username: truncate(username.trim(), 128), name: truncate(name || username.trim(), 256) });
+      if (list.length >= 100) break;
+    }
+    list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
+    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { people: list };
+  };
+
   const comment = async (input: unknown): Promise<{ identifier: string; commentId: string }> => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -587,6 +649,10 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
         if (path === '/edit/projects') {
           const input = JSON.parse(rawBody) as unknown;
           return { status: 200, body: { ok: true, data: await projects(input) } };
+        }
+        if (path === '/edit/people') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await people(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: 'Unknown Jira edit route.', code: 'NOT_FOUND' } } };
       } catch (error) {

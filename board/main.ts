@@ -107,10 +107,15 @@ let selectedIdentifier: string | null = null;
 const shell = el('div', 'board-shell');
 root.append(shell);
 
-const toolbar = el('header', 'board-toolbar');
-shell.append(toolbar);
+const header = el('header', 'board-header');
+shell.append(header);
 const heading = el('h1', 'board-heading', 'Jira Board');
-toolbar.append(heading);
+header.append(heading);
+const headerActions = el('div', 'board-header-actions');
+header.append(headerActions);
+
+const toolbar = el('div', 'board-filters');
+shell.append(toolbar);
 
 const scopeBox = el('div');
 const peopleBox = el('div');
@@ -176,14 +181,11 @@ searchInput.placeholder = 'Search or filter JQL…';
 searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL');
 toolbar.append(searchInput);
 
-const spacer = el('div', 'board-toolbar-spacer');
-toolbar.append(spacer);
-
 const refreshBox = el('div');
 const newBox = el('div');
 refreshBox.className = 'board-toolbar-action';
 newBox.className = 'board-toolbar-action';
-toolbar.append(refreshBox, newBox);
+headerActions.append(refreshBox, newBox);
 
 let createBox: ReturnType<typeof createCreateController> | null = null;
 mountButton(refreshBox, {

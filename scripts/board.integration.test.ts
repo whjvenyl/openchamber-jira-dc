@@ -299,7 +299,7 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.textContent).toContain('To Do');
       expect(rootNode.textContent).toContain('In Progress');
       expect(rootNode.textContent).toContain('Done');
-      const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-toolbar .oc-sdk-select'));
+      const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-filters .oc-sdk-select'));
       expect(selects).toHaveLength(3);
       const scopeTrigger = selects[0]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
       const peopleTrigger = selects[1]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;

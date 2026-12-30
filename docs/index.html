@@ -296,6 +296,61 @@
     .meta-value-text.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .meta-long-actions { display: inline-flex; align-items: center; gap: 6px; }
     .description.clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
+    .board-window { width: 100%; min-height: 640px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #151515; box-shadow: 0 24px 70px rgb(0 0 0 / 45%); display: flex; flex-direction: column; }
+    .demo-board { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: #151515; color: var(--fg); }
+    .db-header { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px 6px; }
+    .db-title { margin: 0; flex: 1 1 auto; font-size: 14px; font-weight: 650; }
+    .db-header-actions { display: inline-flex; align-items: center; gap: 6px; }
+    .db-header-actions .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+    .db-filters { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 10px; border-bottom: 1px solid var(--border); position: relative; }
+    .db-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 1 190px; min-width: 110px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: var(--muted-surface); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; max-width: 220px; }
+    .db-trigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .db-trigger svg { width: 12px; height: 12px; flex: none; fill: var(--muted); }
+    .db-trigger:hover { background: #262626; }
+    .db-search { flex: 1.3 1 220px; min-width: 170px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: var(--muted-surface); color: var(--fg); font: inherit; font-size: 12px; outline: none; }
+    .db-search:focus { box-shadow: inset 0 0 0 1px #666; }
+    .db-popup { position: absolute; top: 38px; z-index: 20; width: 320px; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid #3a3a3a; border-radius: 10px; background: #1c1c1c; box-shadow: 0 18px 40px rgb(0 0 0 / 55%); }
+    .db-popup.scope { left: 14px; }
+    .db-popup.people { left: 210px; }
+    .db-popup-search { width: 100%; height: 30px; margin-bottom: 4px; padding: 0 8px; border: 1px solid #444; border-radius: 6px; background: #161616; color: var(--fg); font: inherit; font-size: 12px; outline: none; }
+    .db-group { padding: 7px 8px 3px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .db-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+    .db-option:hover { background: var(--hover); }
+    .db-option small { margin-inline-start: auto; color: var(--muted); font-size: 10.5px; }
+    .db-empty-popup { padding: 12px 8px; color: var(--muted); font-size: 12px; }
+    .db-columns { flex: 1 1 auto; min-height: 0; display: flex; align-items: flex-start; gap: 12px; padding: 14px; overflow: auto; }
+    .db-column { flex: 0 0 272px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: #191919; transition: border-color .15s ease, background .15s ease; }
+    .db-column.drop { border-color: #6d6d6d; background: #1f1f1f; }
+    .db-col-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
+    .db-col-title { margin: 0; font-size: 12px; font-weight: 650; }
+    .db-col-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .db-col-list { display: flex; flex-direction: column; gap: 8px; min-height: 42px; }
+    .db-col-empty { padding: 12px 4px; color: var(--muted); font-size: 11px; text-align: center; }
+    .db-card { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: #161616; cursor: pointer; box-shadow: 0 1px 2px rgb(0 0 0 / 15%); }
+    .db-card:hover { border-color: #4a4a4a; background: #1b1b1b; }
+    .db-card.attention { border-inline-start: 3px solid var(--warning); padding-inline-start: 8px; }
+    .db-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; }
+    .db-card-key { font-family: var(--mono); font-size: 10.5px; }
+    .db-card-priority { margin-inline-start: auto; padding: 1px 5px; border-radius: 4px; background: var(--muted-surface); font-size: 10px; font-weight: 550; color: var(--muted); }
+    .db-card-priority.high { color: var(--warning); }
+    .db-card-priority.urgent { color: var(--error); }
+    .db-card-title { font-size: 12.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+    .db-card-labels { display: flex; flex-wrap: wrap; gap: 3px 5px; }
+    .db-card-label { padding: 1px 5px; border-radius: 4px; background: var(--muted-surface); color: var(--muted); font-size: 10px; }
+    .db-card-foot { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; }
+    .db-avatar { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--muted-surface); color: var(--muted); font-size: 8px; font-weight: 650; flex: none; }
+    .db-assignee { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .db-agent { margin-inline-start: auto; padding: 1px 5px; border-radius: 999px; font-size: 10px; font-weight: 600; }
+    .db-agent[data-tone="info"] { color: var(--info); background: rgb(119 169 255 / 14%); }
+    .db-agent[data-tone="success"] { color: var(--success); background: rgb(116 211 140 / 14%); }
+    .db-agent[data-tone="warning"] { color: var(--warning); background: rgb(240 184 90 / 14%); }
+    .db-agent[data-tone="neutral"] { color: var(--muted); background: var(--muted-surface); }
+    .db-action { margin-inline-start: auto; border: 0; border-radius: 4px; padding: 2px 5px; background: transparent; color: var(--muted); font: inherit; font-size: 10px; cursor: pointer; }
+    .db-action:hover { color: var(--fg); background: var(--hover); }
+    .db-card-foot .db-agent + .db-action { margin-inline-start: 0; }
+    body.shot:not(.shot-board) #try-board { display: none !important; }
+    body.shot-board #try { display: none !important; }
+    body.shot-board .board-window { width: 1080px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
     .section-toggle, .comment-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; height: 28px; min-height: 36px; padding: 0 8px; margin-inline-start: -6px; margin-top: 4px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.45; white-space: nowrap; cursor: pointer; transition: color 0.15s ease; }
     .section-toggle:hover, .section-toggle:focus-visible, .section-toggle[aria-expanded="true"], .comment-toggle:hover, .comment-toggle:focus-visible, .comment-toggle[aria-expanded="true"] { color: var(--fg); }
     .section-toggle:focus-visible, .comment-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 60%, transparent); outline-offset: -1.5px; }
@@ -388,7 +443,7 @@
       <div class="wrap">
         <p class="eyebrow"><i></i> OpenChamber extension · Jira Data Center &amp; Server</p>
         <h1>Your Jira backlog, in the room where the work happens.</h1>
-        <p class="lede">A native-styled rail panel for OpenChamber with token-searching grouped pickers, favourite and saved filters, raw JQL, a create issue dialog, inline and custom field editing, issue links, attachments and comment attachments. Jira remains the source of truth; reads go through <code class="inline">host.tracker</code>.</p>
+        <p class="lede">A native-styled rail panel and full-screen Jira Board for OpenChamber with grouped token-searching filters, favourite and saved views, raw JQL, create/edit, attachments, workflow drag/drop and shared Start agent sessions. Jira remains the source of truth; reads go through <code class="inline">host.tracker</code>.</p>
         <div class="hero-actions">
           <a class="button primary" href="#try">Try the panel</a>
           <a class="button ghost" href="#screenshots">See screenshots</a>
@@ -436,6 +491,23 @@
       </div>
     </section>
 
+    <section id="try-board" class="wrap">
+      <div class="section-head">
+        <h2>Try the Jira Board</h2>
+        <p>The full-screen Jira Board page uses grouped searchable Scope and People filters, JQL search and real workflow columns. Drag a card between columns, filter by people or search for an issue key.</p>
+      </div>
+      <div class="board-window" id="board-window">
+        <div class="native-bar">
+          <span class="native-title"><img src="jira-mark.svg" alt="" /> Jira Board</span>
+          <span class="native-actions" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </span>
+        </div>
+        <div class="demo-board" id="demo-board"></div>
+      </div>
+    </section>
+
     <section id="features" class="wrap">
       <div class="section-head">
         <h2>Small details that remove tab switches</h2>
@@ -459,6 +531,7 @@
       </div>
       <div class="shots">
         <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
+        <figure><img src="screenshots/board.png" alt="Jira Board page with grouped Scope and People filters, workflow columns and linked agent badges" loading="lazy" /><figcaption>Full-screen Jira Board with grouped filters, workflow columns, card fields and linked agent statuses.</figcaption></figure>
         <figure><img src="screenshots/project-filter.png" alt="Grouped Scope picker with Defined filters, Boards, Active sprints and Projects" loading="lazy" /><figcaption>Grouped searchable Scope picker: defined filters first, then boards, active sprints and projects.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, custom fields, Markdown description, links, attachments, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
@@ -478,7 +551,7 @@
       <div class="steps">
         <article class="step"><h3>Add the extension</h3><p>In OpenChamber open Settings → Extensions and add this folder path (or a zipped release), then approve its tracker service and outbound access.</p></article>
         <article class="step"><h3>Connect Jira</h3><p>Settings → Integrations → Extension accounts → Jira Data Center: enter the server URL and a Personal Access Token. For panel editing, create, upload, comments and catalogs, save the same PAT as the secret editing token (an optional per-server JSON token map overrides it for specific servers).</p></article>
-        <article class="step"><h3>Open the panel</h3><p>Pick the Jira icon in the rail, save a view, search or paste an issue key/link, open an issue preview, or start work from an issue.</p></article>
+        <article class="step"><h3>Open the panel or board</h3><p>Pick the Jira icon in the rail for quick issue work, or open <strong>Jira Board</strong> from Extension pages for columns, filters, drag transitions and linked agent sessions.</p></article>
       </div>
     </section>
   </main>
@@ -2414,11 +2487,243 @@
       return overlay;
     }
 
+    const boardDemoCards = issues
+      .filter((issue) => issue.project === 'ORBIT')
+      .map((issue) => ({ ...issue, state: { ...issue.state } }));
+    boardDemoCards.push({
+      id: 'ORBIT-209', project: 'ORBIT', title: 'Document design tokens in the library', state: { name: 'Done', category: 'done' },
+      assignee: 'Patel Sam', age: '3 d ago', priority: 'Medium', labels: ['Docs'],
+    });
+    const boardDemoSessions = {
+      'ORBIT-210': { label: 'Running', tone: 'info', attention: false },
+      'ORBIT-212': { label: 'Question', tone: 'warning', attention: true },
+      'ORBIT-204': { label: 'Finished', tone: 'success', attention: false },
+    };
+    const boardDemo = { scope: 'Orbit Scrum', people: 'any', query: '', open: null, dragging: null, focusSearch: false };
+    const BOARD_COLUMNS = [
+      { id: 'todo', name: 'To Do', category: 'todo' },
+      { id: 'in-progress', name: 'In Progress', category: 'in-progress' },
+      { id: 'done', name: 'Done', category: 'done' },
+    ];
+    const boardPeopleLabel = () => {
+      if (boardDemo.people === 'any') return 'Any person';
+      if (boardDemo.people === 'me') return 'Assigned to me';
+      if (boardDemo.people === 'unassigned') return 'Unassigned';
+      return boardDemo.people;
+    };
+    const boardVisibleCards = () => {
+      let list = boardDemoCards;
+      if (boardDemo.scope === 'Frontend open') list = list.filter((issue) => (issue.labels || []).includes('Frontend') && issue.state.category !== 'done');
+      if (boardDemo.scope === 'My open work') list = list.filter((issue) => issue.assignee === currentUser.name && issue.state.category !== 'done');
+      if (boardDemo.people === 'me') list = list.filter((issue) => issue.assignee === currentUser.name);
+      if (boardDemo.people === 'unassigned') list = list.filter((issue) => !issue.assignee || issue.assignee === 'Unassigned');
+      if (!['any', 'me', 'unassigned'].includes(boardDemo.people)) list = list.filter((issue) => issue.assignee === boardDemo.people);
+      const tokens = boardDemo.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      if (tokens.length > 0) {
+        list = list.filter((issue) => {
+          const haystack = `${issue.id} ${issue.title} ${issue.assignee || ''} ${(issue.labels || []).join(' ')}`.toLowerCase();
+          return tokens.every((token) => haystack.includes(token));
+        });
+      }
+      return list;
+    };
+    function renderBoardDemo() {
+      const root = document.getElementById('demo-board');
+      if (!root) return;
+      root.replaceChildren();
+      const header = el('div', 'db-header');
+      header.append(el('h2', 'db-title', 'Jira Board'));
+      const headerActions = el('div', 'db-header-actions');
+      for (const [label, className] of [['Refresh', 'btn outline'], ['New issue', 'btn default']]) {
+        const button = el('button', className, label);
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          if (label === 'New issue') {
+            issues.unshift({ id: 'ORBIT-221', project: 'ORBIT', title: 'New board issue', state: { name: 'Open', category: 'todo' }, assignee: currentUser.name, age: 'now', priority: 'Medium', labels: ['Frontend'] });
+            boardDemoCards.unshift({ id: 'ORBIT-221', project: 'ORBIT', title: 'New board issue', state: { name: 'Open', category: 'todo' }, assignee: currentUser.name, age: 'now', priority: 'Medium', labels: ['Frontend'] });
+          }
+          renderBoardDemo();
+        });
+        headerActions.append(button);
+      }
+      header.append(headerActions);
+      const filters = el('div', 'db-filters');
+      const scopeButton = el('button', 'db-trigger');
+      scopeButton.type = 'button';
+      scopeButton.innerHTML = `<span>${boardDemo.scope}</span><svg viewBox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"/></svg>`;
+      scopeButton.addEventListener('click', () => { boardDemo.open = boardDemo.open === 'scope' ? null : 'scope'; renderBoardDemo(); });
+      const peopleButton = el('button', 'db-trigger');
+      peopleButton.type = 'button';
+      peopleButton.innerHTML = `<span>${boardPeopleLabel()}</span><svg viewBox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"/></svg>`;
+      peopleButton.addEventListener('click', () => { boardDemo.open = boardDemo.open === 'people' ? null : 'people'; renderBoardDemo(); });
+      const search = el('input', 'db-search');
+      search.value = boardDemo.query;
+      search.placeholder = 'Search or filter JQL…';
+      search.setAttribute('aria-label', 'Filter board cards');
+      search.addEventListener('input', () => { boardDemo.query = search.value; boardDemo.focusSearch = true; renderBoardDemo(); });
+      filters.append(scopeButton, peopleButton, search);
+      if (boardDemo.open === 'scope') {
+        const popup = el('div', 'db-popup scope');
+        const popupSearch = el('input', 'db-popup-search');
+        popupSearch.placeholder = 'Search filters, boards, sprints, projects';
+        popup.append(popupSearch);
+        const groups = [
+          { label: 'Defined filters', options: ['All issues', 'Frontend open', 'My open work'] },
+          { label: 'Boards', options: ['Orbit Scrum'] },
+          { label: 'Active sprints', options: ['Orbit Sprint 12'] },
+          { label: 'Projects', options: ['ORBIT'] },
+        ];
+        const paintOptions = () => {
+          for (const child of Array.from(popup.querySelectorAll('.db-group, .db-option, .db-empty-popup'))) child.remove();
+          const query = popupSearch.value.trim().toLowerCase();
+          let count = 0;
+          for (const group of groups) {
+            const matches = group.options.filter((option) => query === '' || option.toLowerCase().includes(query));
+            if (matches.length === 0) continue;
+            popup.append(el('div', 'db-group', group.label));
+            for (const option of matches) {
+              const row = el('button', 'db-option');
+              row.type = 'button';
+              row.append(el('span', '', option));
+              row.addEventListener('click', () => { boardDemo.scope = option; boardDemo.open = null; renderBoardDemo(); });
+              popup.append(row);
+              count += 1;
+            }
+          }
+          if (count === 0) popup.append(el('div', 'db-empty-popup', 'No matches'));
+        };
+        popupSearch.addEventListener('input', paintOptions);
+        paintOptions();
+        filters.append(popup);
+      }
+      if (boardDemo.open === 'people') {
+        const popup = el('div', 'db-popup people');
+        const popupSearch = el('input', 'db-popup-search');
+        popupSearch.placeholder = 'Search people';
+        popup.append(popupSearch);
+        const groups = [
+          { label: 'Defined filters', options: [{ label: 'Any person', value: 'any' }, { label: 'Assigned to me', value: 'me' }, { label: 'Unassigned', value: 'unassigned' }] },
+          { label: 'People', options: people.map((person) => ({ label: person.name, value: person.name, hint: person.username })) },
+        ];
+        const paintOptions = () => {
+          for (const child of Array.from(popup.querySelectorAll('.db-group, .db-option, .db-empty-popup'))) child.remove();
+          const query = popupSearch.value.trim().toLowerCase();
+          let count = 0;
+          for (const group of groups) {
+            const matches = group.options.filter((option) => query === '' || `${option.label} ${option.hint || ''}`.toLowerCase().includes(query));
+            if (matches.length === 0) continue;
+            popup.append(el('div', 'db-group', group.label));
+            for (const option of matches) {
+              const row = el('button', 'db-option');
+              row.type = 'button';
+              row.append(el('span', '', option.label));
+              if (option.hint) row.append(el('small', '', option.hint));
+              row.addEventListener('click', () => { boardDemo.people = option.value; boardDemo.open = null; renderBoardDemo(); });
+              popup.append(row);
+              count += 1;
+            }
+          }
+          if (count === 0) popup.append(el('div', 'db-empty-popup', 'No people found'));
+        };
+        popupSearch.addEventListener('input', paintOptions);
+        paintOptions();
+        filters.append(popup);
+      }
+      const columns = el('div', 'db-columns');
+      const visible = boardVisibleCards();
+      for (const column of BOARD_COLUMNS) {
+        const columnEl = el('section', 'db-column');
+        const cards = visible.filter((issue) => issue.state.category === column.category);
+        const head = el('div', 'db-col-head');
+        head.append(el('h3', 'db-col-title', column.name), el('span', 'db-col-count', String(cards.length)));
+        columnEl.append(head);
+        const list = el('div', 'db-col-list');
+        if (cards.length === 0) list.append(el('div', 'db-col-empty', 'Drop a card here'));
+        for (const issue of cards) {
+          const session = boardDemoSessions[issue.id];
+          const card = el('article', `db-card${session?.attention ? ' attention' : ''}`);
+          card.draggable = true;
+          card.addEventListener('dragstart', (event) => { boardDemo.dragging = issue.id; event.dataTransfer?.setData('text/plain', issue.id); });
+          card.addEventListener('dragend', () => { boardDemo.dragging = null; });
+          const top = el('div', 'db-card-top');
+          top.append(el('span', 'db-card-key', issue.id), el('span', '', issue.id === 'ORBIT-210' ? 'Story' : 'Task'));
+          if (issue.priority) {
+            const priority = el('span', `db-card-priority ${issue.priority.toLowerCase()}`, issue.priority);
+            top.append(priority);
+          }
+          card.append(top, el('div', 'db-card-title', issue.title));
+          if ((issue.labels || []).length > 0) {
+            const labels = el('div', 'db-card-labels');
+            for (const label of issue.labels.slice(0, 3)) labels.append(el('span', 'db-card-label', label));
+            card.append(labels);
+          }
+          const foot = el('div', 'db-card-foot');
+          const assignee = el('span', 'db-assignee');
+          const avatar = el('span', 'db-avatar', (issue.assignee || '?').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase());
+          assignee.append(avatar, ' ', issue.assignee || 'Unassigned');
+          foot.append(assignee);
+          if (session) {
+            const badge = el('span', 'db-agent', session.label);
+            badge.dataset.tone = session.tone;
+            foot.append(badge);
+          }
+          const action = el('button', 'db-action', session ? 'Open chat' : 'Agent');
+          action.type = 'button';
+          action.addEventListener('click', (event) => event.stopPropagation());
+          foot.append(action);
+          card.append(foot);
+          list.append(card);
+        }
+        columnEl.append(list);
+        columnEl.addEventListener('dragover', (event) => {
+          if (!boardDemo.dragging) return;
+          event.preventDefault();
+          columnEl.classList.add('drop');
+        });
+        columnEl.addEventListener('dragleave', (event) => {
+          if (event.relatedTarget instanceof Node && columnEl.contains(event.relatedTarget)) return;
+          columnEl.classList.remove('drop');
+        });
+        columnEl.addEventListener('drop', (event) => {
+          event.preventDefault();
+          columnEl.classList.remove('drop');
+          const id = event.dataTransfer?.getData('text/plain') || boardDemo.dragging;
+          const card = boardDemoCards.find((issue) => issue.id === id);
+          if (card && card.state.category !== column.category) {
+            card.state = { name: column.name === 'To Do' ? 'Open' : column.name, category: column.category };
+          }
+          boardDemo.dragging = null;
+          renderBoardDemo();
+        });
+        columns.append(columnEl);
+      }
+      root.append(header, filters, columns);
+      if (boardDemo.focusSearch) {
+        boardDemo.focusSearch = false;
+        setTimeout(() => {
+          const input = root.querySelector('.db-search');
+          if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+        }, 0);
+      }
+    }
+    document.addEventListener('click', (event) => {
+      if (!boardDemo.open) return;
+      if (event.target instanceof Element && event.target.closest('.db-popup, .db-trigger')) return;
+      boardDemo.open = null;
+      renderBoardDemo();
+    });
+
     function applyShot() {
       const shot = new URLSearchParams(location.search).get('shot');
       if (!shot) return;
       document.body.classList.add('shot');
-      if (shot === 'list') {
+      if (shot === 'board') {
+        document.body.classList.add('shot-board');
+        boardDemo.open = null;
+        boardDemo.query = '';
+        boardDemo.people = 'any';
+        boardDemo.scope = 'Orbit Scrum';
+      } else if (shot === 'list') {
         state.view = 'list';
         state.project = 'ORBIT'; state.state = 'open'; state.people = 'any'; state.query = '';
         state.activePreset = null; state.activeSaved = 'all-orbit';
@@ -2463,6 +2768,7 @@
 
     applyShot();
     renderPanel();
+    renderBoardDemo();
     if (state.shotPopover) {
       setTimeout(() => {
         const issue = issues.find((entry) => entry.id === state.selectedId);

@@ -28,5 +28,6 @@ shoot labels   480 900  label-picker.png
 shoot assignee 480 900  assignee-picker.png
 shoot mention  480 980  mention-picker.png
 shoot create   480 820  create-dialog.png
+shoot board   1080 720  board.png
 
 echo "Wrote screenshots to $OUT"

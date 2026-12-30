@@ -25,12 +25,21 @@ describe('demo page, screenshots and README links', () => {
     const shots = [...script.matchAll(/shoot\s+(\w+)\s+\d+\s+\d+\s+([\w.-]+\.png)/g)]
       .map((match) => ({ hook: match[1] ?? '', file: match[2] ?? '' }));
     expect(shots.map((shot) => shot.hook).sort()).toEqual([
-      'assignee', 'create', 'inline', 'labels', 'list', 'mention', 'people', 'preview', 'project',
+      'assignee', 'board', 'create', 'inline', 'labels', 'list', 'mention', 'people', 'preview', 'project',
     ]);
     for (const shot of shots) {
       expect(demo).toContain(`'${shot.hook}'`);
       expect(exists(`docs/screenshots/${shot.file}`)).toBe(true);
     }
-    expect(read('README.md')).toContain('?shot=list|project|people|preview|inline|labels|assignee|mention|create');
+    expect(read('README.md')).toContain('?shot=list|project|people|preview|inline|labels|assignee|mention|create|board');
+  });
+
+  test('release docs stay aligned with package.json version', () => {
+    const pkg = JSON.parse(read('package.json')) as { version: string };
+    const readme = read('README.md');
+    expect(readme).toContain(`version ${pkg.version}`);
+    expect(readme).toContain(`#v${pkg.version}`);
+    expect(read('scripts/capture-screenshots.sh')).toContain('board.png');
+    expect(read('.github/workflows/release.yml')).toContain('board/index.html board/main.js');
   });
 });

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8b74a"></a>
   <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
-  <img alt="version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-e8b74a">
+  <img alt="version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-e8b74a">
   <img alt="Jira Data Center and Server" src="https://img.shields.io/badge/Jira-Data%20Center%20%26%20Server-2684ff">
   <a href="https://github.com/pgquiles/openchamber-jira"><img alt="Jira Cloud counterpart" src="https://img.shields.io/badge/Jira%20Cloud-pgquiles%2Fopenchamber--jira-2684ff"></a>
 </p>
@@ -44,7 +44,7 @@ OpenChamber already knows your sessions, linked issues and agent. This extension
 
 Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, searchable label/assignee pickers and comments.
 
-For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention|create` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
+For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention|create|board` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
 | Saved quick filters and rich issue rows | Grouped Scope picker |
 | :--: | :--: |
@@ -57,6 +57,8 @@ For README images, `?shot=list|project|people|preview|inline|labels|assignee|men
 | ![Assignee picker with pinned Assigned to me, Unassigned, Recently used and People groups](docs/screenshots/assignee-picker.png) | ![Mention suggestions while typing in the comment box](docs/screenshots/mention-picker.png) |
 | **Create issue dialog** | **Links, attachments and custom fields** |
 | ![Create Jira issue dialog with project, issue type, people picker and custom fields](docs/screenshots/create-dialog.png) | ![Issue preview with custom fields, issue links and attachments](docs/screenshots/issue-preview.png) |
+| **Jira Board page** | **Agent sessions on cards** |
+| ![Jira Board page with grouped Scope and People filters, workflow columns and linked agent badges](docs/screenshots/board.png) | ![Jira Board cards with linked session status and Open chat actions](docs/screenshots/board.png) |
 
 Open [`docs/index.html`](docs/index.html) to click through the grouped pickers, saved views, inline editors, issue preview and comment mentions with fictional data only.
 
@@ -68,7 +70,7 @@ Every repository, user, project key and issue in the demo is fictional.
 2. Open **Settings → Extensions** and add one of these URLs (or the zip attached to a release):
 
    - Latest release, updates with new versions: `https://github.com/whjvenyl/openchamber-jira-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.3.0`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.4.0`
    - Development, follows `main`: `https://github.com/whjvenyl/openchamber-jira-dc`
 
    `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`. You can also clone the folder and add its path locally.
@@ -149,7 +151,7 @@ The test suite includes a happy-dom harness (`scripts/panel.integration.test.ts`
 
 The built `panel/main.js`, `status/main.js`, `background/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
-The demo page needs no server or OpenChamber: open `docs/index.html` directly, and use `?shot=list|project|people|preview|inline|edit` for isolated panel stages. Every name, project and issue in the demo is fictional.
+The demo page needs no server or OpenChamber: open `docs/index.html` directly, and use `?shot=list|project|people|preview|inline|labels|assignee|mention|create|board` for isolated panel stages. Every name, project and issue in the demo is fictional.
 
 A live read-only check against a real Jira Data Center instance, without OpenChamber, uses a token from the environment and never prints secrets:
 

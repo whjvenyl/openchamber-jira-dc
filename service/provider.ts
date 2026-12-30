@@ -62,6 +62,15 @@ import {
   rowFieldsFor,
 } from './fields.ts';
 import { markdownToWiki, wikiToMarkdown } from './wiki.ts';
+import {
+  boardContainerOf,
+  boardIdOf,
+  createJiraAgile,
+  isBoardContainer,
+  isSprintContainer,
+  sprintContainerOf,
+  sprintIdOf,
+} from './agile.ts';
 
 const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype';
 const LIST_FIELDS = 'summary,status,priority,labels,assignee,project,updated';
@@ -216,6 +225,55 @@ const createHandlers = (client: JiraClient): Handlers => {
   const priorityCache = new Map<string, { names: string[]; expiresAt: number }>();
   const issueProjectCache = new Map<string, { projects: JiraProject[]; expiresAt: number }>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; expiresAt: number }>();
+  const agile = createJiraAgile(client);
+
+  const loadAgileContainers = async (call: Call, budget: number): Promise<TrackerProviderContainer[]> => {
+    if (budget <= 0) return [];
+    const boards = await agile.siteBoards(call, budget);
+    const containers: TrackerProviderContainer[] = [];
+    for (const board of boards) {
+      if (containers.length >= budget) break;
+      const parent = board.projectKey !== null && board.projectName !== null
+        ? { id: truncate(board.projectKey, 1_024), key: board.projectKey, name: truncate(board.projectName, 256) }
+        : null;
+      containers.push({
+        id: boardContainerOf(board.id),
+        key: null,
+        name: truncate(board.name, 256),
+        kind: 'board',
+        ...(parent ? { parent } : {}),
+      });
+    }
+    const withSprints = boards.filter((board) => board.type !== 'simple' && board.type !== 'kanban');
+    for (let start = 0; start < withSprints.length && containers.length < budget; start += 5) {
+      const batch = withSprints.slice(start, start + 5);
+      const sprintsPerBoard = await Promise.all(batch.map((board) => agile.boardSprints(call, board)));
+      for (let index = 0; index < batch.length && containers.length < budget; index += 1) {
+        const board = batch[index];
+        if (!board) continue;
+        for (const sprint of sprintsPerBoard[index] ?? []) {
+          if (containers.length >= budget) break;
+          containers.push({
+            id: sprintContainerOf(sprint.id),
+            key: null,
+            name: truncate(sprint.name, 256),
+            kind: 'sprint',
+            parent: { id: boardContainerOf(board.id), key: null, name: truncate(board.name, 256) },
+          });
+        }
+      }
+    }
+    return containers;
+  };
+
+  const containerProjectKey = async (call: Call, containerId: string): Promise<string | null> => {
+    if (isSprintContainer(containerId)) {
+      const boardId = await agile.sprintBoardId(call, sprintIdOf(containerId));
+      return boardId === null ? null : await agile.boardProjectKey(call, boardId);
+    }
+    if (isBoardContainer(containerId)) return agile.boardProjectKey(call, boardIdOf(containerId));
+    return normalizeProjectKey(containerId);
+  };
 
   const priorityNames = async (call: Call): Promise<string[]> => {
     const cached = priorityCache.get(call.instance);
@@ -446,9 +504,25 @@ const createHandlers = (client: JiraClient): Handlers => {
       const people: JiraListFilters['people'] = input.people === 'me' || input.people === 'created' ? input.people : 'any';
       const priority = typeof input.priority === 'string' ? input.priority as JiraListFilters['priority'] : 'all';
       let containerId: string | null = null;
+      let boardFilter: string | null = null;
       if (input.containerId !== null && input.containerId !== undefined) {
-        containerId = normalizeProjectKey(input.containerId);
-        if (!containerId) throw new CallError(`"${String(input.containerId)}" is not a Jira project key.`, 400, { code: 'INVALID' });
+        const rawContainer = String(input.containerId).trim();
+        if (isBoardContainer(rawContainer)) {
+          const filterId = await agile.boardFilterId(call, boardIdOf(rawContainer));
+          if (filterId === null) {
+            throw new CallError(
+              'This Jira board has no filter this account can read. Choose one of its sprints, or its project, instead.',
+              400,
+              { code: 'INVALID' },
+            );
+          }
+          boardFilter = filterId;
+        } else if (isSprintContainer(rawContainer)) {
+          containerId = rawContainer;
+        } else {
+          containerId = normalizeProjectKey(rawContainer);
+          if (!containerId) throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: 'INVALID' });
+        }
       }
       let savedFilter: string | null = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
@@ -471,6 +545,7 @@ const createHandlers = (client: JiraClient): Handlers => {
         priority,
         containerId,
         ...(savedFilter !== null ? { savedFilter } : {}),
+        ...(boardFilter !== null ? { boardFilter } : {}),
         ...(typeof input.query === 'string' && input.query.trim() !== '' ? { query: input.query } : {}),
       };
       let jql: string;
@@ -568,8 +643,8 @@ const createHandlers = (client: JiraClient): Handlers => {
       const rawContainer = typeof input.containerId === 'string' ? input.containerId.trim() : '';
       let statuses: JiraStatus[] = [];
       if (rawContainer !== '') {
-        const projectKey = normalizeProjectKey(rawContainer);
-        if (!projectKey) throw new CallError(`"${rawContainer}" is not a Jira project key.`, 400, { code: 'INVALID' });
+        const projectKey = await containerProjectKey(call, rawContainer);
+        if (!projectKey) throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: 'INVALID' });
         const groups = await client.request<unknown>(call, 'GET', `/rest/api/2/project/${seg(projectKey)}/statuses`);
         if (!Array.isArray(groups)) throw new CallError('Jira answered invalid project statuses.', 502, { code: 'JIRA_MALFORMED' });
         for (const group of groups.filter(isRecord) as JiraProjectStatuses) {
@@ -631,7 +706,7 @@ const createHandlers = (client: JiraClient): Handlers => {
       viewed.forEach((project, index) => remember(project, recent.length + index, null));
       activity.forEach((project, index) => remember(project, null, index));
       projects.forEach((project) => remember(project, null, null));
-      const containers = [...entries.values()]
+      const sorted = [...entries.values()]
         .sort((left, right) => {
           if (left.recentRank !== null || right.recentRank !== null) {
             if (left.recentRank === null) return 1;
@@ -648,7 +723,19 @@ const createHandlers = (client: JiraClient): Handlers => {
           return left.container.name.localeCompare(right.container.name) || left.container.id.localeCompare(right.container.id);
         })
         .map((entry) => entry.container);
-      return { containers: containers.slice(0, TRACKER_PROVIDER_CONTAINERS_MAX) };
+      const projectCap = 400;
+      const projectContainers = sorted.slice(0, projectCap);
+      let agileContainers: TrackerProviderContainer[] = [];
+      try {
+        agileContainers = await loadAgileContainers(call, TRACKER_PROVIDER_CONTAINERS_MAX - projectContainers.length);
+      } catch {
+        agileContainers = [];
+      }
+      const remaining = TRACKER_PROVIDER_CONTAINERS_MAX - projectContainers.length - agileContainers.length;
+      if (remaining > 0 && sorted.length > projectCap) {
+        projectContainers.push(...sorted.slice(projectCap, projectCap + remaining));
+      }
+      return { containers: [...projectContainers, ...agileContainers] };
     },
 
     'filters.list': async (call): Promise<TrackerProviderDataByMethod['filters.list']> => {

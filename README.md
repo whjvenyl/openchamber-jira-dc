@@ -43,8 +43,11 @@ Multiple account/server pairs can be connected and switched.
   requirement surfaces Jira's error.
 - **Comments**: `comments.create` posts a comment and also serves session
   comments.
-- **Projects**: `containers.list` maps Jira projects; `states.list` reads project
-  statuses; `items.liveSummaries` refreshes linked issue states.
+- **Projects, boards and sprints**: `containers.list` maps Jira projects plus
+  Jira Software boards and their active sprints as nested scopes; board scopes
+  apply the board's own saved filter, sprint scopes list the sprint's issues,
+  and `states.list` reads the scope's project statuses; `items.liveSummaries`
+  refreshes linked issue states.
 - **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
   links.
 - **Saved filter scopes**: the account's favourite Jira filters appear as a
@@ -54,10 +57,6 @@ Multiple account/server pairs can be connected and switched.
 - **Wiki markup**: Jira DC descriptions and comments are converted from wiki
   markup to Markdown, and comments written in OpenChamber are sent back as wiki
   markup.
-
-Not yet implemented:
-
-- Agile boards/sprints (Jira Software API).
 
 ## Development
 

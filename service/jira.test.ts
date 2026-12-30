@@ -65,6 +65,12 @@ describe('Jira Data Center helpers', () => {
       .toContain('filter = "10001"');
     expect(() => buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: 'abc' }, []))
       .toThrow('saved filter id is a number');
+    expect(buildJql({ state: 'open', people: 'any', priority: 'all', containerId: 'sprint-501' }, []).jql)
+      .toContain('sprint = 501');
+    expect(buildJql({ state: 'open', people: 'any', priority: 'all', containerId: null, boardFilter: '777' }, []).jql)
+      .toContain('filter = "777"');
+    expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: null, boardFilter: 'x' }, []))
+      .toThrow('board filter id is a number');
   });
 
   test('turns Jira refusals into readable messages', () => {

@@ -10,6 +10,7 @@ export type JiraListFilters = {
   containerId: string | null;
   query?: string;
   savedFilter?: string | null;
+  boardFilter?: string | null;
 };
 
 export const truncate = (value: string, max: number): string => (value.length <= max ? value : value.slice(0, max));
@@ -187,9 +188,19 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
     if (!/^\d+$/.test(input.savedFilter)) throw new Error('A saved filter id is a number.');
     conditions.push(`filter = "${input.savedFilter}"`);
   }
+  if (input.boardFilter !== undefined && input.boardFilter !== null) {
+    if (!/^\d+$/.test(input.boardFilter)) throw new Error('A board filter id is a number.');
+    conditions.push(`filter = "${input.boardFilter}"`);
+  }
   if (input.containerId !== null) {
-    if (!PROJECT_KEY.test(input.containerId)) throw new Error(`"${input.containerId}" is not a Jira project key.`);
-    conditions.push(`project = "${escapeJqlString(input.containerId)}"`);
+    const sprint = /^sprint-(\d+)$/.exec(input.containerId);
+    if (sprint) {
+      conditions.push(`sprint = ${sprint[1]}`);
+    } else if (!PROJECT_KEY.test(input.containerId)) {
+      throw new Error(`"${input.containerId}" is not a Jira project key, sprint, or board.`);
+    } else {
+      conditions.push(`project = "${escapeJqlString(input.containerId)}"`);
+    }
   }
   const state = stateCondition(input.state);
   if (state) conditions.push(state);

@@ -467,6 +467,114 @@ describe('Jira Data Center tracker provider', () => {
       .toBe(JSON.stringify({ body: '*Bold* [link|https://example.com]' }));
   });
 
+  test('lists agile boards and active sprints and scopes issues and states by them', async () => {
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/project/search') return json({ message: 'not found' }, 404);
+      if (request.path === '/rest/api/2/project') return json([{ id: '10', key: 'PROJ', name: 'Project One' }]);
+      if (request.path === '/rest/api/2/search') return json({ issues: [], total: 0, startAt: 0, maxResults: 50 });
+      if (request.path === '/rest/api/2/field') return json([]);
+      if (request.path === '/rest/agile/1.0/board') {
+        return json({
+          values: [
+            { id: 11, name: 'Scrum Board', type: 'scrum', location: { projectKey: 'PROJ', projectName: 'Project One' } },
+            { id: 12, name: 'Kanban Board', type: 'kanban', location: { projectKey: 'PROJ', projectName: 'Project One' } },
+            { id: 13, name: 'Simple Board', type: 'simple', location: {} },
+          ],
+          isLast: true,
+        });
+      }
+      if (request.path === '/rest/agile/1.0/board/11/sprint') {
+        return json({ values: [{ id: 501, name: 'Sprint 42', state: 'active' }], isLast: true });
+      }
+      if (request.path === '/rest/agile/1.0/board/11/configuration') {
+        return json({ id: 11, name: 'Scrum Board', filter: { id: 777 } });
+      }
+      if (request.path === '/rest/agile/1.0/board/12/configuration') {
+        return json({ id: 12, name: 'Kanban Board', filter: { id: null } });
+      }
+      if (request.path === '/rest/agile/1.0/board/13') {
+        return json({ id: 13, name: 'Simple Board', type: 'simple', location: {} });
+      }
+      if (request.path === '/rest/agile/1.0/board/11') {
+        return json({ id: 11, name: 'Scrum Board', type: 'scrum', location: { projectKey: 'PROJ', projectName: 'Project One' } });
+      }
+      if (request.path === '/rest/agile/1.0/sprint/501') return json({ id: 501, name: 'Sprint 42', originBoardId: 11 });
+      if (request.path === '/rest/api/2/project/PROJ/statuses') {
+        return json([{ id: '1', name: 'Task', statuses: [{ id: '1', name: 'Open', statusCategory: { key: 'new' } }] }]);
+      }
+      return json({ message: 'unexpected' }, 500);
+    });
+
+    const containers = await app.ask('containers.list');
+    assertShape('containers.list', containers);
+    expect(containers).toEqual({
+      ok: true,
+      data: {
+        containers: [
+          { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
+          {
+            id: 'board-11', key: null, name: 'Scrum Board', kind: 'board',
+            parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' },
+          },
+          {
+            id: 'board-12', key: null, name: 'Kanban Board', kind: 'board',
+            parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' },
+          },
+          { id: 'board-13', key: null, name: 'Simple Board', kind: 'board' },
+          {
+            id: 'sprint-501', key: null, name: 'Sprint 42', kind: 'sprint',
+            parent: { id: 'board-11', key: null, name: 'Scrum Board' },
+          },
+        ],
+      },
+    });
+    expect(app.calls.some((call) => call.path === '/rest/agile/1.0/board/12/sprint')).toBe(false);
+    expect(app.calls.some((call) => call.path === '/rest/agile/1.0/board/13/sprint')).toBe(false);
+
+    const byBoard = await app.ask('items.list', {
+      state: 'open', people: 'any', priority: 'all', containerId: 'board-11',
+    });
+    assertShape('items.list', byBoard);
+    expect(byBoard.ok).toBe(true);
+    const boardSearch = app.calls.filter((call) => call.path === '/rest/api/2/search').at(-1);
+    expect(boardSearch?.query?.jql).toContain('filter = "777"');
+    expect(boardSearch?.query?.jql).not.toContain('project =');
+
+    const bySprint = await app.ask('items.list', {
+      state: 'open', people: 'any', priority: 'all', containerId: 'sprint-501',
+    });
+    assertShape('items.list', bySprint);
+    const sprintSearch = app.calls.filter((call) => call.path === '/rest/api/2/search').at(-1);
+    expect(sprintSearch?.query?.jql).toContain('sprint = 501');
+
+    const noFilter = await app.ask('items.list', {
+      state: 'open', people: 'any', priority: 'all', containerId: 'board-12',
+    });
+    expect(noFilter).toMatchObject({ ok: false, error: { status: 400, code: 'INVALID' } });
+
+    const states = await app.ask('states.list', { containerId: 'sprint-501' });
+    assertShape('states.list', states);
+    expect(states).toEqual({
+      ok: true,
+      data: { states: [{ id: '1', name: 'Open', category: 'todo', position: 0 }] },
+    });
+    const projectless = await app.ask('states.list', { containerId: 'board-13' });
+    expect(projectless).toMatchObject({ ok: false, error: { status: 400, code: 'INVALID' } });
+
+    const withoutAgile = setup((request) => {
+      if (request.path === '/rest/api/2/project/search') return json({ values: [{ id: '10', key: 'PROJ', name: 'Project One' }], isLast: true });
+      if (request.path === '/rest/agile/1.0/board') return json({}, 404);
+      if (request.path === '/rest/project/recent') return json({}, 404);
+      if (request.path === '/rest/api/2/project/recent') return json({}, 404);
+      if (request.path === '/rest/api/2/search') return json({ issues: [] });
+      return json({}, 404);
+    });
+    expect(await withoutAgile.ask('containers.list')).toEqual({
+      ok: true,
+      data: { containers: [{ id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' }] },
+    });
+  });
+
   test('returns malformed-answer and outbound failures as tracker errors', async () => {
     const malformed = setup((request) => request.path === '/rest/api/2/project/search' ? json('<html>') : json({}, 500));
     expect(await malformed.ask('containers.list')).toEqual({

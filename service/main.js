@@ -458,10 +458,20 @@ var buildJql = (input, priorityNames) => {
       throw new Error("A saved filter id is a number.");
     conditions.push(`filter = "${input.savedFilter}"`);
   }
+  if (input.boardFilter !== undefined && input.boardFilter !== null) {
+    if (!/^\d+$/.test(input.boardFilter))
+      throw new Error("A board filter id is a number.");
+    conditions.push(`filter = "${input.boardFilter}"`);
+  }
   if (input.containerId !== null) {
-    if (!PROJECT_KEY.test(input.containerId))
-      throw new Error(`"${input.containerId}" is not a Jira project key.`);
-    conditions.push(`project = "${escapeJqlString(input.containerId)}"`);
+    const sprint = /^sprint-(\d+)$/.exec(input.containerId);
+    if (sprint) {
+      conditions.push(`sprint = ${sprint[1]}`);
+    } else if (!PROJECT_KEY.test(input.containerId)) {
+      throw new Error(`"${input.containerId}" is not a Jira project key, sprint, or board.`);
+    } else {
+      conditions.push(`project = "${escapeJqlString(input.containerId)}"`);
+    }
   }
   const state = stateCondition(input.state);
   if (state)
@@ -1070,6 +1080,147 @@ ${lines.join(`
 `).trim();
 };
 
+// service/agile.ts
+var AGILE_PAGE_MAX = 50;
+var CACHE_TTL_MS = 5 * 60 * 1000;
+var seg = encodeURIComponent;
+var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var boardOf = (value) => {
+  if (!isRecord2(value))
+    return null;
+  const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+  const id = rawId === null ? null : rawId.trim();
+  const name = textOf(value.name)?.trim() ?? null;
+  if (!id || !name)
+    return null;
+  const location = isRecord2(value.location) ? value.location : null;
+  return {
+    id,
+    name,
+    type: textOf(value.type)?.trim() ?? "",
+    projectKey: location ? textOf(location.projectKey)?.trim() ?? null : null,
+    projectName: location ? textOf(location.projectName)?.trim() ?? null : null
+  };
+};
+var isSprintless = (board) => board.type === "simple" || board.type === "kanban";
+var soft = (error, statuses) => error instanceof CallError && statuses.includes(error.status);
+var isBoardContainer = (id) => /^board-\d+$/.test(id);
+var isSprintContainer = (id) => /^sprint-\d+$/.test(id);
+var boardContainerOf = (boardId) => `board-${boardId}`;
+var sprintContainerOf = (sprintId) => `sprint-${sprintId}`;
+var boardIdOf = (containerId) => containerId.slice("board-".length);
+var sprintIdOf = (containerId) => containerId.slice("sprint-".length);
+var createJiraAgile = (client) => {
+  const boardFilterCache = new Map;
+  const boardProjectCache = new Map;
+  const siteBoards = async (call, budget) => {
+    const boards = [];
+    let startAt = 0;
+    while (boards.length < budget) {
+      let answer;
+      try {
+        answer = await client.request(call, "GET", "/rest/agile/1.0/board", {
+          query: { startAt: String(startAt), maxResults: String(AGILE_PAGE_MAX) }
+        });
+      } catch (error) {
+        if (soft(error, [400, 401, 403, 404]))
+          return boards;
+        throw error;
+      }
+      if (!isRecord2(answer))
+        throw new CallError("Jira answered an invalid board list.", 502, { code: "JIRA_MALFORMED" });
+      const values = Array.isArray(answer.values) ? answer.values : [];
+      for (const value of values) {
+        const board = boardOf(value);
+        if (board)
+          boards.push(board);
+        if (boards.length >= budget)
+          break;
+      }
+      if (values.length === 0 || answer.isLast === true || values.length < AGILE_PAGE_MAX)
+        break;
+      startAt += values.length;
+    }
+    return boards;
+  };
+  const boardSprints = async (call, board) => {
+    if (isSprintless(board))
+      return [];
+    let answer;
+    try {
+      answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(board.id)}/sprint`, {
+        query: { state: "active", maxResults: String(AGILE_PAGE_MAX) }
+      });
+    } catch (error) {
+      if (soft(error, [400, 403, 404]))
+        return [];
+      throw error;
+    }
+    if (!isRecord2(answer))
+      return [];
+    const values = Array.isArray(answer.values) ? answer.values : [];
+    const sprints = [];
+    for (const value of values.slice(0, AGILE_PAGE_MAX)) {
+      if (!isRecord2(value))
+        continue;
+      const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+      const id = rawId === null ? null : rawId.trim();
+      const name = textOf(value.name)?.trim() ?? null;
+      if (!id || !name)
+        continue;
+      sprints.push({ id, name });
+    }
+    return sprints;
+  };
+  const boardFilterId = async (call, boardId) => {
+    const cacheKey = `${call.instance}\x00${boardId}`;
+    const cached = boardFilterCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.id;
+    let id = null;
+    try {
+      const config = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}/configuration`);
+      if (isRecord2(config) && isRecord2(config.filter)) {
+        const raw = typeof config.filter.id === "number" ? String(config.filter.id) : textOf(config.filter.id);
+        id = raw === null ? null : raw.trim() || null;
+      }
+    } catch {
+      id = null;
+    }
+    boardFilterCache.set(cacheKey, { id, expiresAt: Date.now() + CACHE_TTL_MS });
+    return id;
+  };
+  const boardProjectKey = async (call, boardId) => {
+    const cacheKey = `${call.instance}\x00${boardId}`;
+    const cached = boardProjectCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.key;
+    let key = null;
+    try {
+      const answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}`);
+      const board = boardOf(answer);
+      key = board?.projectKey ?? null;
+    } catch {
+      key = null;
+    }
+    boardProjectCache.set(cacheKey, { key, expiresAt: Date.now() + CACHE_TTL_MS });
+    return key;
+  };
+  const sprintBoardId = async (call, sprintId) => {
+    try {
+      const sprint = await client.request(call, "GET", `/rest/agile/1.0/sprint/${seg(sprintId)}`);
+      if (!isRecord2(sprint))
+        return null;
+      const raw = typeof sprint.originBoardId === "number" ? String(sprint.originBoardId) : textOf(sprint.originBoardId);
+      const id = raw === null ? null : raw.trim();
+      return id && id !== "" ? id : null;
+    } catch {
+      return null;
+    }
+  };
+  return { siteBoards, boardSprints, boardFilterId, boardProjectKey, sprintBoardId };
+};
+
 // service/provider.ts
 var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype";
 var LIST_FIELDS = "summary,status,priority,labels,assignee,project,updated";
@@ -1077,7 +1228,7 @@ var PAGE_SIZE = 50;
 var COMMENT_MAX = 100;
 var PRIORITY_CACHE_TTL_MS = 5 * 60 * 1000;
 var itemUrl = (instance, key) => `${instance.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`;
-var seg = encodeURIComponent;
+var seg2 = encodeURIComponent;
 var absoluteJiraUrl = (instance, raw) => {
   if (raw === null)
     return null;
@@ -1212,6 +1363,56 @@ var createHandlers = (client) => {
   const priorityCache = new Map;
   const issueProjectCache = new Map;
   const fieldCache = new Map;
+  const agile = createJiraAgile(client);
+  const loadAgileContainers = async (call, budget) => {
+    if (budget <= 0)
+      return [];
+    const boards = await agile.siteBoards(call, budget);
+    const containers = [];
+    for (const board of boards) {
+      if (containers.length >= budget)
+        break;
+      const parent = board.projectKey !== null && board.projectName !== null ? { id: truncate(board.projectKey, 1024), key: board.projectKey, name: truncate(board.projectName, 256) } : null;
+      containers.push({
+        id: boardContainerOf(board.id),
+        key: null,
+        name: truncate(board.name, 256),
+        kind: "board",
+        ...parent ? { parent } : {}
+      });
+    }
+    const withSprints = boards.filter((board) => board.type !== "simple" && board.type !== "kanban");
+    for (let start = 0;start < withSprints.length && containers.length < budget; start += 5) {
+      const batch = withSprints.slice(start, start + 5);
+      const sprintsPerBoard = await Promise.all(batch.map((board) => agile.boardSprints(call, board)));
+      for (let index = 0;index < batch.length && containers.length < budget; index += 1) {
+        const board = batch[index];
+        if (!board)
+          continue;
+        for (const sprint of sprintsPerBoard[index] ?? []) {
+          if (containers.length >= budget)
+            break;
+          containers.push({
+            id: sprintContainerOf(sprint.id),
+            key: null,
+            name: truncate(sprint.name, 256),
+            kind: "sprint",
+            parent: { id: boardContainerOf(board.id), key: null, name: truncate(board.name, 256) }
+          });
+        }
+      }
+    }
+    return containers;
+  };
+  const containerProjectKey = async (call, containerId) => {
+    if (isSprintContainer(containerId)) {
+      const boardId = await agile.sprintBoardId(call, sprintIdOf(containerId));
+      return boardId === null ? null : await agile.boardProjectKey(call, boardId);
+    }
+    if (isBoardContainer(containerId))
+      return agile.boardProjectKey(call, boardIdOf(containerId));
+    return normalizeProjectKey(containerId);
+  };
   const priorityNames = async (call) => {
     const cached = priorityCache.get(call.instance);
     if (cached && cached.expiresAt > Date.now())
@@ -1321,7 +1522,7 @@ var createHandlers = (client) => {
     const ids = await siteFields(call);
     const extra = rowFieldsFor(ids);
     const requestedFields = extra.length > 0 ? `${ISSUE_FIELDS},${extra.join(",")}` : ISSUE_FIELDS;
-    const issue = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}`, {
+    const issue = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}`, {
       query: { fields: requestedFields }
     }));
     if (!issue || !isRecord(issue))
@@ -1357,7 +1558,7 @@ var createHandlers = (client) => {
       };
     }
     if (withComments) {
-      const answer = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}/comment`, {
+      const answer = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/comment`, {
         query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
@@ -1429,10 +1630,22 @@ var createHandlers = (client) => {
       const people = input.people === "me" || input.people === "created" ? input.people : "any";
       const priority = typeof input.priority === "string" ? input.priority : "all";
       let containerId = null;
+      let boardFilter = null;
       if (input.containerId !== null && input.containerId !== undefined) {
-        containerId = normalizeProjectKey(input.containerId);
-        if (!containerId)
-          throw new CallError(`"${String(input.containerId)}" is not a Jira project key.`, 400, { code: "INVALID" });
+        const rawContainer = String(input.containerId).trim();
+        if (isBoardContainer(rawContainer)) {
+          const filterId = await agile.boardFilterId(call, boardIdOf(rawContainer));
+          if (filterId === null) {
+            throw new CallError("This Jira board has no filter this account can read. Choose one of its sprints, or its project, instead.", 400, { code: "INVALID" });
+          }
+          boardFilter = filterId;
+        } else if (isSprintContainer(rawContainer)) {
+          containerId = rawContainer;
+        } else {
+          containerId = normalizeProjectKey(rawContainer);
+          if (!containerId)
+            throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: "INVALID" });
+        }
       }
       let savedFilter = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
@@ -1458,6 +1671,7 @@ var createHandlers = (client) => {
         priority,
         containerId,
         ...savedFilter !== null ? { savedFilter } : {},
+        ...boardFilter !== null ? { boardFilter } : {},
         ...typeof input.query === "string" && input.query.trim() !== "" ? { query: input.query } : {}
       };
       let jql;
@@ -1501,7 +1715,7 @@ var createHandlers = (client) => {
       const stateId = typeof input.stateId === "string" ? input.stateId.trim() : "";
       if (!key || !stateId)
         throw new CallError("A valid issue key and state are required.", 400, { code: "INVALID" });
-      const current = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}`, {
+      const current = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}`, {
         query: { fields: "status" }
       }));
       if (!current || !isRecord(current))
@@ -1510,13 +1724,13 @@ var createHandlers = (client) => {
       const currentId = isRecord(fields.status) ? textOf(fields.status.id) : null;
       if (currentId === stateId)
         return { item: await loadItem(call, key, true) };
-      const transitions = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}/transitions`));
+      const transitions = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/transitions`));
       const options = transitions && Array.isArray(transitions.transitions) ? transitions.transitions.filter(isRecord) : [];
       const transition = options.find((entry) => isRecord(entry.to) && textOf(entry.to.id) === stateId);
       if (!transition || transition.id === undefined || transition.id === null) {
         throw new CallError("No workflow transition from the current status to that state.", 409, { code: "TRANSITION_NOT_FOUND" });
       }
-      await client.request(call, "POST", `/rest/api/2/issue/${seg(key)}/transitions`, {
+      await client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/transitions`, {
         body: { transition: { id: String(transition.id) } }
       });
       return { item: await loadItem(call, key, true) };
@@ -1554,10 +1768,10 @@ var createHandlers = (client) => {
       const rawContainer = typeof input.containerId === "string" ? input.containerId.trim() : "";
       let statuses = [];
       if (rawContainer !== "") {
-        const projectKey = normalizeProjectKey(rawContainer);
+        const projectKey = await containerProjectKey(call, rawContainer);
         if (!projectKey)
-          throw new CallError(`"${rawContainer}" is not a Jira project key.`, 400, { code: "INVALID" });
-        const groups = await client.request(call, "GET", `/rest/api/2/project/${seg(projectKey)}/statuses`);
+          throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: "INVALID" });
+        const groups = await client.request(call, "GET", `/rest/api/2/project/${seg2(projectKey)}/statuses`);
         if (!Array.isArray(groups))
           throw new CallError("Jira answered invalid project statuses.", 502, { code: "JIRA_MALFORMED" });
         for (const group of groups.filter(isRecord)) {
@@ -1624,7 +1838,7 @@ var createHandlers = (client) => {
       viewed.forEach((project, index) => remember(project, recent.length + index, null));
       activity.forEach((project, index) => remember(project, null, index));
       projects.forEach((project) => remember(project, null, null));
-      const containers = [...entries.values()].sort((left, right) => {
+      const sorted = [...entries.values()].sort((left, right) => {
         if (left.recentRank !== null || right.recentRank !== null) {
           if (left.recentRank === null)
             return 1;
@@ -1647,7 +1861,19 @@ var createHandlers = (client) => {
           return left.mine ? -1 : 1;
         return left.container.name.localeCompare(right.container.name) || left.container.id.localeCompare(right.container.id);
       }).map((entry) => entry.container);
-      return { containers: containers.slice(0, TRACKER_PROVIDER_CONTAINERS_MAX) };
+      const projectCap = 400;
+      const projectContainers = sorted.slice(0, projectCap);
+      let agileContainers = [];
+      try {
+        agileContainers = await loadAgileContainers(call, TRACKER_PROVIDER_CONTAINERS_MAX - projectContainers.length);
+      } catch {
+        agileContainers = [];
+      }
+      const remaining = TRACKER_PROVIDER_CONTAINERS_MAX - projectContainers.length - agileContainers.length;
+      if (remaining > 0 && sorted.length > projectCap) {
+        projectContainers.push(...sorted.slice(projectCap, projectCap + remaining));
+      }
+      return { containers: [...projectContainers, ...agileContainers] };
     },
     "filters.list": async (call) => {
       let payload;
@@ -1682,7 +1908,7 @@ var createHandlers = (client) => {
       if (!key || markdown === "")
         throw new CallError("A valid issue key and comment body are required.", 400, { code: "INVALID" });
       const body = markdownToWiki(markdown).trim() || markdown;
-      const comment = await client.orNull(client.request(call, "POST", `/rest/api/2/issue/${seg(key)}/comment`, {
+      const comment = await client.orNull(client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/comment`, {
         body: { body }
       }));
       if (!comment)

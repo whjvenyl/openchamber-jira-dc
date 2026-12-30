@@ -9,6 +9,7 @@ import {
   dominantProjectKey,
   issueLinkKey,
   issueMatchesQuery,
+  mergeBoardColumns,
   numericIssueSearchJql,
   transitionForColumn,
 } from './model.ts';
@@ -80,6 +81,28 @@ describe('board helpers', () => {
     expect(columnOfIssue(issue(), columns)?.id).toBe('in-progress');
     expect(columnOfIssue(issue({ state: { id: '99', name: 'Backlog', category: 'todo' } }), columns)?.id).toBe('todo');
     expect(columnOfIssue(issue({ state: { id: '99', name: 'Weird', category: null } }), columns)).toBeNull();
+  });
+
+  test('merges board columns across issue pages without dropping earlier statuses', () => {
+    const current = [
+      column({ id: 'todo', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] }),
+      column(),
+    ];
+    const incoming = [
+      column({ id: 'in-progress', statusIds: ['3', '4'], statusNames: ['In Progress', 'Review'], categories: ['in-progress'] }),
+      column({ id: 'other', name: 'Other', statusIds: ['9'], statusNames: ['Blocked'], categories: [] }),
+    ];
+    const merged = mergeBoardColumns(current, incoming);
+    expect(merged.map((entry) => entry.id)).toEqual(['todo', 'in-progress', 'other']);
+    expect(merged[1]).toEqual({
+      id: 'in-progress',
+      name: 'In Progress',
+      statusIds: ['3', '4'],
+      statusNames: ['In Progress', 'Review'],
+      categories: ['in-progress'],
+    });
+    expect(merged[2]).toMatchObject({ id: 'other', statusIds: ['9'] });
+    expect(mergeBoardColumns(merged, [column({ id: 'done', name: 'Done', statusIds: ['5'] })])[0]?.id).toBe('todo');
   });
 
   test('matches drag targets to real allowed transitions', () => {

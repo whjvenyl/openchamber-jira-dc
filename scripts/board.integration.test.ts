@@ -65,6 +65,7 @@ const boardIssue = {
 
 type RunBoardOptions = {
   holdBoard?: boolean;
+  pagedBoard?: boolean;
   initialStorage?: Record<string, unknown>;
 };
 
@@ -248,14 +249,43 @@ const runBoard = async (scenario: (ctx: {
           return;
         }
         if (request.path === '/edit/board') {
+          const columns = [
+            { id: 'to-do', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] },
+            { id: 'in-progress', name: 'In Progress', statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'] },
+            { id: 'done', name: 'Done', statusIds: ['5'], statusNames: ['Done'], categories: ['done'] },
+          ];
+          const scope = { id: 'board-11', name: 'Orbit Scrum', kind: 'board', projectKey: 'ORBIT' };
+          if (options.pagedBoard) {
+            const startAt = typeof body.startAt === 'number' ? body.startAt : 0;
+            if (startAt > 0) {
+              ok({
+                scope,
+                columns,
+                issues: [{
+                  ...boardIssue,
+                  id: 'ORBIT-211',
+                  identifier: 'ORBIT-211',
+                  title: 'Second page issue',
+                  url: 'https://jira.example.com/browse/ORBIT-211',
+                  state: { id: '1', name: 'Open', category: 'todo' },
+                }],
+                paging: { startAt, maxResults: 1, total: 2, hasMore: false, nextStartAt: null },
+              });
+            } else {
+              ok({
+                scope,
+                columns,
+                issues: [boardIssue],
+                paging: { startAt: 0, maxResults: 1, total: 2, hasMore: true, nextStartAt: 1 },
+              });
+            }
+            return;
+          }
           ok({
-            scope: { id: 'board-11', name: 'Orbit Scrum', kind: 'board', projectKey: 'ORBIT' },
-            columns: [
-              { id: 'to-do', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] },
-              { id: 'in-progress', name: 'In Progress', statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'] },
-              { id: 'done', name: 'Done', statusIds: ['5'], statusNames: ['Done'], categories: ['done'] },
-            ],
+            scope,
+            columns,
             issues: [boardIssue],
+            paging: { startAt: 0, maxResults: 1, total: 1, hasMore: false, nextStartAt: null },
           });
           return;
         }
@@ -502,5 +532,26 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.querySelector('.board-columns')?.getAttribute('aria-busy')).toBe('false');
       expect(rootNode.querySelectorAll('.board-card')).toHaveLength(1);
     }, { holdBoard: true, initialStorage });
+  });
+
+  test('loads more board issues with Load more and appends them to their columns', async () => {
+    await runBoard(async ({ rootNode, serviceCalls }) => {
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'first page card');
+      const moreBox = rootNode.querySelector<HTMLElement>('.board-more');
+      expect(moreBox?.classList.contains('oc-hidden')).toBe(false);
+      expect(moreBox?.textContent).toContain('Showing 1 of 2 issues');
+      const loadMore = Array.from(moreBox!.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.includes('Load more issues'));
+      expect(loadMore).toBeTruthy();
+      loadMore!.click();
+      await waitFor(
+        () => serviceCalls.some((call) => call.path === '/edit/board' && call.body.startAt === 1),
+        'load more issues request',
+      );
+      await waitFor(() => rootNode.textContent?.includes('Second page issue') ?? false, 'second page card');
+      expect(rootNode.querySelectorAll('.board-card')).toHaveLength(2);
+      expect(rootNode.querySelector('.board-more')?.classList.contains('oc-hidden')).toBe(true);
+      expect(serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.startAt).toBe(1);
+    }, { pagedBoard: true });
   });
 });

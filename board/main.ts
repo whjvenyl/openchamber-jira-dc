@@ -13,7 +13,7 @@ import {
 import { applyHostReady, mountButton } from '@openchamber/sdk/ui';
 
 import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
-import type { EditBoardColumn, EditBoardData, EditBoardIssue, EditContainer } from '../src/shared/edit-contract.ts';
+import type { EditBoardColumn, EditBoardData, EditBoardIssue, EditBoardPaging, EditContainer } from '../src/shared/edit-contract.ts';
 import { parseAgentSessionLink, type AgentSessionLink } from '../src/shared/agent-links.ts';
 import { createPanelClient } from '../panel/client/api.ts';
 import {
@@ -48,6 +48,7 @@ import {
   numericIssueSearchJql,
   agentStateOf,
   issueLinkKey,
+  mergeBoardColumns,
   transitionForColumn,
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
@@ -95,6 +96,7 @@ let boardData: EditBoardData | null = null;
 let cachedColumns: EditBoardColumn[] = [];
 let boardByKey = new Map<string, EditBoardIssue>();
 let loading = true;
+let loadingMoreIssues = false;
 let loadSeq = 0;
 let query = '';
 let searchReloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -225,7 +227,16 @@ shell.append(body);
 const boardScroll = el('div', 'board-scroll');
 body.append(boardScroll);
 const boardColumns = el('div', 'board-columns');
-boardScroll.append(boardColumns);
+const boardMoreBox = el('div', 'board-more oc-hidden');
+const boardMoreText = el('span', 'board-more-text');
+boardMoreBox.append(boardMoreText);
+const boardMoreButton = mountButton(boardMoreBox, {
+  label: 'Load more issues',
+  variant: 'outline',
+  size: 'sm',
+  onClick: () => void loadMoreIssues(),
+});
+boardScroll.append(boardColumns, boardMoreBox);
 
 const detailAside = el('aside', 'board-detail oc-hidden');
 body.append(detailAside);
@@ -849,7 +860,43 @@ const paintCard = (issue: EditBoardIssue): HTMLElement => {
   return card;
 };
 
+const normalizeBoardData = (data: EditBoardData): EditBoardData => {
+  const raw = data as EditBoardData & { paging?: EditBoardPaging };
+  if (raw.paging) return data;
+  return {
+    ...data,
+    paging: {
+      startAt: 0,
+      maxResults: data.issues.length,
+      total: data.issues.length,
+      hasMore: false,
+      nextStartAt: null,
+    },
+  };
+};
+
+const pagingOfBoard = (data: EditBoardData | null): EditBoardPaging | null => (
+  data ? normalizeBoardData(data).paging : null
+);
+
+const paintBoardMore = (): void => {
+  const paging = pagingOfBoard(boardData);
+  const show = boardData !== null
+    && !loading
+    && paging !== null
+    && paging.hasMore
+    && paging.nextStartAt !== null;
+  boardMoreBox.classList.toggle('oc-hidden', !show);
+  if (!show || !paging || !boardData) return;
+  const loaded = boardData.issues.length;
+  boardMoreText.textContent = paging.total !== null
+    ? `Showing ${loaded} of ${paging.total} issues`
+    : `Showing ${loaded} issues`;
+  boardMoreButton.update({ loading: loadingMoreIssues, disabled: loadingMoreIssues || loading });
+};
+
 const paintBoard = (): void => {
+  paintBoardMore();
   loadingSpinner.classList.toggle('board-spinner-idle', !loading);
   loadingSpinner.setAttribute('aria-hidden', loading ? 'false' : 'true');
   boardColumns.setAttribute('aria-busy', loading ? 'true' : 'false');
@@ -980,18 +1027,19 @@ async function loadBoard(fresh = false): Promise<void> {
   if (!baseIssueUrl || selectedContainerId === '') return;
   const seq = ++loadSeq;
   loading = true;
+  loadingMoreIssues = false;
   errorMessage = null;
   paintStatus();
   paintBoard();
   try {
     const queryJql = queryJqlForBoard();
-    const data = await api.board({
+    const data = normalizeBoardData(await api.board({
       issueUrl: baseIssueUrl,
       containerId: selectedContainerId,
       containerName: selectedContainer()?.name ?? selectedScopeLabel ?? scopeLabelFor(selectedContainerId),
       ...(queryJql !== '' ? { queryJql } : {}),
       ...(fresh ? { fresh: true } : {}),
-    });
+    }));
     if (seq !== loadSeq) return;
     boardData = data;
     boardByKey = new Map(data.issues.map((issue) => [issue.identifier, issue]));
@@ -1015,6 +1063,67 @@ async function loadBoard(fresh = false): Promise<void> {
       updateSearchPreview();
       paintStatus();
       paintBoard();
+    }
+  }
+}
+
+async function loadMoreIssues(): Promise<void> {
+  if (!baseIssueUrl || selectedContainerId === '' || !boardData) return;
+  if (loading || loadingMoreIssues) return;
+  const paging = pagingOfBoard(boardData);
+  if (!paging || !paging.hasMore || paging.nextStartAt === null) return;
+  const nextStartAt = paging.nextStartAt;
+  const seq = ++loadSeq;
+  loadingMoreIssues = true;
+  errorMessage = null;
+  paintStatus();
+  paintBoardMore();
+  try {
+    const queryJql = queryJqlForBoard();
+    const data = normalizeBoardData(await api.board({
+      issueUrl: baseIssueUrl,
+      containerId: selectedContainerId,
+      containerName: selectedContainer()?.name ?? selectedScopeLabel ?? scopeLabelFor(selectedContainerId),
+      ...(queryJql !== '' ? { queryJql } : {}),
+      startAt: nextStartAt,
+    }));
+    if (seq !== loadSeq) return;
+    const current = boardData;
+    if (!current) return;
+    const known = new Set(current.issues.map((issue) => issue.identifier));
+    const appended = data.issues.filter((issue) => !known.has(issue.identifier));
+    const mergedIssues = [...current.issues, ...appended];
+    const mergedColumns = mergeBoardColumns(current.columns, data.columns);
+    boardData = {
+      ...current,
+      columns: mergedColumns,
+      issues: mergedIssues,
+      paging: data.paging,
+    };
+    boardByKey = new Map(mergedIssues.map((issue) => [issue.identifier, issue]));
+    cachedColumns = mergedColumns.map((column) => ({
+      id: column.id,
+      name: column.name,
+      statusIds: [...column.statusIds],
+      statusNames: [...column.statusNames],
+      categories: [...column.categories],
+    }));
+    const columnsPayload = { scopeId: selectedContainerId, columns: cachedColumns };
+    void persistSetting(BOARD_COLUMNS_KEY, JSON.stringify(columnsPayload));
+    if (!scopeProjectKey && data.scope.projectKey) {
+      scopeProjectKey = data.scope.projectKey;
+      void persistSetting(BOARD_SCOPE_PROJECT_KEY, scopeProjectKey);
+    }
+    paintStatus();
+    paintBoard();
+  } catch (error) {
+    if (seq !== loadSeq) return;
+    errorMessage = errorText(error);
+    paintStatus();
+  } finally {
+    if (seq === loadSeq) {
+      loadingMoreIssues = false;
+      paintBoardMore();
     }
   }
 }

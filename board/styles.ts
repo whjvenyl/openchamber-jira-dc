@@ -62,6 +62,9 @@ export const BOARD_STYLE = `
   .board-detail .oc-detail-pane { min-height: 0; }
   .board-detail .oc-detail-scroll { padding: 10px 12px 14px; }
   .board-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 40px 16px; color: var(--oc-muted); font-size: 12px; text-align: center; }
+  .board-more { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 6px; color: var(--oc-muted); font-size: 11px; }
+  .board-more.oc-hidden { display: none !important; }
+  .board-more-text { font-variant-numeric: tabular-nums; }
   .board-loading-spinner { display: inline-flex; align-items: center; width: 14px; height: 14px; color: var(--oc-muted); }
   .board-loading-spinner.board-spinner-idle { visibility: hidden; }
   .board-spinner-icon { width: 14px; height: 14px; flex: none; animation: board-spin 0.85s linear infinite; }

@@ -3869,15 +3869,43 @@ var parseIssue = (raw, server) => {
     parent
   };
 };
-var parseIssues = (raw, server) => {
-  const list = isRecord4(raw) && Array.isArray(raw.issues) ? raw.issues : [];
+var nonNegativeInt = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+var issuePageOf = (raw, server, requestedStartAt) => {
+  const record = isRecord4(raw) ? raw : null;
+  const list = record && Array.isArray(record.issues) ? record.issues : [];
+  const visible = list.slice(0, BOARD_PAGE_SIZE);
   const issues = [];
-  for (const entry of list.slice(0, BOARD_PAGE_SIZE)) {
+  for (const entry of visible) {
     const issue = parseIssue(entry, server);
     if (issue)
       issues.push(issue);
   }
-  return issues;
+  const startAt = nonNegativeInt(record?.startAt) ?? requestedStartAt;
+  const reportedMax = nonNegativeInt(record?.maxResults);
+  const maxResults = reportedMax !== null && reportedMax > 0 ? reportedMax : BOARD_PAGE_SIZE;
+  const total = nonNegativeInt(record?.total);
+  const nextStartAt = startAt + visible.length;
+  let hasMore = false;
+  if (visible.length > 0) {
+    if (total !== null)
+      hasMore = nextStartAt < total;
+    else if (record?.isLast === true)
+      hasMore = false;
+    else if (record?.isLast === false)
+      hasMore = true;
+    else
+      hasMore = visible.length >= Math.min(maxResults, BOARD_PAGE_SIZE);
+  }
+  return {
+    issues,
+    paging: {
+      startAt,
+      maxResults,
+      total,
+      hasMore,
+      nextStartAt: hasMore ? nextStartAt : null
+    }
+  };
 };
 var enrichColumns = (columns, issues) => {
   const statusById = new Map;
@@ -3968,12 +3996,20 @@ var createBoardHandlers = (ctx) => {
     const containerName = isRecord4(input) && typeof input.containerName === "string" ? input.containerName.trim() : "";
     const queryJql = isRecord4(input) && typeof input.queryJql === "string" ? input.queryJql : "";
     const fresh = isRecord4(input) && input.fresh === true;
+    const rawStart = isRecord4(input) && typeof input.startAt === "number" && Number.isFinite(input.startAt) ? Math.floor(input.startAt) : 0;
+    const startAt = Math.max(0, rawStart);
     const token = await readToken(server);
-    const cacheKey = `${server}\x00${containerId}\x00${queryJql.trim()}`;
+    const cachePrefix = `${server}\x00${containerId}\x00${queryJql.trim()}\x00`;
+    const cacheKey = `${cachePrefix}${startAt}`;
     if (!fresh) {
       const cached = boardCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now())
         return cached.data;
+    } else {
+      for (const key of [...boardCache.keys()]) {
+        if (key.startsWith(cachePrefix))
+          boardCache.delete(key);
+      }
     }
     const remember = (data) => {
       rememberCapped(boardCache, cacheKey, { data, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
@@ -3990,20 +4026,21 @@ var createBoardHandlers = (ctx) => {
         api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`).catch(() => null),
         api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/issue`, {
           query: {
-            startAt: "0",
+            startAt: String(startAt),
             maxResults: String(BOARD_PAGE_SIZE),
             fields: BOARD_FIELDS,
             ...extra ? { jql: extra } : {}
           }
         })
       ]);
-      const issues = parseIssues(issuePayload, server);
+      const page = issuePageOf(issuePayload, server, startAt);
+      const issues = page.issues;
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord4(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
       const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "board", projectKey: scopeProjectKey }, columns, issues });
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "board", projectKey: scopeProjectKey }, columns, issues, paging: page.paging });
     }
     if (sprintMatch) {
       const sprintId = sprintMatch[1];
@@ -4015,20 +4052,21 @@ var createBoardHandlers = (ctx) => {
         originBoard !== "" ? api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(originBoard)}`).catch(() => null) : Promise.resolve(null),
         api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
           query: {
-            startAt: "0",
+            startAt: String(startAt),
             maxResults: String(BOARD_PAGE_SIZE),
             fields: BOARD_FIELDS,
             ...extra ? { jql: extra } : {}
           }
         })
       ]);
-      const issues = parseIssues(issuePayload, server);
+      const page = issuePageOf(issuePayload, server, startAt);
+      const issues = page.issues;
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord4(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
       const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "sprint", projectKey: scopeProjectKey }, columns, issues });
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "sprint", projectKey: scopeProjectKey }, columns, issues, paging: page.paging });
     }
     const projectKey = normalizeProjectKey(containerId);
     if (filterMatch || containerId === "all") {
@@ -4037,12 +4075,13 @@ var createBoardHandlers = (ctx) => {
       const issuePayload = await api(server, token, "GET", "/rest/api/2/search", {
         query: {
           jql: finalJql(base, queryJql),
-          startAt: "0",
+          startAt: String(startAt),
           maxResults: String(BOARD_PAGE_SIZE),
           fields: BOARD_FIELDS
         }
       });
-      const issues = parseIssues(issuePayload, server);
+      const page = issuePageOf(issuePayload, server, startAt);
+      const issues = page.issues;
       const columns = enrichColumns(categoryFallbackColumns(), issues);
       const fallbackName = filterId ? `Filter ${filterId}` : "All issues";
       return remember({
@@ -4053,7 +4092,8 @@ var createBoardHandlers = (ctx) => {
           projectKey: dominantProjectKeyOf(issues)
         },
         columns,
-        issues
+        issues,
+        paging: page.paging
       });
     }
     if (!projectKey)
@@ -4063,13 +4103,14 @@ var createBoardHandlers = (ctx) => {
       api(server, token, "GET", "/rest/api/2/search", {
         query: {
           jql: finalJql(`project = ${projectKey}`, queryJql),
-          startAt: "0",
+          startAt: String(startAt),
           maxResults: String(BOARD_PAGE_SIZE),
           fields: BOARD_FIELDS
         }
       })
     ]);
-    const issues = parseIssues(issuePayload, server);
+    const page = issuePageOf(issuePayload, server, startAt);
+    const issues = page.issues;
     const statuses = [];
     if (Array.isArray(statusPayload)) {
       for (const issueType of statusPayload) {
@@ -4098,7 +4139,8 @@ var createBoardHandlers = (ctx) => {
     return remember({
       scope: { id: projectKey, name: truncate(projectName, 256), kind: "project", projectKey },
       columns: enrichColumns(columns, issues),
-      issues
+      issues,
+      paging: page.paging
     });
   };
   return { [EDIT_ROUTES.board]: board };

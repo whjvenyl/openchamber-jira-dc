@@ -92,6 +92,7 @@ const fakeJira = (options: {
   createFailure?: { status: number; body: unknown };
   uploadStatus?: number;
   uploadBody?: unknown;
+  boardIssuePage?: (startAt: number) => unknown;
 } = {}) => {
   const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string | Buffer }> = [];
   const uploads: Array<{ url: string; headers: Record<string, string>; body: Buffer }> = [];
@@ -172,7 +173,12 @@ const fakeJira = (options: {
       return json({ id: 11, name: 'Orbit Scrum', location: { projectKey: 'PROJ' } });
     }
     if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11/issue')) {
+      const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+      if (options.boardIssuePage) return json(options.boardIssuePage(startAt));
       return json({
+        startAt: 0,
+        maxResults: 100,
+        total: 2,
         issues: [
           {
             key: 'PROJ-21',
@@ -326,6 +332,7 @@ describe('Jira editing service new capabilities', () => {
       statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'],
     });
     expect(board.issues).toHaveLength(2);
+    expect(board.paging).toEqual({ startAt: 0, maxResults: 100, total: 2, hasMore: false, nextStartAt: null });
     const issueCalls = () => calls.filter((call) => call.url.includes('/rest/agile/1.0/board/11/issue')).length;
     const issueCallsAfterFirst = issueCalls();
     const cachedReply = await editing.handle('/edit/board', JSON.stringify({
@@ -389,6 +396,49 @@ describe('Jira editing service new capabilities', () => {
 
     const badReply = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: '' }));
     expect(badReply.status).toBe(400);
+  });
+
+  test('pages board issues by startAt and invalidates all cached pages on fresh refresh', async () => {
+    const issueAt = (key: string, title: string) => ({
+      key,
+      fields: {
+        summary: title,
+        status: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+        issuetype: { name: 'Task' },
+      },
+    });
+    const { editing, calls } = fakeJira({
+      boardIssuePage: (startAt) => startAt === 0
+        ? { startAt: 0, maxResults: 2, total: 3, issues: [issueAt('PROJ-21', 'Page one A'), issueAt('PROJ-22', 'Page one B')] }
+        : { startAt, maxResults: 2, total: 3, issues: [issueAt('PROJ-23', 'Page two')] },
+    });
+    const first = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'board-11' }));
+    expect(first.status).toBe(200);
+    const pageOne = (first.body as { data: Record<string, any> }).data;
+    expect(pageOne.issues.map((entry: { identifier: string }) => entry.identifier)).toEqual(['PROJ-21', 'PROJ-22']);
+    expect(pageOne.paging).toEqual({ startAt: 0, maxResults: 2, total: 3, hasMore: true, nextStartAt: 2 });
+
+    const issueCalls = () => calls.filter((call) => call.url.includes('/rest/agile/1.0/board/11/issue')).length;
+    const second = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'board-11', startAt: 2 }));
+    expect(second.status).toBe(200);
+    const pageTwo = (second.body as { data: Record<string, any> }).data;
+    expect(pageTwo.issues.map((entry: { identifier: string }) => entry.identifier)).toEqual(['PROJ-23']);
+    expect(pageTwo.paging).toEqual({ startAt: 2, maxResults: 2, total: 3, hasMore: false, nextStartAt: null });
+    const issueCall = calls.filter((call) => call.url.includes('/rest/agile/1.0/board/11/issue')).at(-1);
+    expect(new URL(String(issueCall?.url)).searchParams.get('startAt')).toBe('2');
+    expect(new URL(String(issueCall?.url)).searchParams.get('maxResults')).toBe('100');
+
+    const callsAfterTwoPages = issueCalls();
+    const cachedSecond = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'board-11', startAt: 2 }));
+    expect(cachedSecond.status).toBe(200);
+    expect(issueCalls()).toBe(callsAfterTwoPages);
+
+    const fresh = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'board-11', fresh: true }));
+    expect(fresh.status).toBe(200);
+    expect(issueCalls()).toBe(callsAfterTwoPages + 1);
+    const afterInvalidate = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'board-11', startAt: 2 }));
+    expect(afterInvalidate.status).toBe(200);
+    expect(issueCalls()).toBe(callsAfterTwoPages + 2);
   });
 
   test('loads create metadata for a project and issue type and creates issues', async () => {

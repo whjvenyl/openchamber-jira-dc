@@ -142,10 +142,18 @@ export type EditBoardColumn = {
   statusNames: string[];
   categories: string[];
 };
+export type EditBoardPaging = {
+  startAt: number;
+  maxResults: number;
+  total: number | null;
+  hasMore: boolean;
+  nextStartAt: number | null;
+};
 export type EditBoardData = {
   scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' | 'filter' | 'all'; projectKey: string | null };
   columns: EditBoardColumn[];
   issues: EditBoardIssue[];
+  paging: EditBoardPaging;
 };
 export type EditBoardScopesData = {
   boards: EditContainer[];

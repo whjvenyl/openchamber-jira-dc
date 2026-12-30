@@ -34,6 +34,29 @@ export const columnOfIssue = (issue: Pick<EditBoardIssue, 'state'>, columns: rea
   return columns.find((column) => column.id === 'other') ?? null;
 };
 
+export const mergeBoardColumns = (
+  current: readonly EditBoardColumn[],
+  incoming: readonly EditBoardColumn[],
+): EditBoardColumn[] => {
+  const byId = new Map(current.map((column) => [column.id, column]));
+  const union = (left: readonly string[], right: readonly string[]): string[] => [...new Set([...left, ...right])];
+  for (const column of incoming) {
+    const existing = byId.get(column.id);
+    if (!existing) {
+      byId.set(column.id, column);
+      continue;
+    }
+    byId.set(column.id, {
+      ...existing,
+      name: existing.name || column.name,
+      statusIds: union(existing.statusIds, column.statusIds),
+      statusNames: union(existing.statusNames, column.statusNames),
+      categories: union(existing.categories, column.categories),
+    });
+  }
+  return [...byId.values()];
+};
+
 export const transitionForColumn = (
   transitions: readonly EditTransition[],
   column: Pick<EditBoardColumn, 'statusIds' | 'statusNames' | 'categories'>,

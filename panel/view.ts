@@ -134,6 +134,22 @@ export const childrenProgress = (item: GuestTrackerItem): { done: number; total:
   };
 };
 
+export type GroupedSelectOption = { id: string; label: string; hint?: string; disabled?: boolean };
+
+// Selects in the panel are flat lists; a disabled option renders as a group
+// header that keyboard navigation skips (SDK skips disabled options).
+export const groupSelectOptions = (
+  groups: ReadonlyArray<{ id: string; label: string; options: readonly GroupedSelectOption[] }>,
+): GroupedSelectOption[] => {
+  const options: GroupedSelectOption[] = [];
+  for (const group of groups) {
+    if (group.options.length === 0) continue;
+    options.push({ id: `group:${group.id}`, label: group.label, disabled: true });
+    options.push(...group.options);
+  }
+  return options;
+};
+
 export const hasActivePanelFilters = (state: {
   project: string | null;
   state: string;

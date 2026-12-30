@@ -6,6 +6,7 @@ import {
   dedupeRecent,
   detailMetaRows,
   issueKeyFromInput,
+  groupSelectOptions,
   hasActivePanelFilters,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
@@ -114,6 +115,19 @@ describe('Jira rail panel helpers', () => {
     ]);
     const merged = mergePersonOptions(options, personOptionsFrom([{ username: 'alan', name: 'Alan' }]));
     expect(merged.map((option) => option.id)).toEqual(['user:alan', 'user:MONA', 'user:mona', 'user:zoe']);
+  });
+
+  test('groups select entries under disabled header rows and skips empty groups', () => {
+    expect(groupSelectOptions([
+      { id: 'defined', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
+      { id: 'projects', label: 'Projects', options: [{ id: 'PISA', label: 'PISA', hint: 'PISA NG' }] },
+      { id: 'people', label: 'People', options: [] },
+    ])).toEqual([
+      { id: 'group:defined', label: 'Defined filters', disabled: true },
+      { id: 'all', label: 'All projects' },
+      { id: 'group:projects', label: 'Projects', disabled: true },
+      { id: 'PISA', label: 'PISA', hint: 'PISA NG' },
+    ]);
   });
 
   test('detects whether any filter or quick filter is active for Clear', () => {

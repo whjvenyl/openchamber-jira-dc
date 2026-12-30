@@ -83,8 +83,9 @@ Multiple account/server pairs can be connected and switched.
   stored per account in `host.storage`, applied with one click and removed with
   ×), a **Clear** action when any filter is active (resets project to all,
   state to all, people to any, clears search and quick-filter highlights),
-  recent searches per account, searchable project and person pickers plus a
-  compact state select, search with issue-key autocomplete, read-only
+  recent searches per account, searchable project and person pickers (grouped
+  as **Defined filters** first, then **Projects** / **People**) plus a compact
+  state select, search with issue-key autocomplete, read-only
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and
   label tags. Paste an issue key or Jira link into search to open it directly.

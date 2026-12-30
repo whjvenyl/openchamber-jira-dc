@@ -16,6 +16,7 @@ import {
   mountEmpty,
   mountSearchField,
   mountSelect,
+  type SelectOption,
   mountSpinner,
   mountTextField,
 } from '@openchamber/sdk/ui';
@@ -28,6 +29,7 @@ import {
   childrenProgress,
   commentsCountLabel,
   detailMetaRows,
+  groupSelectOptions,
   hasActivePanelFilters,
   issueKeyFromInput,
   MAX_SAVED_FILTERS,
@@ -341,6 +343,9 @@ style.textContent = `
   .oc-save-filter .oc-sdk-input { height: 30px; font-size: 12px; }
   .oc-save-error { color: var(--oc-error-text); font-size: 11px; }
   .oc-save-actions { display: flex; gap: 6px; }
+  .oc-sdk-popup .oc-sdk-option:disabled { min-height: 22px; padding: 7px 8px 3px; opacity: 1; pointer-events: none; cursor: default; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--oc-muted); }
+  .oc-sdk-popup .oc-sdk-option:disabled:hover, .oc-sdk-popup .oc-sdk-option:disabled[data-active="true"] { background: transparent; }
+  .oc-sdk-popup .oc-sdk-option:disabled .oc-sdk-option-check { display: none; }
   .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -2px; }
   .oc-recents .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 8px; border-radius: 999px; background: var(--oc-muted-surface); color: var(--oc-muted); }
   .oc-recents .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
@@ -681,10 +686,12 @@ async function persistSavedFilters(): Promise<void> {
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);
 
-const projectSelectOptions = (): Array<{ id: string; label: string; hint?: string }> => [
-  { id: 'all', label: 'All projects' },
-  ...projectCatalog,
-];
+type GroupedSelectOption = SelectOption & { disabled?: boolean };
+
+const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
+  { id: 'defined-projects', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
+  { id: 'projects', label: 'Projects', options: projectCatalog },
+]);
 const updateProjectSelect = (): void => {
   projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });
 };
@@ -696,6 +703,7 @@ const projectSelect = mountSelect(filterRow, {
   searchable: true,
   searchPlaceholder: 'Search projects',
   onChange: (id) => {
+    if (id.startsWith('group:')) return;
     projectFilter = id === 'all' ? null : id;
     projectSelect.update({ value: projectFilter ?? 'all' });
     peopleServiceTried = false;
@@ -714,10 +722,14 @@ const stateSelect = mountSelect(filterRow, {
     void reload();
   },
 });
-const peopleSelectOptions = (): Array<{ id: string; label: string; hint?: string }> => [
-  ...PEOPLE_OPTIONS.map((option) => ({ id: option.id, label: option.label })),
-  ...peopleCatalog,
-];
+const peopleSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
+  {
+    id: 'defined-people',
+    label: 'Defined filters',
+    options: PEOPLE_OPTIONS.map((option) => ({ id: option.id, label: option.label })),
+  },
+  { id: 'people', label: 'People', options: peopleCatalog },
+]);
 const updatePeopleSelect = (): void => {
   peopleSelect.update({ options: peopleSelectOptions(), value: peopleFilter });
 };
@@ -728,6 +740,7 @@ const peopleSelect = mountSelect(filterRow, {
   searchable: true,
   searchPlaceholder: 'Search people',
   onChange: (id) => {
+    if (id.startsWith('group:')) return;
     peopleFilter = id === 'created' || id === 'any' ? id : (id.startsWith('user:') ? id : 'me');
     updatePeopleSelect();
     clearQuickSelection();

@@ -43,7 +43,7 @@ OpenChamber already knows your sessions, linked issues and agent. This extension
 
 Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, searchable label/assignee pickers and comments.
 
-For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
+For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention|create` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
 | Saved quick filters and rich issue rows | Grouped Scope picker |
 | :--: | :--: |
@@ -54,6 +54,8 @@ For README images, `?shot=list|project|people|preview|inline|labels|assignee|men
 | ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Searchable label picker with checkboxes and create row](docs/screenshots/label-picker.png) |
 | **Searchable assignee picker** | **Mention picker in comments** |
 | ![Assignee picker with pinned Assigned to me, Unassigned, Recently used and People groups](docs/screenshots/assignee-picker.png) | ![Mention suggestions while typing in the comment box](docs/screenshots/mention-picker.png) |
+| **Create issue dialog** | **Links, attachments and custom fields** |
+| ![Create Jira issue dialog with project, issue type, people picker and custom fields](docs/screenshots/create-dialog.png) | ![Issue preview with custom fields, issue links and attachments](docs/screenshots/issue-preview.png) |
 
 Open [`docs/index.html`](docs/index.html) to click through the grouped pickers, saved views, inline editors, issue preview and comment mentions with fictional data only.
 

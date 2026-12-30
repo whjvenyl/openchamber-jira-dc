@@ -257,6 +257,51 @@
     code.inline { font-family: var(--mono); font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--muted-surface); }
     .note { padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13px; }
     footer { padding: 26px 0 42px; color: var(--subtle); font-size: 12px; text-align: center; }
+    .jql-preview { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); background: var(--muted-surface); font-size: 11px; }
+    .jql-preview .jql-label { color: var(--muted); font-size: 10px; font-weight: 600; }
+    .jql-preview .jql-text { font-family: var(--mono); font-size: 10.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .jql-preview .jql-hint { color: var(--muted); font-size: 10px; }
+    .attachments-list { display: flex; flex-direction: column; gap: 6px; }
+    .attachment-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .attachment-thumb { flex: none; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 7px; background: var(--muted-surface); color: var(--muted); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 8px; font-weight: 600; overflow: hidden; }
+    .attachment-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .attachment-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .attachment-name { color: var(--fg); font-size: 11px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .attachment-meta { color: var(--muted); font-size: 10px; }
+    .attachment-upload { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .links-list { display: flex; flex-direction: column; gap: 5px; }
+    .link-row { display: flex; flex-direction: column; gap: 1px; }
+    .link-relation { color: var(--muted); font-size: 10px; }
+    .link-target { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 2px 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+    .link-target:hover .link-title { color: var(--fg); }
+    .link-target .state-glyph { margin-top: 0; }
+    .link-key { flex: none; font-family: var(--mono); color: var(--muted); }
+    .link-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    .comment-file-list { display: flex; flex-direction: column; gap: 4px; }
+    .comment-file { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--muted-surface); font-size: 11px; }
+    .comment-file .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+    .comment-file .size, .comment-file .status { flex: none; color: var(--muted); font-size: 10px; }
+    .comment-file .remove { flex: none; border: 0; padding: 0 3px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+    .comment-attachments { display: flex; flex-wrap: wrap; gap: 4px 6px; padding-inline-start: 21px; }
+    .comment-attachment { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--muted-surface); color: var(--muted); font-size: 10px; }
+    .create-overlay { position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 22px 10px 10px; background: rgb(0 0 0 / 38%); }
+    .create-dialog { display: flex; flex-direction: column; width: min(430px, 100%); max-height: calc(100% - 24px); overflow: hidden; border: 1px solid #3a3a3a; border-radius: 12px; background: var(--panel); box-shadow: 0 18px 48px rgb(0 0 0 / 60%); }
+    .create-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .create-title { margin: 0; font-size: 14px; font-weight: 650; }
+    .create-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+    .create-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .create-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .create-field > label, .create-field > span.field-label { color: var(--muted); font-size: 11px; font-weight: 600; }
+    .create-field .required { color: var(--error); }
+    .create-field input, .create-field select, .create-field textarea { width: 100%; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 11.5px; padding: 6px 8px; outline: none; }
+    .create-field input, .create-field select { height: 28px; padding-block: 0; }
+    .create-field textarea { min-height: 76px; resize: vertical; }
+    .create-field input:focus, .create-field select:focus, .create-field textarea:focus { border-color: #555; }
+    .create-checkboxes { display: flex; flex-wrap: wrap; gap: 4px 10px; max-height: 90px; overflow: auto; padding: 5px 7px; border: 1px solid var(--border); border-radius: 7px; background: #131313; font-size: 11px; }
+    .create-checkboxes label { display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-weight: 400; }
+    .create-checkboxes input { width: auto; accent-color: #e8e8e8; }
+    .create-error { margin: 0; color: var(--error); font-size: 11px; overflow-wrap: anywhere; }
+    .create-actions { flex: none; display: flex; justify-content: flex-end; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
     .oc-hidden { display: none !important; }
     @media (max-width: 880px) {
       .demo-layout { grid-template-columns: 1fr; }
@@ -270,7 +315,7 @@
     body.shot section { padding: 0; }
     body.shot .wrap { max-width: none; padding: 0; }
     body.shot .demo-layout { display: block; }
-    body.shot .panel-window { width: 448px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
+    body.shot .panel-window { position: relative; width: 448px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
   </style>
 </head>
 <body>
@@ -290,7 +335,7 @@
       <div class="wrap">
         <p class="eyebrow"><i></i> OpenChamber extension · Jira Data Center &amp; Server</p>
         <h1>Your Jira backlog, in the room where the work happens.</h1>
-        <p class="lede">A native-styled rail panel for OpenChamber with token-searching grouped pickers, saved quick filters, rendered issue previews, comments and field editing. Jira remains the source of truth; reads go through <code class="inline">host.tracker</code>.</p>
+        <p class="lede">A native-styled rail panel for OpenChamber with token-searching grouped pickers, favourite and saved filters, raw JQL, a create issue dialog, inline and custom field editing, issue links, attachments and comment attachments. Jira remains the source of truth; reads go through <code class="inline">host.tracker</code>.</p>
         <div class="hero-actions">
           <a class="button primary" href="#try">Try the panel</a>
           <a class="button ghost" href="#screenshots">See screenshots</a>
@@ -298,8 +343,9 @@
         <ul class="chips">
           <li>Jira REST API v2</li>
           <li>Data Center / Server</li>
+          <li>Create, edit, comment &amp; upload</li>
+          <li>Raw JQL &amp; favourite filters</li>
           <li>Token stays in OpenChamber</li>
-          <li>tests + guest check</li>
           <li>Mobile panel</li>
         </ul>
         <p class="demo-note" style="margin: 14px 0 0; color: var(--muted); font-size: 12px;">Using Jira Cloud? See the Cloud counterpart, <a href="https://github.com/pgquiles/openchamber-jira">pgquiles/openchamber-jira</a>.</p>
@@ -309,7 +355,7 @@
     <section id="try" class="wrap">
       <div class="section-head">
         <h2>Try the rail panel</h2>
-        <p>This demo runs with sample data in the page. Open the project or people picker, try <strong>alex riv</strong> in People, select an issue, or edit the description.</p>
+        <p>This demo runs with sample data in the page. Open the project or people picker, try <strong>alex riv</strong> in People, search <code class="inline">jql: project = ORBIT</code>, select an issue, edit a custom field, upload an attachment, or click <strong>New</strong> to create a ticket.</p>
       </div>
       <div class="demo-layout">
         <div class="panel-window" id="panel-window">
@@ -326,10 +372,11 @@
         <aside class="demo-notes">
           <h3>Things to try</h3>
           <ul>
-            <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
-            <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
-            <li><strong>Issue peek &amp; inline edit:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions. Use the pencil icons in the header, description or metadata rows to edit title, description, assignee, priority, labels or due date in place.</li>
-            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee (with pinned Assigned to me, Unassigned and recently used people), labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service, and typing <code class="inline">@</code> opens a mention picker that inserts Jira <code class="inline">[~username]</code> mentions.</li>
+            <li><strong>Grouped pickers and favourite filters:</strong> Scope opens with <em>Defined filters</em> (including Jira favourite filters), then <em>Boards</em>, <em>Active sprints</em> and <em>Projects</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
+            <li><strong>Raw JQL and preview:</strong> type ordinary words for text search or an issue key, or start with <code class="inline">jql:</code> to pass raw JQL straight through (for example <code class="inline">jql: project = ORBIT AND statusCategory != Done</code>). The JQL preview updates below the search box.</li>
+            <li><strong>Create an issue:</strong> click <em>New</em> to open the create dialog with project and issue type selectors, required-field validation, searchable people/labels pickers and checkbox multi-selects. Creating adds a fictional issue and opens its preview.</li>
+            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment.</li>
+            <li><strong>Inline editing and comments:</strong> pencil icons edit title, description, priority, due date, story points and generic custom fields inline, while assignee, labels, components and fix versions open searchable pickers; typing <code class="inline">@</code> in the comment box inserts Jira <code class="inline">[~username]</code> mention chips.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
         </aside>
@@ -342,11 +389,11 @@
         <p>Built with the OpenChamber SDK UI kit and host theme tokens, in a mobile-enabled panel.</p>
       </div>
       <div class="features-grid">
-        <article class="feature"><h3>Grouped, token-searching pickers</h3><p>Project and People dropdowns separate defined filters from Jira data and match multi-word names, hints and usernames in any order, folding accents.</p></article>
-        <article class="feature"><h3>Saved quick filters</h3><p>Save the current project, state, person and search as a named view per account. Duplicate or default views can't be saved; apply and remove saved views beside the built-in presets.</p></article>
-        <article class="feature"><h3>Readable issue preview</h3><p>State pill, mono key, metadata rows, labels as chips, branch hint, safe Markdown rendering, clickable sub-issues with progress and a comments thread with avatars.</p></article>
-        <article class="feature"><h3>Comments, both ways</h3><p>Leave a comment in Markdown from the panel; the service converts it to Jira wiki markup. Empty threads show “No comments yet.”</p></article>
-        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), priority, due date and story points inline; assignee (with pinned Assigned to me, Unassigned and recently used people), labels, components and fix versions open searchable pickers, with Jira field errors mapped to names.</p></article>
+        <article class="feature"><h3>Grouped pickers and favourite filters</h3><p>Scope and People dropdowns separate defined filters and Jira favourites from projects, boards, sprints and people, matching names, hints and usernames in any order.</p></article>
+        <article class="feature"><h3>Raw JQL or natural language</h3><p>Search with plain words, issue keys or links, or prefix <code class="inline">jql:</code> for exact raw JQL passthrough. The preview shows what will run before applying.</p></article>
+        <article class="feature"><h3>Create issues from the panel</h3><p>Load Jira create metadata for a project and issue type, pick people and labels, check multi-selects, validate required fields and open the new issue immediately. Works with Jira 9+ paginated metadata and older servers.</p></article>
+        <article class="feature"><h3>Edit fields and custom fields</h3><p>Pencils edit title, description, priority, due date, story points and generic custom fields (text, number, date, select); assignee, labels, components and fix versions open searchable pickers, with Jira errors mapped to field names.</p></article>
+        <article class="feature"><h3>Links, attachments and comments</h3><p>Issue links navigate between related issues; attachments preview and upload up to 4 MB; comments post Markdown with Jira wiki markup, mention chips and staged attachments.</p></article>
         <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
       </div>
     </section>
@@ -360,11 +407,12 @@
         <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
         <figure><img src="screenshots/project-filter.png" alt="Grouped Scope picker with Defined filters, Boards, Active sprints and Projects" loading="lazy" /><figcaption>Grouped searchable Scope picker: defined filters first, then boards, active sprints and projects.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
-        <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
+        <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, custom fields, Markdown description, links, attachments, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
         <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, priority, due date and story points.</figcaption></figure>
         <figure><img src="screenshots/label-picker.png" alt="Searchable label picker with checkboxes and create row" loading="lazy" /><figcaption>Labels open a searchable multi-select picker with free-text creation.</figcaption></figure>
         <figure><img src="screenshots/assignee-picker.png" alt="Searchable people picker for the assignee field" loading="lazy" /><figcaption>Assignee opens the searchable People picker with pinned Assigned to me / Unassigned, Recently used and People groups.</figcaption></figure>
         <figure><img src="screenshots/mention-picker.png" alt="Mention suggestions while typing in the comment box" loading="lazy" /><figcaption>Typing @ in a comment opens mention suggestions and posts Jira <code class="inline">[~username]</code> mentions.</figcaption></figure>
+        <figure><img src="screenshots/create-dialog.png" alt="Create Jira issue dialog with project, issue type, people picker and custom fields" loading="lazy" /><figcaption>Create issues from the panel with metadata fields, people/label pickers and required-field validation.</figcaption></figure>
       </div>
     </section>
 
@@ -375,7 +423,7 @@
       </div>
       <div class="steps">
         <article class="step"><h3>Add the extension</h3><p>In OpenChamber open Settings → Extensions and add this folder path (or a zipped release), then approve its tracker service and outbound access.</p></article>
-        <article class="step"><h3>Connect Jira</h3><p>Settings → Integrations → Extension accounts → Jira Data Center: enter the server URL and a Personal Access Token. For panel editing and comments, save the same PAT as the secret editing token.</p></article>
+        <article class="step"><h3>Connect Jira</h3><p>Settings → Integrations → Extension accounts → Jira Data Center: enter the server URL and a Personal Access Token. For panel editing, create, upload, comments and catalogs, save the same PAT as the secret editing token (an optional per-server JSON token map overrides it for specific servers).</p></article>
         <article class="step"><h3>Open the panel</h3><p>Pick the Jira icon in the rail, save a view, search or paste an issue key/link, open an issue preview, or start work from an issue.</p></article>
       </div>
     </section>
@@ -406,6 +454,10 @@
       { id: 'sprint-501', name: 'Orbit Sprint 12', board: 'board-11', boardName: 'Orbit Scrum', project: 'ORBIT' },
       { id: 'sprint-502', name: 'Helios Sprint 8', board: 'board-12', boardName: 'Helios Delivery', project: 'HELIOS' },
     ];
+    const favouriteFilters = [
+      { id: '10001', name: 'Frontend open', match: (issue) => (issue.labels || []).some((label) => label.toLowerCase() === 'frontend') && issue.state.category !== 'done' },
+      { id: '10002', name: 'My open work', match: (issue) => issue.assignee === 'Rivera Alex' && issue.state.category !== 'done' },
+    ];
     const people = [
       { username: 'aokafor', name: 'Okafor Ada' },
       { username: 'mchen', name: 'Chen Maya' },
@@ -434,6 +486,19 @@
         assignee: 'Rivera Alex', age: '12 m ago', priority: 'High', labels: ['Frontend', 'Designsystem'],
         description: '## Goal\n\nUnify the **frontend framework** and design system for the Orbit platform.\n\n- Component library with tokens and themes\n- Accessible forms and tables\n- Documentation and examples for teams\n\nSee the [design system guide](https://example.com/design-system).',
         fields: [['Due date', '2027-01-15'], ['Sprint', 'Orbit Sprint 12'], ['Components', 'Frontend, Design system'], ['Fix version', '2.4.0'], ['Story points', '8']],
+        customFields: [
+          { id: 'customfield_10010', name: 'Customer tier', kind: 'select', value: 'gold', options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }, { id: 'bronze', name: 'Bronze' }], editable: true },
+          { id: 'customfield_10011', name: 'Launch date', kind: 'date', value: '2027-02-01', options: [], editable: true },
+          { id: 'customfield_10012', name: 'Effort estimate', kind: 'number', value: '5', options: [], editable: true },
+        ],
+        links: [
+          { id: '200', relation: 'blocks', type: 'Blocks', issueId: 'ORBIT-204' },
+          { id: '201', relation: 'relates to', type: 'Relates', issueId: 'ORBIT-212' },
+        ],
+        attachments: [
+          { id: '9', filename: 'design-tokens.png', mime: 'image/png', size: 18432, preview: 'linear-gradient(135deg, #6b8cff, #9d7bff 55%, #ffb86b)' },
+          { id: '10', filename: 'accessibility-notes.pdf', mime: 'application/pdf', size: 48210 },
+        ],
         children: [
           { id: 'ORBIT-211', title: 'Document design tokens in the library', state: { name: 'Done', category: 'done' }, assignee: 'Patel Sam' },
           { id: 'ORBIT-212', title: 'Team ceremonies and review rhythm', state: { name: 'In Progress', category: 'in-progress' }, assignee: 'Chen Maya' },
@@ -491,6 +556,12 @@
       popoverField: null,
       shotPopover: null,
       shotMention: false,
+      commentFiles: [],
+      createOpen: false,
+      createProject: 'ORBIT',
+      createType: '1',
+      createValues: {},
+      createError: null,
     };
     let remotePeople = [];
     let remoteTimer = null;
@@ -528,6 +599,12 @@
       return svg;
     };
     const priorityText = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+    const formatBytes = (size) => {
+      if (!Number.isFinite(size) || size <= 0) return '';
+      if (size < 1024) return `${Math.round(size)} B`;
+      if (size < 1048576) return `${Math.round(size / 102.4) / 10} KB`;
+      return `${Math.round(size / 104857.6) / 10} MB`;
+    };
     const tokenMatch = (text, query) => {
       const tokens = fold(query).split(/\s+/).filter(Boolean);
       return tokens.length === 0 || tokens.every((token) => text.includes(token));
@@ -542,12 +619,17 @@
     };
     const scopeProject = (id) => {
       if (!id) return null;
+      if (id.startsWith('filter-')) return null;
       if (id.startsWith('board-')) return boards.find((board) => board.id === id)?.project ?? id;
       if (id.startsWith('sprint-')) return sprints.find((sprint) => sprint.id === id)?.project ?? id;
       return id;
     };
     const projectLabel = () => {
       if (!state.project) return 'All projects';
+      if (state.project.startsWith('filter-')) {
+        const favourite = favouriteFilters.find((entry) => `filter-${entry.id}` === state.project);
+        return favourite ? favourite.name : state.project;
+      }
       const project = projects.find((entry) => entry.key === state.project);
       if (project) return project.key;
       const board = boards.find((entry) => entry.id === state.project);
@@ -563,8 +645,52 @@
       if (state.state === 'done') return 'Done';
       return state.state;
     };
+    const rawJqlFromQuery = (value) => {
+      const trimmed = String(value || '').trim();
+      return /^jql:/i.test(trimmed) ? trimmed.slice(4).trim() : null;
+    };
+    const previewJqlDemo = (value) => {
+      const trimmed = String(value || '').trim();
+      if (trimmed === '') return null;
+      const raw = rawJqlFromQuery(trimmed);
+      if (raw !== null) {
+        return raw === ''
+          ? { jql: '', raw: true, warning: 'Write JQL after jql: (for example jql: project = ORBIT).' }
+          : { jql: raw, raw: true, warning: null };
+      }
+      const key = /^([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(trimmed);
+      if (key) return { jql: `key = "${key[1].toUpperCase()}"`, raw: false, warning: null };
+      return { jql: `text ~ "${trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`, raw: false, warning: null };
+    };
+    const matchesRawJqlDemo = (issue, raw) => {
+      const conditions = raw.split(/\s+AND\s+/i).map((part) => part.trim()).filter(Boolean);
+      for (const condition of conditions) {
+        const project = /^project\s*=\s*"([^"]+)"$/i.exec(condition);
+        if (project && issue.project !== project[1].toUpperCase()) return false;
+        const key = /^key\s*=\s*"([^"]+)"$/i.exec(condition);
+        if (key && issue.id !== key[1].toUpperCase()) return false;
+        const label = /^labels?\s*=\s*"([^"]+)"$/i.exec(condition);
+        if (label && !(issue.labels || []).some((entry) => entry.toLowerCase() === label[1].toLowerCase())) return false;
+        const status = /^status\s*=\s*"([^"]+)"$/i.exec(condition);
+        if (status && issue.state.name.toLowerCase() !== status[1].toLowerCase()) return false;
+        if (/^statusCategory\s*!=\s*Done$/i.test(condition) && issue.state.category === 'done') return false;
+        if (/^statusCategory\s*=\s*Done$/i.test(condition) && issue.state.category !== 'done') return false;
+        const text = /^text\s*~\s*"((?:\\.|[^"\\])*)"$/i.exec(condition);
+        if (text) {
+          const needle = text[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          const haystack = fold(`${issue.id} ${issue.title} ${issue.assignee} ${(issue.labels || []).join(' ')}`);
+          if (!tokenMatch(haystack, needle)) return false;
+        }
+      }
+      return true;
+    };
     const matchesFilters = (issue) => {
-      if (state.project && issue.project !== scopeProject(state.project)) return false;
+      if (state.project) {
+        if (state.project.startsWith('filter-')) {
+          const favourite = favouriteFilters.find((entry) => `filter-${entry.id}` === state.project);
+          if (!favourite || !favourite.match(issue)) return false;
+        } else if (issue.project !== scopeProject(state.project)) return false;
+      }
       if (state.state === 'open' && (issue.state.category === 'done' || issue.state.category === 'canceled')) return false;
       if (state.state === 'in-progress' && issue.state.category !== 'in-progress') return false;
       if (state.state === 'done' && issue.state.category !== 'done') return false;
@@ -575,7 +701,10 @@
         const person = [...people, ...remotePeople].find((entry) => entry.username.toLowerCase() === username);
         if (person && issue.assignee !== person.name) return false;
       }
-      if (state.query.trim() !== '') {
+      const raw = rawJqlFromQuery(state.query);
+      if (raw !== null) {
+        if (raw === '' || !matchesRawJqlDemo(issue, raw)) return false;
+      } else if (state.query.trim() !== '') {
         const text = `${issue.id} ${issue.title} ${issue.assignee} ${(issue.labels || []).join(' ')}`.toLowerCase();
         if (!tokenMatch(fold(text), state.query)) return false;
       }
@@ -606,6 +735,7 @@
         const selected = issues.find((issue) => issue.id === state.selectedId);
         if (selected) {
           panel.append(renderDetail(selected));
+          if (state.createOpen) panel.append(renderCreateDialog());
           return;
         }
       }
@@ -628,7 +758,22 @@
       refresh.title = 'Refresh issues';
       refresh.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/></svg>';
       refresh.addEventListener('click', () => renderPanel());
-      actions.append(clear, save, refresh);
+      const newIssue = el('button', '', 'New');
+      newIssue.addEventListener('click', () => {
+        const selectedIssue = issues.find((entry) => entry.id === state.selectedId);
+        const candidate = state.project && projects.some((project) => project.key === state.project)
+          ? state.project
+          : (selectedIssue ? selectedIssue.project : 'ORBIT');
+        state.createOpen = true;
+        state.createProject = candidate;
+        state.createType = '1';
+        state.createValues = {};
+        state.createError = null;
+        state.openSelect = null;
+        state.selectQuery = '';
+        renderPanel();
+      });
+      actions.append(clear, save, refresh, newIssue);
       head.append(actions);
       filters.append(head);
 
@@ -699,6 +844,7 @@
         { key: 'project', label: 'Scope', value: projectLabel(), current: state.project, options: () => [
           { header: 'Defined filters' },
           { id: 'all', label: 'All projects' },
+          ...favouriteFilters.map((filter) => ({ id: `filter-${filter.id}`, label: filter.name, hint: 'Favourite filter' })),
           { header: 'Boards' },
           ...boards.map((board) => ({ id: board.id, label: board.name, hint: `Board · ${board.projectName}` })),
           { header: 'Active sprints' },
@@ -766,7 +912,11 @@
               const check = el('span', 'opt-check', '✓');
               button.append(check);
               button.addEventListener('click', () => {
-                if (def.key === 'project') { state.project = option.id === 'all' ? null : option.id; state.activePreset = null; state.activeSaved = null; }
+                if (def.key === 'project') {
+                  state.project = option.id === 'all' ? null : option.id;
+                  state.activePreset = null; state.activeSaved = null;
+                  if (String(option.id).startsWith('filter-')) { state.state = 'all'; state.people = 'any'; }
+                }
                 if (def.key === 'state') { state.state = option.id; state.activePreset = null; state.activeSaved = null; }
                 if (def.key === 'people') { state.people = option.id; state.activePreset = null; state.activeSaved = null; }
                 state.openSelect = null; state.selectQuery = ''; state.editMode = false;
@@ -801,20 +951,36 @@
       const search = el('div', 'search-box');
       search.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>';
       const searchInput = el('input');
-      searchInput.placeholder = 'Search, or paste an issue ID or link';
+      searchInput.placeholder = 'Search, paste an issue ID/link, or jql:';
       searchInput.value = state.query;
       searchInput.addEventListener('input', () => {
         state.query = searchInput.value; state.activePreset = null; state.activeSaved = null;
         state.editMode = false;
-        renderListOnly();
+        renderPanel();
+        setTimeout(() => {
+          const nextInput = document.querySelector('.search-box input');
+          if (nextInput) {
+            nextInput.focus();
+            nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+          }
+        }, 0);
       });
       search.append(searchInput);
       filters.append(search);
+      const preview = previewJqlDemo(state.query);
+      if (preview) {
+        const previewBox = el('div', 'jql-preview');
+        previewBox.append(el('div', 'jql-label', 'JQL preview'));
+        previewBox.append(el('div', 'jql-text', preview.warning || preview.jql));
+        previewBox.append(el('div', 'jql-hint', preview.raw ? 'Raw JQL is passed directly to Jira.' : 'Natural-language preview.'));
+        filters.append(previewBox);
+      }
 
       const list = el('div', 'issue-list');
       list.id = 'issue-list';
       panel.append(list);
       paintIssueList(list);
+      if (state.createOpen) panel.append(renderCreateDialog());
     }
 
     function paintIssueList(list) {
@@ -839,7 +1005,7 @@
         main.append(sub);
         row.append(main);
         row.addEventListener('click', () => {
-          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = '';
+          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = ''; state.commentFiles = [];
           state.openSelect = null; state.selectQuery = '';
           renderPanel();
         });
@@ -902,7 +1068,7 @@
       textarea.setSelectionRange(nextCaret, nextCaret);
       closeChoicePopup();
       const postButton = document.querySelector('.comment-form .btn.default');
-      if (postButton) postButton.disabled = next.trim() === '';
+      if (postButton) postButton.disabled = next.trim() === '' && state.commentFiles.length === 0;
     }
 
     const POPOVER_FIELDS = ['assignee', 'labels', 'components', 'fixVersions'];
@@ -1161,11 +1327,19 @@
           if (index >= 0) issue.fields[index][1] = value || 'None';
           else issue.fields.push([edit.field === 'dueDate' ? 'Due date' : 'Story points', value || 'None']);
         }
+        if (edit.field.startsWith('custom:')) {
+          const id = edit.field.slice('custom:'.length);
+          const custom = (issue.customFields || []).find((entry) => entry.id === id);
+          if (custom) custom.value = value;
+        }
         state.inlineEdit = null;
         renderPanel();
       };
       const inlineEditor = (field, value) => {
         const isDescription = field === 'description';
+        const custom = field.startsWith('custom:')
+          ? (issue.customFields || []).find((entry) => entry.id === field.slice('custom:'.length))
+          : null;
         const wrap = el('div', `inline-field ${field === 'summary' ? 'inline-title' : ''} ${isDescription ? '' : 'inline-row'}`);
         let input;
         if (isDescription) {
@@ -1177,19 +1351,23 @@
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) saveInline();
           });
           wrap.append(input, el('span', 'hint', 'Markdown is converted to Jira wiki markup on save.'));
-        } else if (field === 'priority') {
+        } else if (field === 'priority' || (custom && custom.kind === 'select')) {
           input = el('select');
-          for (const name of ['Highest', 'High', 'Medium', 'Low', 'Lowest']) {
-            const option = el('option', '', name);
-            option.value = name;
-            if (name === value) option.selected = true;
+          const options = custom
+            ? custom.options.map((option) => ({ id: option.id, name: option.name }))
+            : ['Highest', 'High', 'Medium', 'Low', 'Lowest'].map((name) => ({ id: name, name }));
+          for (const optionDef of options) {
+            const option = el('option', '', optionDef.name);
+            option.value = optionDef.id;
+            if (optionDef.id === value) option.selected = true;
             input.append(option);
           }
           input.addEventListener('change', () => { if (state.inlineEdit) state.inlineEdit.value = input.value; });
         } else {
           input = el('input');
           input.value = value;
-          input.placeholder = field === 'storyPoints' ? 'Number' : field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary';
+          input.type = custom && custom.kind === 'date' ? 'date' : custom && custom.kind === 'number' ? 'number' : 'text';
+          input.placeholder = field === 'storyPoints' ? 'Number' : field === 'dueDate' ? 'YYYY-MM-DD' : (custom ? custom.name : 'Summary');
           if (field === 'storyPoints') input.title = 'Leave blank to clear';
           input.addEventListener('input', () => { if (state.inlineEdit) state.inlineEdit.value = input.value; });
           input.addEventListener('keydown', (event) => {
@@ -1337,6 +1515,18 @@
         due.append(el('span', dueDate === 'None' ? 'muted' : '', dueDate), pencil('Edit due date', 'dueDate', dueDate === 'None' ? '' : dueDate));
         addRow('Due date', due);
       }
+      for (const custom of issue.customFields || []) {
+        const display = custom.kind === 'select'
+          ? (custom.options.find((option) => option.id === custom.value)?.name ?? custom.value ?? 'None')
+          : (custom.value || 'None');
+        if (state.inlineEdit && state.inlineEdit.field === `custom:${custom.id}`) {
+          addRow(custom.name, inlineEditor(`custom:${custom.id}`, state.inlineEdit.value));
+        } else {
+          const wrap = el('span', 'meta-value');
+          wrap.append(el('span', display === 'None' ? 'muted' : '', display), pencil(`Edit ${custom.name.toLowerCase()}`, `custom:${custom.id}`, custom.value));
+          addRow(custom.name, wrap);
+        }
+      }
       addRow('Updated', issue.age);
       {
         const labelsValue = el('span', 'meta-value');
@@ -1363,6 +1553,83 @@
         descriptionWrap.append(description, pencil('Edit description', 'description', detail.description));
       }
       scroll.append(descriptionWrap);
+
+      {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Attachments');
+        if ((issue.attachments || []).length > 0) title.append(el('span', 'section-count', String(issue.attachments.length)));
+        section.append(title);
+        const list = el('div', 'attachments-list');
+        for (const attachment of issue.attachments || []) {
+          const row = el('div', 'attachment-row');
+          const thumb = el('div', 'attachment-thumb');
+          if (attachment.preview) thumb.style.background = attachment.preview;
+          else thumb.textContent = (attachment.filename.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+          const info = el('div', 'attachment-info');
+          info.append(el('div', 'attachment-name', attachment.filename));
+          info.append(el('div', 'attachment-meta', [attachment.mime, formatBytes(attachment.size)].filter(Boolean).join(' · ')));
+          const open = el('button', 'mini-btn', 'Open in Jira');
+          row.append(thumb, info, open);
+          list.append(row);
+        }
+        if ((issue.attachments || []).length === 0) list.append(el('p', 'muted', 'No attachments.'));
+        section.append(list);
+        const upload = el('div', 'attachment-upload');
+        const uploadButton = el('button', 'mini-btn', 'Add attachment');
+        uploadButton.style.cssText = 'padding:0;color:#8ab4ff;';
+        const fileInput = el('input');
+        fileInput.type = 'file';
+        fileInput.multiple = true;
+        fileInput.className = 'oc-hidden';
+        uploadButton.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', () => {
+          const files = Array.from(fileInput.files || []);
+          if (!issue.attachments) issue.attachments = [];
+          for (const file of files) {
+            if (file.size > 4000000) continue;
+            issue.attachments.push({
+              id: `local-${Date.now()}-${issue.attachments.length}`,
+              filename: file.name,
+              mime: file.type || 'application/octet-stream',
+              size: file.size,
+            });
+          }
+          renderPanel();
+        });
+        upload.append(uploadButton, fileInput);
+        section.append(upload);
+        scroll.append(section);
+      }
+
+      if ((issue.links || []).length > 0) {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Issue links');
+        title.append(el('span', 'section-count', String(issue.links.length)));
+        section.append(title);
+        const list = el('div', 'links-list');
+        for (const link of issue.links) {
+          const target = issues.find((entry) => entry.id === link.issueId);
+          const row = el('div', 'link-row');
+          row.append(el('span', 'link-relation', link.relation));
+          const button = el('button', 'link-target');
+          button.type = 'button';
+          button.append(svgIcon(target ? target.state.category : 'todo'), el('span', 'link-key', link.issueId), el('span', 'link-title', target ? target.title : 'Issue not in this demo'));
+          button.addEventListener('click', () => {
+            if (!target) return;
+            state.selectedId = target.id;
+            state.view = 'detail';
+            state.editMode = false;
+            state.inlineEdit = null;
+            state.commentDraft = '';
+            state.commentFiles = [];
+            renderPanel();
+          });
+          row.append(button);
+          list.append(row);
+        }
+        section.append(list);
+        scroll.append(section);
+      }
 
       if (detail.children.length > 0) {
         const section = el('section', 'section');
@@ -1394,6 +1661,13 @@
         const body = el('div', 'comment-body');
         body.innerHTML = markdownToHtml(comment.body);
         article.append(body);
+        if ((comment.attachments || []).length > 0) {
+          const files = el('div', 'comment-attachments');
+          for (const attachment of comment.attachments) {
+            files.append(el('span', 'comment-attachment', attachment.name));
+          }
+          article.append(files);
+        }
         list.append(article);
       }
       comments.append(list);
@@ -1406,7 +1680,7 @@
       textarea.value = state.commentDraft;
       textarea.addEventListener('input', () => {
         state.commentDraft = textarea.value;
-        post.disabled = textarea.value.trim() === '';
+        post.disabled = textarea.value.trim() === '' && state.commentFiles.length === 0;
         const caret = textarea.selectionStart ?? textarea.value.length;
         const before = textarea.value.slice(0, caret);
         const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
@@ -1417,19 +1691,53 @@
         if (event.key === 'Escape') closeChoicePopup();
       });
       form.append(label, textarea, el('span', 'hint', 'Markdown is converted to Jira wiki markup when posted.'));
-      const row = el('div', 'comment-actions');
-      const post = el('button', 'btn default', 'Post comment');
-      post.disabled = state.commentDraft.trim() === '';
-      post.addEventListener('click', () => {
-        const text = state.commentDraft.trim();
-        if (!text) return;
-        if (!issue.comments) issue.comments = detail.comments;
-        issue.comments.push({ author: 'Rivera Alex', time: 'now', body: text });
-        state.commentDraft = '';
+      if (state.commentFiles.length > 0) {
+        const filesBox = el('div', 'comment-file-list');
+        for (const file of state.commentFiles) {
+          const fileRow = el('div', 'comment-file');
+          fileRow.append(el('span', 'name', file.name), el('span', 'size', formatBytes(file.size)), el('span', 'status', 'Ready'));
+          const remove = el('button', 'remove', '×');
+          remove.type = 'button';
+          remove.title = `Remove ${file.name}`;
+          remove.addEventListener('click', () => {
+            state.commentFiles = state.commentFiles.filter((entry) => entry.id !== file.id);
+            renderPanel();
+          });
+          fileRow.append(remove);
+          filesBox.append(fileRow);
+        }
+        form.append(filesBox);
+      }
+      const fileInput = el('input');
+      fileInput.type = 'file';
+      fileInput.multiple = true;
+      fileInput.className = 'oc-hidden';
+      fileInput.addEventListener('change', () => {
+        const files = Array.from(fileInput.files || []);
+        for (const file of files) {
+          if (file.size > 4000000) continue;
+          state.commentFiles.push({ id: `file-${Date.now()}-${state.commentFiles.length}`, name: file.name, size: file.size });
+        }
         renderPanel();
       });
-      row.append(post);
-      form.append(row);
+      const row = el('div', 'comment-actions');
+      const attach = el('button', 'btn ghost', 'Attach files');
+      attach.addEventListener('click', () => fileInput.click());
+      const post = el('button', 'btn default', 'Post comment');
+      post.disabled = state.commentDraft.trim() === '' && state.commentFiles.length === 0;
+      post.addEventListener('click', () => {
+        const text = state.commentDraft.trim();
+        if (!text && state.commentFiles.length === 0) return;
+        if (!issue.comments) issue.comments = detail.comments;
+        const files = state.commentFiles.map((file) => ({ name: file.name, size: file.size }));
+        const body = text || `Attached: ${files.map((file) => file.name).join(', ')}`;
+        issue.comments.push({ author: 'Rivera Alex', time: 'now', body, attachments: files });
+        state.commentDraft = '';
+        state.commentFiles = [];
+        renderPanel();
+      });
+      row.append(attach, post);
+      form.append(fileInput, row);
       comments.append(form);
       scroll.append(comments);
 
@@ -1442,6 +1750,241 @@
       return pane;
     }
 
+    function createFieldDefs(project, type) {
+      const defs = [
+        { id: 'summary', name: 'Summary', kind: 'text', required: true },
+        { id: 'description', name: 'Description', kind: 'textarea' },
+        { id: 'priority', name: 'Priority', kind: 'select', options: [{ id: 'Highest', name: 'Highest' }, { id: 'High', name: 'High' }, { id: 'Medium', name: 'Medium' }, { id: 'Low', name: 'Low' }] },
+        { id: 'assignee', name: 'Assignee', kind: 'user' },
+        { id: 'labels', name: 'Labels', kind: 'labels' },
+        { id: 'customfield_10010', name: 'Customer tier', kind: 'select', options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }, { id: 'bronze', name: 'Bronze' }] },
+      ];
+      if (type === '2') {
+        defs.push({
+          id: 'customfield_10011',
+          name: 'Regions',
+          kind: 'multiselect',
+          options: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }],
+        });
+      }
+      if (project === 'VEGA') {
+        defs.push({ id: 'environment', name: 'Environment', kind: 'select', options: [{ id: 'prod', name: 'Production' }, { id: 'staging', name: 'Staging' }] });
+      }
+      return defs;
+    }
+
+    function renderCreateDialog() {
+      const overlay = el('div', 'create-overlay');
+      const dialog = el('div', 'create-dialog');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', 'Create Jira issue');
+      const head = el('div', 'create-head');
+      head.append(el('h2', 'create-title', 'Create Jira issue'));
+      const closeButton = el('button', 'btn ghost', 'Close');
+      closeButton.type = 'button';
+      const closeDialog = () => {
+        state.createOpen = false;
+        state.createError = null;
+        renderPanel();
+      };
+      closeButton.addEventListener('click', closeDialog);
+      head.append(closeButton);
+      const body = el('div', 'create-body');
+      const selects = el('div', 'create-selects');
+      const projectField = el('div', 'create-field');
+      projectField.append(el('span', 'field-label', 'Project'));
+      const projectSelect = el('select');
+      projectSelect.setAttribute('aria-label', 'Project');
+      for (const project of projects) {
+        const option = el('option', '', `${project.key} — ${project.name}`);
+        option.value = project.key;
+        if (project.key === state.createProject) option.selected = true;
+        projectSelect.append(option);
+      }
+      projectSelect.addEventListener('change', () => {
+        state.createProject = projectSelect.value;
+        state.createType = '1';
+        state.createValues = {};
+        state.createError = null;
+        renderPanel();
+      });
+      projectField.append(projectSelect);
+      const typeField = el('div', 'create-field');
+      typeField.append(el('span', 'field-label', 'Issue type'));
+      const typeSelect = el('select');
+      typeSelect.setAttribute('aria-label', 'Issue type');
+      for (const type of [{ id: '1', name: 'Task' }, { id: '2', name: 'Bug' }]) {
+        const option = el('option', '', type.name);
+        option.value = type.id;
+        if (type.id === state.createType) option.selected = true;
+        typeSelect.append(option);
+      }
+      typeSelect.addEventListener('change', () => {
+        state.createType = typeSelect.value;
+        state.createError = null;
+        renderPanel();
+      });
+      typeField.append(typeSelect);
+      selects.append(projectField, typeField);
+      body.append(selects);
+
+      const fields = el('div', 'create-field-list');
+      fields.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+      const defs = createFieldDefs(state.createProject, state.createType);
+      const values = state.createValues;
+      let errorEl = null;
+      const clearError = () => {
+        state.createError = null;
+        if (errorEl) errorEl.classList.add('oc-hidden');
+      };
+      const setValue = (id, value) => {
+        values[id] = value;
+        clearError();
+      };
+      for (const def of defs) {
+        const wrap = el('div', 'create-field');
+        const label = el('span', 'field-label', def.name);
+        if (def.required) label.append(el('span', 'required', ' *'));
+        wrap.append(label);
+        if (def.kind === 'textarea') {
+          const area = el('textarea');
+          area.value = values[def.id] || '';
+          area.placeholder = def.name;
+          area.addEventListener('input', () => setValue(def.id, area.value));
+          wrap.append(area);
+        } else if (def.kind === 'select') {
+          const select = el('select');
+          const initial = values[def.id] ?? (def.id === 'priority' ? 'Medium' : (def.id === 'customfield_10010' ? 'gold' : ''));
+          const blank = el('option', '', 'None');
+          blank.value = '';
+          select.append(blank);
+          for (const optionDef of def.options) {
+            const option = el('option', '', optionDef.name);
+            option.value = optionDef.id;
+            if (optionDef.id === initial) option.selected = true;
+            select.append(option);
+          }
+          values[def.id] = initial;
+          select.addEventListener('change', () => setValue(def.id, select.value));
+          wrap.append(select);
+        } else if (def.kind === 'user') {
+          const select = el('select');
+          const blank = el('option', '', 'Unassigned');
+          blank.value = '';
+          select.append(blank);
+          for (const person of people) {
+            const option = el('option', '', person.name);
+            option.value = person.username;
+            if (person.username === values[def.id]) option.selected = true;
+            select.append(option);
+          }
+          select.addEventListener('change', () => setValue(def.id, select.value));
+          wrap.append(select);
+        } else if (def.kind === 'multiselect') {
+          const list = el('div', 'create-checkboxes');
+          const selected = Array.isArray(values[def.id]) ? values[def.id] : [];
+          for (const optionDef of def.options) {
+            const item = el('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.value = optionDef.id;
+            checkbox.checked = selected.includes(optionDef.id);
+            checkbox.addEventListener('change', () => {
+              const current = new Set(Array.isArray(values[def.id]) ? values[def.id] : []);
+              if (checkbox.checked) current.add(optionDef.id); else current.delete(optionDef.id);
+              setValue(def.id, [...current]);
+            });
+            item.append(checkbox, document.createTextNode(optionDef.name));
+            list.append(item);
+          }
+          wrap.append(list);
+        } else {
+          const input = el('input');
+          input.value = values[def.id] || '';
+          input.dataset.createField = def.id;
+          input.placeholder = def.kind === 'labels' ? 'Comma-separated labels' : def.name;
+          input.addEventListener('input', () => setValue(def.id, input.value));
+          wrap.append(input);
+        }
+        fields.append(wrap);
+      }
+      body.append(fields);
+      errorEl = el('p', `create-error ${state.createError ? '' : 'oc-hidden'}`, state.createError || '');
+      body.append(errorEl);
+      const actions = el('div', 'create-actions');
+      const cancel = el('button', 'btn ghost', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', closeDialog);
+      const create = el('button', 'btn default', 'Create issue');
+      create.type = 'button';
+      create.addEventListener('click', () => {
+        for (const def of defs) {
+          const value = values[def.id];
+          const empty = Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '';
+          if (def.required && empty) {
+            state.createError = `${def.name} is required.`;
+            renderPanel();
+            return;
+          }
+        }
+        const summary = String(values.summary || '').trim();
+        const existingNumbers = issues
+          .filter((entry) => entry.project === state.createProject)
+          .map((entry) => Number(entry.id.split('-').pop()))
+          .filter((number) => Number.isFinite(number));
+        const next = Math.max(0, ...existingNumbers) + 1;
+        const id = `${state.createProject}-${next}`;
+        const assigneePerson = people.find((person) => person.username === values.assignee);
+        const labels = String(values.labels || '').split(',').map((label) => label.trim()).filter(Boolean);
+        const created = {
+          id,
+          project: state.createProject,
+          title: summary,
+          state: { name: 'Open', category: 'todo' },
+          assignee: assigneePerson ? assigneePerson.name : 'Unassigned',
+          age: 'now',
+          priority: values.priority || 'Medium',
+          labels,
+          description: String(values.description || '').trim() || 'No description yet.',
+        };
+        const customFields = [];
+        if (values.customfield_10010) {
+          customFields.push({
+            id: 'customfield_10010', name: 'Customer tier', kind: 'select', value: String(values.customfield_10010),
+            options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }, { id: 'bronze', name: 'Bronze' }], editable: true,
+          });
+        }
+        if (Array.isArray(values.customfield_10011) && values.customfield_10011.length > 0) {
+          const names = values.customfield_10011.map((entry) => (entry === 'eu' ? 'Europe' : 'North America'));
+          customFields.push({ id: 'customfield_10011', name: 'Regions', kind: 'text', value: names.join(', '), options: [], editable: true });
+        }
+        if (customFields.length > 0) created.customFields = customFields;
+        issues.unshift(created);
+        state.createOpen = false;
+        state.createValues = {};
+        state.createError = null;
+        state.selectedId = id;
+        state.view = 'detail';
+        state.editMode = false;
+        state.inlineEdit = null;
+        state.commentDraft = '';
+        state.commentFiles = [];
+        renderPanel();
+      });
+      actions.append(cancel, create);
+      dialog.append(head, body, actions);
+      overlay.append(dialog);
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) closeDialog();
+      });
+      setTimeout(() => {
+        const input = overlay.querySelector('[data-create-field="summary"]');
+        if (input && !overlay.contains(document.activeElement)) input.focus();
+      }, 0);
+      return overlay;
+    }
+
     function applyShot() {
       const shot = new URLSearchParams(location.search).get('shot');
       if (!shot) return;
@@ -1450,6 +1993,22 @@
         state.view = 'list';
         state.project = 'ORBIT'; state.state = 'open'; state.people = 'any'; state.query = '';
         state.activePreset = null; state.activeSaved = 'all-orbit';
+      } else if (shot === 'create') {
+        state.view = 'list';
+        state.project = 'ORBIT'; state.state = 'open'; state.people = 'any'; state.query = '';
+        state.activePreset = null; state.activeSaved = 'all-orbit';
+        state.createOpen = true;
+        state.createProject = 'ORBIT';
+        state.createType = '1';
+        state.createValues = {
+          summary: 'Design system release checklist',
+          description: 'Track the 2.4 release tasks, owners and review dates.',
+          priority: 'High',
+          assignee: 'arivera',
+          labels: 'Frontend, Release',
+          customfield_10010: 'gold',
+        };
+        state.createError = null;
       } else if (shot === 'projects') {
         state.view = 'list'; state.openSelect = 'project'; state.selectQuery = '';
       } else if (shot === 'people') {

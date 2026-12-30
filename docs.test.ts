@@ -25,12 +25,12 @@ describe('demo page, screenshots and README links', () => {
     const shots = [...script.matchAll(/shoot\s+(\w+)\s+\d+\s+\d+\s+([\w.-]+\.png)/g)]
       .map((match) => ({ hook: match[1] ?? '', file: match[2] ?? '' }));
     expect(shots.map((shot) => shot.hook).sort()).toEqual([
-      'assignee', 'inline', 'labels', 'list', 'mention', 'people', 'preview', 'project',
+      'assignee', 'create', 'inline', 'labels', 'list', 'mention', 'people', 'preview', 'project',
     ]);
     for (const shot of shots) {
       expect(demo).toContain(`'${shot.hook}'`);
       expect(exists(`docs/screenshots/${shot.file}`)).toBe(true);
     }
-    expect(read('README.md')).toContain('?shot=list|project|people|preview|inline|labels|assignee|mention');
+    expect(read('README.md')).toContain('?shot=list|project|people|preview|inline|labels|assignee|mention|create');
   });
 });

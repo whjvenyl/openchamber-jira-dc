@@ -42,7 +42,7 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
         projectList.unshift({ key: issueProjectKey, name: issueProjectKey });
       }
     }
-    const result: EditContainer[] = projectList.slice(0, 400).map((project) => ({
+    const result: EditContainer[] = projectList.slice(0, 500).map((project) => ({
       id: project.key,
       key: project.key,
       name: project.name,
@@ -114,10 +114,9 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
       });
     }
     const scrumCandidates = boards.filter((board) => board.type !== 'simple' && board.type !== 'kanban');
-    const scrumBoards = [
-      ...scrumCandidates.filter((board) => board.focus || (issueProjectKey !== null && board.projectKey === issueProjectKey)),
-      ...scrumCandidates.filter((board) => !(board.focus || (issueProjectKey !== null && board.projectKey === issueProjectKey))),
-    ].slice(0, 25);
+    const focusScrum = scrumCandidates.filter((board) => board.focus || (issueProjectKey !== null && board.projectKey === issueProjectKey));
+    const previousScrum = scrumCandidates.slice(0, 25);
+    const scrumBoards = [...new Map([...focusScrum, ...previousScrum].map((board) => [board.id, board])).values()].slice(0, 40);
     const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
       try {
         const payload = await api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
@@ -153,7 +152,7 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
       }
     }
     const agile = result.filter((container) => container.kind !== 'project');
-    const projectsOnly = result.filter((container) => container.kind === 'project').slice(0, 400);
+    const projectsOnly = result.filter((container) => container.kind === 'project').slice(0, 500);
     const containers = [...agile, ...projectsOnly];
     rememberCapped(containerCache, server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { containers };

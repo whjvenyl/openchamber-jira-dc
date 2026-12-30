@@ -396,8 +396,9 @@ describe('Jira panel editing service', () => {
     const containers = (reply.body as { ok: true; data: { containers: Array<{ id: string; kind: string }> } }).data.containers;
     expect(containers.some((entry) => entry.id === 'board-11' && entry.kind === 'board')).toBe(true);
     expect(containers.some((entry) => entry.id === 'sprint-501' && entry.kind === 'sprint')).toBe(true);
-    expect(containers.filter((entry) => entry.kind === 'project')).toHaveLength(400);
-    expect(containers.length).toBe(402);
+    expect(containers.filter((entry) => entry.kind === 'project')).toHaveLength(451);
+    expect(containers.some((entry) => entry.id === 'PROJ')).toBe(true);
+    expect(containers.length).toBe(453);
   });
 
   test('includes the issue project and its boards even when the project list omits them', async () => {

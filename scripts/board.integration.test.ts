@@ -313,7 +313,7 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.querySelector('.board-loading-spinner')?.classList.contains('oc-hidden')).toBe(true);
       expect(rootNode.querySelector('.board-status')?.textContent).toBe('');
       const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-filters .oc-sdk-select'));
-      expect(selects).toHaveLength(3);
+      expect(selects).toHaveLength(2);
       const scopeTrigger = selects[0]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
       const peopleTrigger = selects[1]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
       expect(scopeTrigger.textContent).toContain('Orbit Scrum');
@@ -389,6 +389,13 @@ describe('Jira board page integration harness', () => {
       const agentButton = rootNode.querySelector<HTMLButtonElement>('.board-card-action')!;
       expect(agentButton.textContent).toBe('Agent');
       agentButton.click();
+      await waitFor(() => rootNode.ownerDocument.querySelector('.board-agent-dialog') !== null, 'agent project dialog');
+      const agentDialog = rootNode.ownerDocument.querySelector('.board-agent-dialog')!;
+      expect(agentDialog.textContent).toContain('ORBIT-210 · Design system and frontend framework');
+      expect(agentDialog.textContent).toContain('Orbit App');
+      const startAgent = Array.from(agentDialog.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === 'Start agent')!;
+      startAgent.click();
       await waitFor(() => startedSessions.length === 1, 'start session request');
       expect(startedSessions[0]).toMatchObject({
         providerId: 'ext-jira-datacenter',

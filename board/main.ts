@@ -129,8 +129,7 @@ shell.append(toolbar);
 
 const scopeBox = el('div');
 const peopleBox = el('div');
-const projectBox = el('div');
-toolbar.append(scopeBox, peopleBox, projectBox);
+toolbar.append(scopeBox, peopleBox);
 
 const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
   label: 'Scope',
@@ -172,20 +171,6 @@ const peopleSelect: GroupedSelectHandle = mountGroupedSelect(peopleBox, {
     paintPeopleSelect();
     void persistSetting(BOARD_PEOPLE_KEY, peopleFilter);
     void loadBoard();
-  },
-});
-
-const projectSelect: GroupedSelectHandle = mountGroupedSelect(projectBox, {
-  label: 'Agent project',
-  value: '__current__',
-  options: [{ id: '__current__', label: 'Current workspace' }],
-  searchable: true,
-  searchPlaceholder: 'Search OpenChamber projects',
-  onChange: (id) => {
-    if (id.startsWith('group:')) return;
-    selectedProjectId = id === '__current__' ? '' : id;
-    void persistSetting(BOARD_PROJECT_KEY, selectedProjectId);
-    if (selectedProjectId !== '') void watchProjectSessions(selectedProjectId);
   },
 });
 
@@ -322,16 +307,6 @@ const peopleOptions = (): GroupedSelectOption[] => groupSelectOptions([
 
 const paintPeopleSelect = (): void => {
   peopleSelect.update({ options: peopleOptions(), value: peopleFilter });
-};
-
-const paintProjectSelect = (): void => {
-  projectSelect.update({
-    options: [
-      { id: '__current__', label: 'Current workspace' },
-      ...projects.map((project) => ({ id: project.id, label: project.name })),
-    ],
-    value: selectedProjectId === '' ? '__current__' : selectedProjectId,
-  });
 };
 
 const selectedContainer = (): EditContainer | undefined => scopeById.get(selectedContainerId);
@@ -636,7 +611,7 @@ const paintDetail = (): void => {
       if (selected) void copyText(branchHintFor(selected), 'Copied branch name');
     },
     onStartWork: () => {
-      if (selected) void startAgentFor(selected.identifier);
+      if (selected) openAgentDialog(selected.identifier);
     },
     onLinkChat: () => {
       if (!selected) return;
@@ -689,7 +664,86 @@ async function openIssue(identifier: string): Promise<void> {
   }
 }
 
-async function startAgentFor(identifier: string): Promise<void> {
+function openAgentDialog(identifier: string): void {
+  const issue = boardByKey.get(identifier);
+  const selectedIssue = selected?.identifier === identifier ? selected : null;
+  if (!issue && !selectedIssue) return;
+  const title = issue?.title ?? selectedIssue!.title;
+  let choice = selectedProjectId !== '' && projects.some((project) => project.id === selectedProjectId)
+    ? selectedProjectId
+    : (projects[0]?.id ?? '__current__');
+  const overlay = el('div', 'oc-create-overlay');
+  const dialog = el('div', 'oc-create-dialog board-agent-dialog');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Start agent');
+  const header = el('div', 'oc-create-head');
+  header.append(el('h2', 'oc-create-title', 'Start agent'));
+  const body = el('div', 'oc-create-body');
+  body.append(el('p', 'board-agent-issue', `${identifier} · ${title}`));
+  const field = el('label', 'oc-create-field');
+  field.append(el('span', 'oc-create-field-label', 'Run the agent in project'));
+  const selectWrap = el('div');
+  field.append(selectWrap);
+  body.append(field);
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKeyDown, true);
+    overlay.remove();
+  };
+  const start = (): void => {
+    close();
+    void startAgentFor(identifier, choice === '__current__' ? '' : choice);
+  };
+  mountGroupedSelect(selectWrap, {
+    label: '',
+    value: choice,
+    options: [
+      { id: '__current__', label: 'Current workspace' },
+      ...projects.map((project) => ({ id: project.id, label: project.name, hint: project.directory })),
+    ],
+    searchable: true,
+    searchPlaceholder: 'Search OpenChamber projects',
+    onChange: (id) => {
+      if (id.startsWith('group:')) return;
+      choice = id;
+    },
+  });
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      start();
+    }
+  };
+  const actions = el('div', 'oc-create-actions');
+  mountButton(actions, {
+    label: 'Cancel',
+    variant: 'ghost',
+    size: 'sm',
+    onClick: close,
+  });
+  mountButton(actions, {
+    label: 'Start agent',
+    size: 'sm',
+    onClick: start,
+  });
+  dialog.append(header, body, actions);
+  overlay.append(dialog);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  document.addEventListener('keydown', onKeyDown, true);
+  document.body.append(overlay);
+  setTimeout(() => selectWrap.querySelector<HTMLButtonElement>('.oc-sdk-trigger')?.focus(), 0);
+}
+
+async function startAgentFor(identifier: string, projectId: string): Promise<void> {
   if (starting.has(identifier)) return;
   const issue = boardByKey.get(identifier);
   const selectedIssue = selected?.identifier === identifier ? selected : null;
@@ -723,7 +777,7 @@ async function startAgentFor(identifier: string): Promise<void> {
       url: promptIssue.url,
       kind: 'issue',
       text: buildAgentPrompt(promptIssue),
-      ...(selectedProjectId !== '' ? { projectId: selectedProjectId } : {}),
+      ...(projectId !== '' ? { projectId } : {}),
       worktree: { kind: 'new', name: branchHintFor(promptIssue) },
       navigation: 'preserve',
     });
@@ -734,13 +788,17 @@ async function startAgentFor(identifier: string): Promise<void> {
       identifier: promptIssue.identifier,
       url: promptIssue.url,
       sessionId: started.sessionId,
-      projectId: selectedProjectId === '' ? null : selectedProjectId,
+      projectId: projectId === '' ? null : projectId,
       directory: started.directory ?? null,
       startedAt: Date.now(),
     };
     links.set(issueLinkKey(promptIssue.url, promptIssue.identifier), link);
     await host.storage.set(issueLinkKey(promptIssue.url, promptIssue.identifier), link as unknown as JsonValue).catch(() => {});
-    if (!sessionUnsubs.has(selectedProjectId) && selectedProjectId !== '') void watchProjectSessions(selectedProjectId);
+    if (projectId !== '') {
+      selectedProjectId = projectId;
+      void persistSetting(BOARD_PROJECT_KEY, projectId);
+      if (!sessionUnsubs.has(projectId)) void watchProjectSessions(projectId);
+    }
     await host.toast({
       kind: started.sent === 'sent' ? 'success' : 'info',
       message: started.sent === 'sent'
@@ -862,7 +920,7 @@ const paintCard = (issue: EditBoardIssue): HTMLElement => {
       void host.openSession(link.sessionId).catch((error) => host.toast({ kind: 'error', message: errorText(error) }));
       return;
     }
-    void startAgentFor(issue.identifier);
+    openAgentDialog(issue.identifier);
   });
   foot.append(action);
   card.append(foot);
@@ -1057,7 +1115,6 @@ const hydrateWorkspace = async (): Promise<void> => {
   } catch {
     selectedProjectId = projects[0]?.id ?? '';
   }
-  paintProjectSelect();
   for (const project of projects.slice(0, 20)) void watchProjectSessions(project.id);
   await hydrateLinks();
 };

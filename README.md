@@ -77,6 +77,13 @@ Multiple account/server pairs can be connected and switched.
 - **Account health**: a refused write (403) marks the account card as needing
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
+- **Jira rail panel**: a native-styled panel beside the chat with quick filters
+  (My open, In progress, My bugs), recent searches per account, people/state
+  filters, search with issue-key autocomplete and hover previews, read-only
+  natural-language JQL preview with Apply, a paged issue list, issue peek with
+  metadata rows and branch hint, Copy branch, Link to chat, Open issue, Start
+  work (new worktree/branch and session) and Summarize to chat. It reads
+  through `host.tracker`, so the credential never reaches the page.
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and
   **Link Jira issues in message** message action attach keys found in chat; the
@@ -86,9 +93,7 @@ Multiple account/server pairs can be connected and switched.
   selection action creates a new worktree/branch and session with the issue
   attached; the **Work Status** section shows Jira issues linked to the current
   session and the count of open issues assigned to you; and agent instructions
-  describe the Jira surfaces and Data Center limits. The extension does not add
-  a duplicate rail panel: the issues board, composer picker, chips and issue
-  detail already cover listing, filtering, detail, state changes and comments.
+  describe the Jira surfaces and Data Center limits.
 - **Pinned projects**: Settings → Extensions → Jira Data Center accepts
   comma-separated project keys that always appear first in the board/picker
   group menu, even when a site has more than the 500-container cap.

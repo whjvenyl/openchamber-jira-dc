@@ -28,6 +28,7 @@
   "include": [
     "service/**/*.ts",
     "background/**/*.ts",
-    "status/**/*.ts"
+    "status/**/*.ts",
+    "panel/**/*.ts"
   ]
 }

@@ -1,0 +1,23 @@
+// Preview the Jira Data Center tracker's natural-language search as JQL.
+// The service does the actual translation; this mirrors it for the panel's
+// read-only preview and Apply button.
+
+import { parseNaturalJql } from '../service/jira.ts';
+
+export type PreviewJqlResult = {
+  jql: string;
+  warning?: string;
+};
+
+const PREVIEW_PRIORITIES = ['Highest', 'Urgent', 'Critical', 'High', 'Medium', 'Low', 'Lowest'];
+
+export const previewJql = (nl: string): PreviewJqlResult => {
+  if (typeof nl !== 'string' || nl.trim() === '') return { jql: '', warning: 'No keywords recognized' };
+  const trimmed = nl.trim();
+  if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(trimmed)) {
+    return { jql: `key = "${trimmed.toUpperCase()}"` };
+  }
+  const parsed = parseNaturalJql(trimmed, PREVIEW_PRIORITIES);
+  if (!parsed.matched || parsed.conditions.length === 0) return { jql: '', warning: 'No keywords recognized' };
+  return { jql: parsed.conditions.join(' AND ') };
+};

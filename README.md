@@ -14,6 +14,12 @@
   <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
   <img alt="version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-e8b74a">
   <img alt="Jira Data Center and Server" src="https://img.shields.io/badge/Jira-Data%20Center%20%26%20Server-2684ff">
+  <a href="https://github.com/pgquiles/openchamber-jira"><img alt="Jira Cloud counterpart" src="https://img.shields.io/badge/Jira%20Cloud-pgquiles%2Fopenchamber--jira-2684ff"></a>
+</p>
+
+<p align="center">
+  Using <strong>Jira Cloud</strong>? See the Cloud counterpart,
+  <a href="https://github.com/pgquiles/openchamber-jira">pgquiles/openchamber-jira</a>.
 </p>
 
 <p align="center">

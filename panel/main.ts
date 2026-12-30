@@ -485,6 +485,12 @@ style.textContent = `
   .oc-inline-error { margin: 0; color: var(--oc-error-text); font-size: 11px; overflow-wrap: anywhere; }
   .oc-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .oc-inline-title .oc-sdk-input { font-size: 13px; font-weight: 600; }
+  .oc-inline-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+  .oc-inline-row .oc-sdk-input { flex: 1 1 auto; width: auto; min-width: 0; height: 26px; padding-inline: 8px; }
+  .oc-inline-row select.oc-sdk-input { flex: 0 1 170px; }
+  .oc-inline-row .oc-inline-actions { flex: none; flex-wrap: nowrap; gap: 4px; }
+  .oc-inline-row .oc-sdk-btn[data-size="xs"] { height: 24px; padding-inline: 7px; }
+  .oc-inline-field .oc-sdk-input:focus, .oc-inline-field .oc-sdk-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-fg) 35%, transparent); }
   .oc-detail-rows dd .oc-inline-field { width: 100%; }
   .oc-choice-popup { display: flex; flex-direction: column; min-width: 250px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); padding: 4px; overflow: hidden; }
   .oc-choice-popup .oc-sdk-popup-search { flex: 0 0 auto; }
@@ -1864,6 +1870,20 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
       void saveInlineEdit();
     }
   };
+  const actions = el('div', 'oc-inline-actions');
+  mountButton(actions, {
+    label: 'Save',
+    size: 'xs',
+    loading: inlineSaving,
+    onClick: () => void saveInlineEdit(),
+  });
+  mountButton(actions, {
+    label: 'Cancel',
+    variant: 'ghost',
+    size: 'xs',
+    disabled: inlineSaving,
+    onClick: () => cancelInlineEdit(),
+  });
   if (field === 'description') {
     const fieldWrap = el('div');
     wrap.append(fieldWrap);
@@ -1890,7 +1910,12 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
         }
       });
     }
-  } else if (field === 'priority') {
+    if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
+    wrap.append(actions);
+    return wrap;
+  }
+  const row = el('div', 'oc-inline-row');
+  if (field === 'priority') {
     const select = el('select', 'oc-sdk-input') as HTMLSelectElement;
     select.dataset.inlineInput = 'true';
     select.disabled = inlineSaving;
@@ -1903,7 +1928,7 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
     }
     select.addEventListener('change', () => setValue(select.value));
     select.addEventListener('keydown', onKeyDown);
-    wrap.append(select);
+    row.append(select);
   } else {
     const input = el('input', 'oc-sdk-input') as HTMLInputElement;
     input.type = 'text';
@@ -1913,27 +1938,14 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
     input.placeholder = field === 'storyPoints'
       ? 'Number'
       : (field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary');
+    if (field === 'storyPoints') input.title = 'Leave blank to clear';
     input.addEventListener('input', () => setValue(input.value));
     input.addEventListener('keydown', onKeyDown);
-    wrap.append(input);
-    if (field === 'storyPoints') wrap.append(el('span', 'oc-inline-hint', 'Leave blank to clear.'));
+    row.append(input);
   }
+  row.append(actions);
+  wrap.append(row);
   if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
-  const actions = el('div', 'oc-inline-actions');
-  mountButton(actions, {
-    label: 'Save',
-    size: 'xs',
-    loading: inlineSaving,
-    onClick: () => void saveInlineEdit(),
-  });
-  mountButton(actions, {
-    label: 'Cancel',
-    variant: 'ghost',
-    size: 'xs',
-    disabled: inlineSaving,
-    onClick: () => cancelInlineEdit(),
-  });
-  wrap.append(actions);
   return wrap;
 };
 

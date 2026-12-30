@@ -11,6 +11,7 @@ import {
   normalizeProjectKey,
   parseNaturalJql,
   priorityFilterNames,
+  queryMentionsPriority,
   refusalMessage,
 } from './jira.ts';
 
@@ -91,6 +92,23 @@ describe('Jira Data Center helpers', () => {
     expect(parseNaturalJql('done tasks in PROJ').conditions).toEqual([
       'statusCategory = Done', 'issuetype = Task', 'project = "PROJ"',
     ]);
+    const high = parseNaturalJql('my high priority bugs', ['Highest', 'High', 'Medium', 'Low']);
+    expect(high.matched).toBe(true);
+    expect(high.conditions).toContain('assignee = currentUser()');
+    expect(high.conditions).toContain('issuetype = Bug');
+    expect(high.conditions).toContain('priority in ("High")');
+    expect(parseNaturalJql('reported by me').conditions).toEqual(['reporter = currentUser()']);
+    expect(parseNaturalJql('created by me').conditions).toEqual(['reporter = currentUser()']);
+    expect(parseNaturalJql('overdue').conditions).toContain('(duedate < now() AND statusCategory != Done)');
+    expect(parseNaturalJql('due this week').conditions).toEqual(['(duedate >= startOfWeek() AND duedate <= endOfWeek())']);
+    expect(parseNaturalJql('backlog').conditions).toEqual(['sprint is EMPTY']);
+    expect(parseNaturalJql('label:backend').conditions).toEqual(['labels = "backend"']);
+    const quoted = parseNaturalJql('my open bugs "login timeout"');
+    expect(quoted.matched).toBe(true);
+    expect(quoted.conditions).toContain('text ~ "login timeout"');
+    expect(parseNaturalJql('fix "login"').matched).toBe(false);
+    expect(queryMentionsPriority('high priority bugs')).toBe(true);
+    expect(queryMentionsPriority('open bugs')).toBe(false);
     expect(() => buildJql({ state: 'bogus', people: 'any', priority: 'all', containerId: null }, [])).toThrow('unknown state filter');
     expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: 'bad key' }, [])).toThrow('not a Jira project key');
     expect(buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: '10001' }, []).jql)

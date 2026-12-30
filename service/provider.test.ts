@@ -442,6 +442,7 @@ describe('Jira Data Center tracker provider', () => {
       { id: 'due-date', label: 'Due date', value: '2026-02-01' },
       { id: 'components', label: 'Components', value: 'API' },
       { id: 'fix-version', label: 'Fix version', value: '1.0' },
+      { id: 'updated', label: 'Updated', value: '2026-01-02 03:04 UTC' },
     ];
 
     const listed = await app.ask('items.list', { state: 'open', people: 'any', priority: 'all', containerId: null });

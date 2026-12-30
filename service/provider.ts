@@ -54,6 +54,7 @@ import {
   mapStatusCategory,
   normalizeIssueKey,
   normalizeProjectKey,
+  queryMentionsPriority,
   textOf,
   truncate,
 } from './jira.ts';
@@ -80,7 +81,7 @@ import {
 } from './agile.ts';
 
 const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment';
-const LIST_FIELDS = 'summary,status,priority,labels,assignee,project,updated';
+const LIST_FIELDS = 'summary,status,priority,labels,assignee,reporter,issuetype,project,created,updated';
 const PAGE_SIZE = 50;
 const COMMENT_MAX = 100;
 const PRIORITY_CACHE_TTL_MS = 5 * 60 * 1_000;
@@ -676,7 +677,8 @@ const createHandlers = (client: JiraClient): Handlers => {
         startAt = Number(rawCursor);
         if (!Number.isSafeInteger(startAt) || startAt < 0) throw new CallError('Invalid pagination cursor.', 400, { code: 'INVALID' });
       }
-      const needsPriorities = priority !== 'all' && priority !== 'none';
+      const queryText = typeof input.query === 'string' ? input.query : '';
+      const needsPriorities = (priority !== 'all' && priority !== 'none') || queryMentionsPriority(queryText);
       const names = needsPriorities ? await priorityNames(call) : [];
       const filters: JiraListFilters = {
         state,

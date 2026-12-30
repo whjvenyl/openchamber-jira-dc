@@ -75,6 +75,7 @@ export const rowFieldsFor = (ids: SiteFieldIds): string[] => [
   'duedate',
   'components',
   'fixVersions',
+  ...(ids.epicName ? [ids.epicName] : []),
   ...(ids.sprint ? [ids.sprint] : []),
   ...(ids.storyPoints ? [ids.storyPoints] : []),
 ];
@@ -104,6 +105,19 @@ const namesOf = (value: unknown): string | null => {
   return valueText(value);
 };
 
+const personName = (value: unknown): string | null => {
+  if (!isRecord(value)) return valueText(value);
+  return valueText(value.displayName) ?? valueText(value.emailAddress) ?? valueText(value.name);
+};
+
+const dateText = (value: unknown): string | null => {
+  const raw = valueText(value);
+  if (raw === null) return null;
+  const at = Date.parse(raw);
+  if (Number.isNaN(at)) return raw;
+  return `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+};
+
 export const itemRowsOf = (issueFields: Record<string, unknown>, ids: SiteFieldIds): TrackerProviderField[] => {
   const rows: TrackerProviderField[] = [];
   const push = (id: string, label: string, value: string | null): void => {
@@ -111,11 +125,17 @@ export const itemRowsOf = (issueFields: Record<string, unknown>, ids: SiteFieldI
     if (text === null || text === '') return;
     rows.push({ id, label, value: truncate(text, 1_024) });
   };
+  const issueType = isRecord(issueFields.issuetype) ? valueText(issueFields.issuetype.name) : null;
+  push('issue-type', 'Type', issueType);
+  if (ids.epicName) push('epic-name', 'Epic name', valueText(issueFields[ids.epicName]));
   if (ids.sprint) push('sprint', 'Sprint', namesOf(issueFields[ids.sprint]));
   if (ids.storyPoints) push('story-points', 'Story points', valueText(issueFields[ids.storyPoints]));
   push('due-date', 'Due date', valueText(issueFields.duedate));
   push('components', 'Components', namesOf(issueFields.components));
   push('fix-version', 'Fix version', namesOf(issueFields.fixVersions));
+  push('reporter', 'Reporter', personName(issueFields.reporter));
+  push('created', 'Created', dateText(issueFields.created));
+  push('updated', 'Updated', dateText(issueFields.updated));
   return rows;
 };
 

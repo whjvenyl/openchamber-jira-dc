@@ -54,18 +54,20 @@ Multiple account/server pairs can be connected and switched.
   links. Search matches Jira text (summary, description, comments) and issue
   keys.
 - **Natural-language search**: phrases like `my open bugs in ENG this sprint`
-  in the board/picker search field map to JQL filters (assignee, status,
-  issue type, open sprint, uppercase project keys); plain text stays text
-  search. The structured filters remain additive with state, people, priority,
-  saved filter and group scopes.
+  in the board/picker search field map to JQL filters (my/assigned, reported/
+  created by me, open/done/todo/in progress, issue type, sprint/backlog,
+  overdue/due windows, priority phrases or p1–p5, `label:x`, uppercase project
+  keys, quoted text); plain text stays text search. The structured filters
+  remain additive with state, people, priority, saved filter and group scopes.
 - **Epic Link**: company-managed Epic Link issues resolve to their parent epic
   and an epic lists its Epic Link children alongside subtasks, with progress.
 - **Attachments**: wiki attachment and image references become clickable
   absolute Jira links instead of broken relative paths.
 - **Saved filter scopes**: the account's favourite Jira filters appear as a
   scope; the filter is applied in JQL and evaluated by Jira.
-- **Custom field rows**: sprint, story points, due date, components and fix
-  version show on the issue list and detail when the site has the field.
+- **Item rows**: type, epic name, sprint, story points, due date, components,
+  fix version, reporter, created and updated show on the issue list and detail
+  when the site or issue has the value.
 - **Wiki markup**: Jira DC descriptions and comments are converted from wiki
   markup to Markdown, and comments written in OpenChamber are sent back as wiki
   markup.

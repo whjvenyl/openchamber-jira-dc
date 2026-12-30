@@ -521,15 +521,20 @@ var peopleCondition = (people) => {
   }
 };
 var JQL_KEYWORDS = new Set(["AND", "OR", "NOT", "IN", "IS", "EMPTY", "ORDER", "BY", "ASC", "DESC"]);
-var parseNaturalJql = (query) => {
+var queryMentionsPriority = (query) => /\bpriority\b|\bp[1-5]\b/i.test(query);
+var parseNaturalJql = (query, priorityNames = []) => {
   const trimmed = query.trim();
   if (trimmed === "" || isIssueKey(trimmed))
     return { conditions: [], matched: false };
   const lower = trimmed.toLowerCase();
   const conditions = [];
   let anchor = false;
-  const hasPerson = /\bmy\b|\bme\b|\bmine\b|\bassigned\s+to\s+me\b/.test(lower);
-  if (hasPerson) {
+  const reporterByMe = /\b(?:reported|created|raised)\s+by\s+me\b|\bi\s+(?:reported|created|raised)\b|\bmy\s+(?:reported|created|raised)\b/.test(lower);
+  const assignedToMe = !reporterByMe && /\bmy\b|\bmine\b|\bassigned\s+to\s+me\b|\bme\b/.test(lower);
+  if (reporterByMe) {
+    conditions.push("reporter = currentUser()");
+    anchor = true;
+  } else if (assignedToMe) {
     conditions.push("assignee = currentUser()");
     anchor = true;
   }
@@ -549,10 +554,51 @@ var parseNaturalJql = (query) => {
     conditions.push("issuetype = Story");
   else if (/\bepics?\b/.test(lower))
     conditions.push("issuetype = Epic");
+  else if (/\bsub-?tasks?\b/.test(lower))
+    conditions.push("issuetype = Sub-task");
   if (/\b(?:this|current|open)\s+sprint\b|\bsprint\b/.test(lower)) {
     conditions.push("sprint in openSprints()");
     if (/\b(this|current)\s+sprint\b/.test(lower))
       anchor = true;
+  }
+  if (/\bbacklog\b/.test(lower)) {
+    conditions.push("sprint is EMPTY");
+    anchor = true;
+  }
+  if (/\boverdue\b/.test(lower)) {
+    conditions.push("(duedate < now() AND statusCategory != Done)");
+    anchor = true;
+  } else if (/\bdue\s+(?:today|this\s+day)\b/.test(lower)) {
+    conditions.push("(duedate >= startOfDay() AND duedate <= endOfDay())");
+    anchor = true;
+  } else if (/\bdue\s+this\s+week\b/.test(lower)) {
+    conditions.push("(duedate >= startOfWeek() AND duedate <= endOfWeek())");
+    anchor = true;
+  } else if (/\bdue\s+this\s+month\b/.test(lower)) {
+    conditions.push("(duedate >= startOfMonth() AND duedate <= endOfMonth())");
+    anchor = true;
+  }
+  let priorityLevel = null;
+  const priorityPhrase = /\b(?:priority\s+(highest|urgent|critical|blocker|high|medium|normal|low|lowest))\b|\b((?:highest|urgent|critical|blocker|high|medium|normal|low|lowest)\s+priority)\b/i.exec(trimmed);
+  if (priorityPhrase) {
+    const word = (priorityPhrase[1] ?? priorityPhrase[2] ?? "").split(/\s+/)[0] ?? "";
+    priorityLevel = mapPriorityName(word);
+  } else {
+    const p = /\bp([1-5])\b/i.exec(trimmed);
+    if (p?.[1])
+      priorityLevel = mapPriorityName(p[1]);
+  }
+  if (priorityLevel && priorityLevel !== "none") {
+    const names = priorityFilterNames(priorityLevel, priorityNames);
+    if (names.length > 0) {
+      conditions.push(`priority in (${names.map((name) => `"${escapeJqlString(name)}"`).join(", ")})`);
+      anchor = true;
+    }
+  }
+  for (const match of trimmed.matchAll(/\b(?:label|labels|tag|tagged)[:=\s]+["']?([A-Za-z0-9_.-]+)["']?/gi)) {
+    const label = match[1]?.trim();
+    if (label)
+      conditions.push(`labels = "${escapeJqlString(label)}"`);
   }
   const ignore = new Set;
   for (const match of trimmed.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? []) {
@@ -572,8 +618,21 @@ var parseNaturalJql = (query) => {
     conditions.push(`project = "${escapeJqlString(project)}"`);
     anchor = true;
   }
+  const quoted = [];
+  for (const match of trimmed.matchAll(/"([^"]+)"/g)) {
+    const phrase = match[1]?.trim();
+    if (phrase)
+      quoted.push(phrase);
+  }
   const unique = [...new Set(conditions)];
   const matched = unique.length > 0 && (anchor || unique.length >= 3);
+  if (matched) {
+    for (const phrase of quoted) {
+      const condition = `text ~ "${escapeJqlString(phrase)}"`;
+      if (!unique.includes(condition))
+        unique.push(condition);
+    }
+  }
   return { conditions: unique, matched };
 };
 var buildJql = (input, priorityNames) => {
@@ -623,7 +682,7 @@ var buildJql = (input, priorityNames) => {
       const escaped = escapeJqlString(query);
       conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
     } else {
-      const natural = parseNaturalJql(query);
+      const natural = parseNaturalJql(query, priorityNames);
       if (natural.matched) {
         for (const condition of natural.conditions) {
           if (!conditions.includes(condition))
@@ -797,6 +856,7 @@ var rowFieldsFor = (ids) => [
   "duedate",
   "components",
   "fixVersions",
+  ...ids.epicName ? [ids.epicName] : [],
   ...ids.sprint ? [ids.sprint] : [],
   ...ids.storyPoints ? [ids.storyPoints] : []
 ];
@@ -826,6 +886,20 @@ var namesOf = (value) => {
     return valueText(value.name);
   return valueText(value);
 };
+var personName = (value) => {
+  if (!isRecord(value))
+    return valueText(value);
+  return valueText(value.displayName) ?? valueText(value.emailAddress) ?? valueText(value.name);
+};
+var dateText = (value) => {
+  const raw = valueText(value);
+  if (raw === null)
+    return null;
+  const at = Date.parse(raw);
+  if (Number.isNaN(at))
+    return raw;
+  return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+};
 var itemRowsOf = (issueFields, ids) => {
   const rows = [];
   const push = (id, label, value) => {
@@ -834,6 +908,10 @@ var itemRowsOf = (issueFields, ids) => {
       return;
     rows.push({ id, label, value: truncate(text, 1024) });
   };
+  const issueType = isRecord(issueFields.issuetype) ? valueText(issueFields.issuetype.name) : null;
+  push("issue-type", "Type", issueType);
+  if (ids.epicName)
+    push("epic-name", "Epic name", valueText(issueFields[ids.epicName]));
   if (ids.sprint)
     push("sprint", "Sprint", namesOf(issueFields[ids.sprint]));
   if (ids.storyPoints)
@@ -841,6 +919,9 @@ var itemRowsOf = (issueFields, ids) => {
   push("due-date", "Due date", valueText(issueFields.duedate));
   push("components", "Components", namesOf(issueFields.components));
   push("fix-version", "Fix version", namesOf(issueFields.fixVersions));
+  push("reporter", "Reporter", personName(issueFields.reporter));
+  push("created", "Created", dateText(issueFields.created));
+  push("updated", "Updated", dateText(issueFields.updated));
   return rows;
 };
 var CUSTOM_FIELD = /^customfield_\d+$/;
@@ -1436,7 +1517,7 @@ var createJiraAgile = (client) => {
 
 // service/provider.ts
 var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment";
-var LIST_FIELDS = "summary,status,priority,labels,assignee,project,updated";
+var LIST_FIELDS = "summary,status,priority,labels,assignee,reporter,issuetype,project,created,updated";
 var PAGE_SIZE = 50;
 var COMMENT_MAX = 100;
 var PRIORITY_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -2007,7 +2088,8 @@ var createHandlers = (client) => {
         if (!Number.isSafeInteger(startAt) || startAt < 0)
           throw new CallError("Invalid pagination cursor.", 400, { code: "INVALID" });
       }
-      const needsPriorities = priority !== "all" && priority !== "none";
+      const queryText = typeof input.query === "string" ? input.query : "";
+      const needsPriorities = priority !== "all" && priority !== "none" || queryMentionsPriority(queryText);
       const names = needsPriorities ? await priorityNames(call) : [];
       const filters = {
         state,
@@ -2419,7 +2501,7 @@ var createServiceServer = ({ token, tracker }) => {
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, open/done, bug/task/story/epic, sprint, uppercase project keys); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, and Summarize Jira issue to chat adds the issue description and newest comments to the composer.
+- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, and Summarize Jira issue to chat adds the issue description and newest comments to the composer.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.

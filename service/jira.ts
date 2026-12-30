@@ -190,15 +190,22 @@ export type NaturalJql = {
  * into JQL conditions. A bare word or two stays text search; a query needs a
  * person/project/sprint anchor or at least three cues to become structured.
  */
-export const parseNaturalJql = (query: string): NaturalJql => {
+export const queryMentionsPriority = (query: string): boolean =>
+  /\bpriority\b|\bp[1-5]\b/i.test(query);
+
+export const parseNaturalJql = (query: string, priorityNames: readonly string[] = []): NaturalJql => {
   const trimmed = query.trim();
   if (trimmed === '' || isIssueKey(trimmed)) return { conditions: [], matched: false };
   const lower = trimmed.toLowerCase();
   const conditions: string[] = [];
   let anchor = false;
 
-  const hasPerson = /\bmy\b|\bme\b|\bmine\b|\bassigned\s+to\s+me\b/.test(lower);
-  if (hasPerson) {
+  const reporterByMe = /\b(?:reported|created|raised)\s+by\s+me\b|\bi\s+(?:reported|created|raised)\b|\bmy\s+(?:reported|created|raised)\b/.test(lower);
+  const assignedToMe = !reporterByMe && (/\bmy\b|\bmine\b|\bassigned\s+to\s+me\b|\bme\b/.test(lower));
+  if (reporterByMe) {
+    conditions.push('reporter = currentUser()');
+    anchor = true;
+  } else if (assignedToMe) {
     conditions.push('assignee = currentUser()');
     anchor = true;
   }
@@ -212,10 +219,51 @@ export const parseNaturalJql = (query: string): NaturalJql => {
   else if (/\btasks?\b/.test(lower)) conditions.push('issuetype = Task');
   else if (/\bstor(?:y|ies)\b(?!\s+points?)/.test(lower)) conditions.push('issuetype = Story');
   else if (/\bepics?\b/.test(lower)) conditions.push('issuetype = Epic');
+  else if (/\bsub-?tasks?\b/.test(lower)) conditions.push('issuetype = Sub-task');
 
   if (/\b(?:this|current|open)\s+sprint\b|\bsprint\b/.test(lower)) {
     conditions.push('sprint in openSprints()');
     if (/\b(this|current)\s+sprint\b/.test(lower)) anchor = true;
+  }
+  if (/\bbacklog\b/.test(lower)) {
+    conditions.push('sprint is EMPTY');
+    anchor = true;
+  }
+
+  if (/\boverdue\b/.test(lower)) {
+    conditions.push('(duedate < now() AND statusCategory != Done)');
+    anchor = true;
+  } else if (/\bdue\s+(?:today|this\s+day)\b/.test(lower)) {
+    conditions.push('(duedate >= startOfDay() AND duedate <= endOfDay())');
+    anchor = true;
+  } else if (/\bdue\s+this\s+week\b/.test(lower)) {
+    conditions.push('(duedate >= startOfWeek() AND duedate <= endOfWeek())');
+    anchor = true;
+  } else if (/\bdue\s+this\s+month\b/.test(lower)) {
+    conditions.push('(duedate >= startOfMonth() AND duedate <= endOfMonth())');
+    anchor = true;
+  }
+
+  let priorityLevel: TrackerProviderPriority | null = null;
+  const priorityPhrase = /\b(?:priority\s+(highest|urgent|critical|blocker|high|medium|normal|low|lowest))\b|\b((?:highest|urgent|critical|blocker|high|medium|normal|low|lowest)\s+priority)\b/i.exec(trimmed);
+  if (priorityPhrase) {
+    const word = (priorityPhrase[1] ?? priorityPhrase[2] ?? '').split(/\s+/)[0] ?? '';
+    priorityLevel = mapPriorityName(word);
+  } else {
+    const p = /\bp([1-5])\b/i.exec(trimmed);
+    if (p?.[1]) priorityLevel = mapPriorityName(p[1]);
+  }
+  if (priorityLevel && priorityLevel !== 'none') {
+    const names = priorityFilterNames(priorityLevel, priorityNames);
+    if (names.length > 0) {
+      conditions.push(`priority in (${names.map((name) => `"${escapeJqlString(name)}"`).join(', ')})`);
+      anchor = true;
+    }
+  }
+
+  for (const match of trimmed.matchAll(/\b(?:label|labels|tag|tagged)[:=\s]+["']?([A-Za-z0-9_.-]+)["']?/gi)) {
+    const label = match[1]?.trim();
+    if (label) conditions.push(`labels = "${escapeJqlString(label)}"`);
   }
 
   const ignore = new Set<string>();
@@ -234,8 +282,20 @@ export const parseNaturalJql = (query: string): NaturalJql => {
     anchor = true;
   }
 
+  const quoted: string[] = [];
+  for (const match of trimmed.matchAll(/"([^"]+)"/g)) {
+    const phrase = match[1]?.trim();
+    if (phrase) quoted.push(phrase);
+  }
+
   const unique = [...new Set(conditions)];
   const matched = unique.length > 0 && (anchor || unique.length >= 3);
+  if (matched) {
+    for (const phrase of quoted) {
+      const condition = `text ~ "${escapeJqlString(phrase)}"`;
+      if (!unique.includes(condition)) unique.push(condition);
+    }
+  }
   return { conditions: unique, matched };
 };
 
@@ -283,7 +343,7 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
       const escaped = escapeJqlString(query);
       conditions.push(`(key = "${escaped}" OR text ~ "${escaped}")`);
     } else {
-      const natural = parseNaturalJql(query);
+      const natural = parseNaturalJql(query, priorityNames);
       if (natural.matched) {
         for (const condition of natural.conditions) {
           if (!conditions.includes(condition)) conditions.push(condition);

@@ -24,17 +24,27 @@ describe('Jira custom fields', () => {
     const ids = { sprint: 'customfield_10005', storyPoints: 'customfield_10002', epicLink: 'customfield_10006', epicName: 'customfield_10007' };
     expect(itemRowsOf({
       summary: 'ignored',
+      issuetype: { name: 'Bug' },
+      customfield_10007: 'Checkout epic',
       customfield_10005: ['Sprint 4', 'Sprint 5'],
       customfield_10002: 5,
       duedate: '2026-02-01',
       components: [{ name: 'API' }, { name: 'UI' }],
       fixVersions: [{ name: '1.0' }],
+      reporter: { displayName: 'Mona Lisa' },
+      created: '2026-01-01T12:30:00.000+0000',
+      updated: '2026-01-02T03:04:05.000+0000',
     }, ids)).toEqual([
+      { id: 'issue-type', label: 'Type', value: 'Bug' },
+      { id: 'epic-name', label: 'Epic name', value: 'Checkout epic' },
       { id: 'sprint', label: 'Sprint', value: 'Sprint 4, Sprint 5' },
       { id: 'story-points', label: 'Story points', value: '5' },
       { id: 'due-date', label: 'Due date', value: '2026-02-01' },
       { id: 'components', label: 'Components', value: 'API, UI' },
       { id: 'fix-version', label: 'Fix version', value: '1.0' },
+      { id: 'reporter', label: 'Reporter', value: 'Mona Lisa' },
+      { id: 'created', label: 'Created', value: '2026-01-01 12:30 UTC' },
+      { id: 'updated', label: 'Updated', value: '2026-01-02 03:04 UTC' },
     ]);
     expect(itemRowsOf({ components: [] }, ids)).toEqual([]);
   });

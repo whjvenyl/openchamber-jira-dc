@@ -52,6 +52,7 @@ import {
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
 import { filledIcon, LOADER_ICON } from '../panel/ui/button.ts';
+import { installKeyboardRouter } from '../panel/ui/keyboard.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -1326,6 +1327,15 @@ host.onReady((ctx) => {
   ready = true;
   connected = ctx.connection.connected;
   void hydrateWorkspace().then(() => initializeBoard());
+});
+
+installKeyboardRouter({
+  onEscape: (event) => {
+    if (!selected) return false;
+    event.preventDefault();
+    closeDetail();
+    return true;
+  },
 });
 
 paintStatus();

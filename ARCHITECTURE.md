@@ -42,8 +42,8 @@ board/
   styles.ts              board CSS using host tokens
 panel/
   main.ts                composition root and host lifecycle
-  model/                 pure panel data helpers (issue, filters, people, cache, command, jql, disclosure)
-  ui/                    reusable DOM/theme/input primitives (dom, styles, select, markdown, popover, keyboard, mentions, file)
+  model/                 pure panel data helpers (issue, filters, people, cache, list-cache, command, jql, disclosure)
+  ui/                    reusable DOM/theme/input primitives (dom, styles, select, markdown, popover, keyboard router/overlays, mentions, file)
   client/
     api.ts               typed serviceRequest adapter
   features/              feature controllers with narrow ports

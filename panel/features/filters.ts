@@ -264,7 +264,6 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     activePreset = parsed.activePreset;
     if (activePreset && !PRESET_DEFS.some((preset) => preset.id === activePreset)) activePreset = null;
     activeSavedFilter = parsed.activeSavedFilter;
-    if (activeSavedFilter && !savedFilters.some((entry) => entry.id === activeSavedFilter)) activeSavedFilter = null;
     updateProjectSelect();
     stateSelect.update({ value: stateFilter });
     updatePeopleSelect();
@@ -702,13 +701,21 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   };
 
 
+  const validateSavedFilterSelection = (): void => {
+    if (activeSavedFilter && !savedFilters.some((entry) => entry.id === activeSavedFilter)) {
+      activeSavedFilter = null;
+      syncPresetButtons();
+      paintSavedFilters();
+    }
+  };
+
   const hydrateSavedFilters = async (): Promise<void> => {
     try {
       savedFilters = parseSavedQuickFilters(await host.storage.get(savedFiltersKey(options.getAccountName())));
     } catch {
       savedFilters = [];
     }
-    if (activeSavedFilter && !savedFilters.some((entry) => entry.id === activeSavedFilter)) activeSavedFilter = null;
+    validateSavedFilterSelection();
     paintSavedFilters();
   };
 
@@ -785,6 +792,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     onPeopleFound,
     updatePeopleSelect,
     hydrateSavedFilters,
+    validateSavedFilterSelection,
     restoreLastView,
     persistView,
     flushLastView,

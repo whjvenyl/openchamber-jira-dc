@@ -14,6 +14,7 @@ import {
 } from '../../src/shared/agent-links.ts';
 import { el } from '../ui/dom.ts';
 import { mountGroupedSelect } from '../ui/select.ts';
+import { focusableElements, pushOverlay } from '../ui/keyboard.ts';
 
 export type AgentStartIssue = {
   identifier: string;
@@ -41,6 +42,7 @@ export const createAgentStartController = (options: AgentStartControllerOptions)
   ];
 
   const open = async (issue: AgentStartIssue): Promise<void> => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const projects = options.getProjects();
     const jiraKey = jiraProjectKeyOf(issue.identifier);
     let remembered = '';
@@ -103,11 +105,13 @@ export const createAgentStartController = (options: AgentStartControllerOptions)
     body.append(errorLine);
 
     let closed = false;
+    let unregisterOverlay = (): void => {};
     const close = (): void => {
       if (closed) return;
       closed = true;
-      document.removeEventListener('keydown', onKeyDown, true);
+      unregisterOverlay();
       overlay.remove();
+      if (opener && opener.isConnected) opener.focus();
     };
     let startHandle: ReturnType<typeof mountButton>;
     const start = async (): Promise<void> => {
@@ -164,12 +168,6 @@ export const createAgentStartController = (options: AgentStartControllerOptions)
         errorLine.classList.remove('oc-hidden');
       }
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
     const actions = el('div', 'oc-create-actions');
     mountButton(actions, {
       label: 'Copy branch',
@@ -199,8 +197,12 @@ export const createAgentStartController = (options: AgentStartControllerOptions)
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay) close();
     });
-    document.addEventListener('keydown', onKeyDown, true);
     document.body.append(overlay);
+    unregisterOverlay = pushOverlay({
+      id: 'start-agent',
+      getFocusable: () => focusableElements(dialog),
+      onEscape: close,
+    });
     setTimeout(() => projectWrap.querySelector<HTMLButtonElement>('.oc-sdk-trigger')?.focus(), 0);
   };
 

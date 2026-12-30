@@ -10,6 +10,7 @@ import { disclosureButton, el } from '../ui/dom.ts';
 import { ATTACHMENT_ICON, mountIconButton } from '../ui/button.ts';
 import { formatBytes, isImageMime, VISIBLE_ATTACHMENTS } from '../model/index.ts';
 import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
+import { focusableElements, pushOverlay } from '../ui/keyboard.ts';
 
 type AttachmentViewHost = {
   openUrl: (url: string) => Promise<void>;
@@ -58,6 +59,7 @@ export const createAttachmentController = (
 
   const openLightbox = (src: string, attachment: EditAttachment): void => {
     closeLightbox();
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const overlay = el('div', 'oc-lightbox');
     overlay.tabIndex = -1;
     overlay.setAttribute('role', 'dialog');
@@ -81,18 +83,18 @@ export const createAttachmentController = (
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay) closeLightbox();
     });
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeLightbox();
-    };
-    document.addEventListener('keydown', onKey, true);
+    let unregisterOverlay = (): void => {};
     lightboxCleanup = () => {
-      document.removeEventListener('keydown', onKey, true);
+      unregisterOverlay();
       overlay.remove();
+      if (opener && opener.isConnected) opener.focus();
     };
     document.body.append(overlay);
+    unregisterOverlay = pushOverlay({
+      id: 'attachment-lightbox',
+      getFocusable: () => focusableElements(overlay),
+      onEscape: closeLightbox,
+    });
     overlay.focus();
   };
 

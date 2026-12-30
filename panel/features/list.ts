@@ -4,7 +4,6 @@ import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk
 
 import { ageOf } from '../model/issue.ts';
 import { avatarNode, el, stateGlyphSvg } from '../ui/dom.ts';
-import { filledIcon, LOADER_ICON } from '../ui/button.ts';
 
 export const LIST_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter']);
 
@@ -82,11 +81,19 @@ export const createListController = (options: ListControllerOptions) => {
     options.listBox.replaceChildren();
     if (items.length === 0) {
       if (options.getLoading()) {
-        const loading = el('div', 'oc-list-loading');
-        loading.setAttribute('role', 'status');
-        loading.setAttribute('aria-label', 'Refreshing issues');
-        loading.append(filledIcon(LOADER_ICON, 'oc-list-loading-icon'));
-        options.listBox.append(loading);
+        const skeleton = el('div', 'oc-list-skeleton');
+        skeleton.setAttribute('aria-hidden', 'true');
+        for (let index = 0; index < 5; index += 1) {
+          const row = el('div', 'oc-issue-row oc-issue-row-skeleton');
+          const lines = el('span', 'oc-issue-main oc-skeleton-lines');
+          lines.append(
+            el('span', 'oc-skeleton-line oc-skeleton-title'),
+            el('span', 'oc-skeleton-line oc-skeleton-sub'),
+          );
+          row.append(el('span', 'oc-skeleton-glyph'), lines);
+          skeleton.append(row);
+        }
+        options.listBox.append(skeleton);
       } else {
         options.listBox.append(el('div', 'oc-list-empty', 'No issues match these filters.'));
       }

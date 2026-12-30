@@ -9,6 +9,7 @@ import {
   type GuestTrackerItem,
   type GuestTrackerItemSummary,
   type HostReadyContext,
+  type JsonValue,
 } from '@openchamber/sdk';
 import {
   applyHostReady,
@@ -22,6 +23,10 @@ import {
   appendCustomTextareaPrompt,
   buildAgentPrompt,
   createPreviewCache,
+  fitPanelListCache,
+  panelListCacheKey,
+  panelListRequestKey,
+  parsePanelListCache,
   parseRecentPeople,
   projectIdForDirectory,
   recentPeopleKey,
@@ -46,7 +51,7 @@ import {
 } from './features/editing.ts';
 import { openCommandPalette } from './features/palette.ts';
 import { buildPaletteItems } from './features/commands.ts';
-import { isTypingTarget } from './ui/keyboard.ts';
+import { cycleFocus, installKeyboardRouter, isTypingTarget } from './ui/keyboard.ts';
 import { el } from './ui/dom.ts';
 import { filledIcon, LOADER_ICON } from './ui/button.ts';
 
@@ -70,7 +75,10 @@ let accountName: string | null = null;
 let items: GuestTrackerItemSummary[] = [];
 let cursor: string | null = null;
 let hasMore = false;
-let loading = false;
+let loading = true;
+let cacheDisplay = false;
+let loadedRequestKey: string | null = null;
+let hydrated = false;
 let selected: GuestTrackerItem | null = null;
 let requestSeq = 0;
 let knownIssueUrl: string | null = null;
@@ -146,7 +154,7 @@ mountButton(filtersUi.quickActions, {
   size: 'xs',
   onClick: () => createUi.open(),
 });
-const loadingSpinner = el('span', 'oc-panel-loading oc-hidden');
+const loadingSpinner = el('span', 'oc-panel-loading');
 loadingSpinner.setAttribute('role', 'status');
 loadingSpinner.setAttribute('aria-label', 'Refreshing issues');
 loadingSpinner.append(filledIcon(LOADER_ICON, 'oc-panel-spinner-icon'));
@@ -183,8 +191,10 @@ listBox.tabIndex = 0;
 listScroll.append(listBox);
 
 const setListLoading = (active: boolean): void => {
-  loadingSpinner.classList.toggle('oc-hidden', !active);
-  listBox.classList.toggle('oc-list-refreshing', active && items.length > 0);
+  loadingSpinner.classList.toggle('oc-panel-spinner-idle', !active);
+  loadingSpinner.setAttribute('aria-hidden', active ? 'false' : 'true');
+  listBox.classList.toggle('oc-list-refreshing', active && items.length > 0 && !cacheDisplay);
+  listBox.setAttribute('aria-busy', active ? 'true' : 'false');
 };
 
 const moreBox = el('div', 'oc-more oc-hidden');
@@ -515,16 +525,53 @@ const summarizeToChat = async (): Promise<void> => {
   }
 };
 
+const persistListCache = (
+  requestKey: string,
+  cacheItems: readonly GuestTrackerItemSummary[],
+  nextCursor: string | null,
+  nextHasMore: boolean,
+): void => {
+  const cache = fitPanelListCache({
+    key: requestKey,
+    items: [...cacheItems],
+    cursor: nextCursor,
+    hasMore: nextHasMore,
+  });
+  if (!cache) return;
+  void host.storage.set(panelListCacheKey(accountName), cache as unknown as JsonValue).catch(() => {});
+};
+
+const hydrateListCache = async (): Promise<boolean> => {
+  try {
+    const parsed = parsePanelListCache(await host.storage.get(panelListCacheKey(accountName)));
+    const requestKey = panelListRequestKey(filtersUi.listRequest(searchUi.getQuery()));
+    if (!parsed || parsed.key !== requestKey) return false;
+    items = parsed.items;
+    cursor = parsed.cursor;
+    hasMore = parsed.hasMore;
+    loadedRequestKey = requestKey;
+    cacheDisplay = true;
+    if (items[0]?.url) knownIssueUrl = items[0].url;
+    filtersUi.absorbProjectsFromItems();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const read = async (append: boolean): Promise<void> => {
   if (append && loading) return;
+  const request = filtersUi.listRequest(searchUi.getQuery());
+  const requestKey = panelListRequestKey(request);
   const seq = ++requestSeq;
   loading = true;
   showError(null);
+  if (!append && loadedRequestKey !== requestKey) cacheDisplay = false;
   setListLoading(true);
   paintList();
   try {
     const answer = await host.tracker.list({
-      ...filtersUi.listRequest(searchUi.getQuery()),
+      ...request,
       ...(append && cursor !== null ? { cursor } : {}),
       priority: 'all',
     });
@@ -534,6 +581,8 @@ const read = async (append: boolean): Promise<void> => {
       items = [];
       cursor = null;
       hasMore = false;
+      loadedRequestKey = null;
+      cacheDisplay = false;
       paintStatus();
       paintList();
       return;
@@ -543,19 +592,26 @@ const read = async (append: boolean): Promise<void> => {
     items = [...items, ...answer.items.filter((item) => !known.has(item.id))];
     cursor = answer.cursor;
     hasMore = answer.hasMore;
+    loadedRequestKey = requestKey;
     if (items[0]?.url) knownIssueUrl = items[0].url;
     filtersUi.absorbProjectsFromItems();
     void filtersUi.loadProjectCatalog();
     void filtersUi.loadPeopleCatalog();
+    persistListCache(requestKey, items, cursor, hasMore);
   } catch (error) {
     if (seq !== requestSeq) return;
-    if (!append) items = [];
-    cursor = null;
-    hasMore = false;
+    if (!append && loadedRequestKey !== requestKey) {
+      items = [];
+      cursor = null;
+      hasMore = false;
+      loadedRequestKey = null;
+    }
+    cacheDisplay = false;
     showError(errorText(error));
   } finally {
     if (seq === requestSeq) {
       loading = false;
+      cacheDisplay = false;
       setListLoading(false);
       paintList();
     }
@@ -661,52 +717,61 @@ const openPalette = (): void => {
   });
 };
 
-document.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.altKey) return;
-  if (paletteClose) return;
-  if (attachments.isLightboxOpen()) return;
-  if (isTypingTarget(event.target)) return;
-  const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest('.oc-sdk-popup, .oc-palette, .oc-filters')) return;
-
-  if (event.key === '/' && !event.ctrlKey && !event.metaKey) {
+installKeyboardRouter({
+  isTypingTarget,
+  isIgnoredTarget: (target) => target instanceof Element && Boolean(target.closest('.oc-sdk-popup, .oc-palette, .oc-filters')),
+  onShortcut: (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || !event.shiftKey) return false;
+    if (!selected || detailPane.classList.contains('oc-hidden')) return false;
+    const key = event.key.toLowerCase();
+    if (key === 'o') {
+      if (!connected || !selected.url) return false;
+      event.preventDefault();
+      void host.openUrl(selected.url);
+      return true;
+    }
+    if (key === 'c') {
+      event.preventDefault();
+      void copyBranch();
+      return true;
+    }
+    if (key === 's') {
+      if (!connected) return false;
+      event.preventDefault();
+      void startWork();
+      return true;
+    }
+    return false;
+  },
+  onSlash: (event) => {
     event.preventDefault();
     openPalette();
-    return;
-  }
-  if (event.key === 'Escape' && selected) {
+    return true;
+  },
+  onEscape: (event) => {
+    if (!selected) return false;
     event.preventDefault();
     closeDetailPane();
-    return;
-  }
-  if (!selected && items.length > 0 && event.target !== listBox && LIST_KEYS.has(event.key)) {
+    return true;
+  },
+  onListKey: (event) => {
+    if (selected || items.length === 0 || event.target === listBox || !LIST_KEYS.has(event.key)) return false;
     if (event.key === 'Enter') {
       event.preventDefault();
       list.openActive();
-      return;
+      return true;
     }
-    if (list.moveActive(event.key)) event.preventDefault();
-  }
-});
-
-document.addEventListener('keydown', (event) => {
-  if (event.altKey) return;
-  const mod = event.ctrlKey || event.metaKey;
-  if (!mod || !event.shiftKey) return;
-  if (!selected || detailPane.classList.contains('oc-hidden')) return;
-  const key = event.key.toLowerCase();
-  if (key === 'o') {
-    if (!connected || !selected.url) return;
-    event.preventDefault();
-    void host.openUrl(selected.url);
-  } else if (key === 'c') {
-    event.preventDefault();
-    void copyBranch();
-  } else if (key === 's') {
-    if (!connected || !selected) return;
-    event.preventDefault();
-    void startWork();
-  }
+    if (list.moveActive(event.key)) {
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  },
+  onTab: (event) => {
+    if (!selected || detailPane.classList.contains('oc-hidden')) return false;
+    return cycleFocus(event, detailPane);
+  },
 });
 
 host.onDirectory((directory) => { currentDirectory = directory; });
@@ -718,17 +783,21 @@ host.onReady((context: HostReadyContext) => {
   accountName = context.connection.connected ? context.connection.account : null;
   void host.listProjects().then((snapshot) => { projects = snapshot.projects; }).catch(() => {});
   paintStatus();
+  void host.tracker.filters().then((answer) => {
+    filtersUi.setStateOptions(answer.stateFilters);
+  }).catch(() => {});
   void (async () => {
     await Promise.all([
-      host.tracker.filters().then((answer) => {
-        filtersUi.setStateOptions(answer.stateFilters);
-      }).catch(() => {}),
+      filtersUi.restoreLastView(),
       searchUi.hydrateRecent(),
       filtersUi.hydrateSavedFilters(),
       hydrateRecentPeople(),
     ]);
-    await filtersUi.restoreLastView();
-    await reload();
+    filtersUi.validateSavedFilterSelection();
+    await hydrateListCache();
+    hydrated = true;
+    paintList();
+    await read(false);
   })();
 });
 
@@ -753,10 +822,15 @@ host.onConnection((connection) => {
     items = [];
     cursor = null;
     hasMore = false;
+    loadedRequestKey = null;
+    cacheDisplay = false;
     selected = null;
     paintList();
     paintDetail();
     return;
   }
-  if (ready) void reload();
+  if (ready && hydrated) void reload();
 });
+
+paintList();
+setListLoading(true);

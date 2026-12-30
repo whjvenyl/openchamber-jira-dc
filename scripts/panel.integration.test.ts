@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk';
 import { Window } from 'happy-dom';
 
+import { fitPanelListCache, panelListCacheKey, panelListRequestKey } from '../panel/model/index.ts';
+
 // End-to-end harness for the built panel bundle and SDK host protocol. The
 // fake host behaves like OpenChamber's frame host: tracker reads, storage,
 // edit service routes, toasts and URLs all travel over postMessage.
@@ -72,13 +74,20 @@ const fullItem = (): GuestTrackerItem => ({
   comments: [{ id: 'c1', body: 'Initial thread', createdAt: '2026-12-29T13:00:00.000Z', author: { name: 'Chen Maya', avatarUrl: null } }],
 });
 
+type RunPanelOptions = {
+  holdList?: boolean;
+  initialStorage?: Record<string, unknown>;
+};
+
 const runPanel = async (scenario: (ctx: {
   child: Window;
   rootNode: HTMLElement;
   serviceCalls: Array<{ path: string; body: Message }>;
   trackerCalls: Array<{ op: string; options?: Message }>;
   toasts: string[];
-}) => Promise<void>) => {
+  storage: Map<string, unknown>;
+  releaseList: () => void;
+}) => Promise<void>, options: RunPanelOptions = {}) => {
   const [html, bundle] = await Promise.all([
     readFile(resolve(root, 'panel/index.html'), 'utf8'),
     readFile(resolve(root, 'panel/main.js'), 'utf8'),
@@ -120,8 +129,9 @@ const runPanel = async (scenario: (ctx: {
   const calls: Array<{ path: string; body: Message }> = [];
   const trackerCalls: Array<{ op: string; options?: Message }> = [];
   const toasts: string[] = [];
-  const storage = new Map<string, unknown>();
+  const storage = new Map<string, unknown>(Object.entries(options.initialStorage ?? {}));
   let closed = false;
+  let pendingListRelease: (() => void) | null = null;
   const hostPort = {
     postMessage: (message: Message) => {
       if (closed || !message || message.channel !== CHANNEL) return;
@@ -161,7 +171,9 @@ const runPanel = async (scenario: (ctx: {
         }
         if (payload.op === 'list') {
           trackerCalls.push({ op: 'list', options: payload.options ?? {} });
-          respond({ op: 'list', result: { connected: true, items: [summary(), ...createdSummaries], cursor: null, hasMore: false } });
+          const deliver = () => respond({ op: 'list', result: { connected: true, items: [summary(), ...createdSummaries], cursor: null, hasMore: false } });
+          if (options.holdList) pendingListRelease = deliver;
+          else deliver();
           return;
         }
         if (payload.op === 'get') {
@@ -356,7 +368,14 @@ const runPanel = async (scenario: (ctx: {
 
   try {
     child.eval(bundle);
-    await scenario({ child, rootNode, serviceCalls: calls, trackerCalls, toasts });
+    await scenario({
+      child, rootNode, serviceCalls: calls, trackerCalls, toasts, storage,
+      releaseList: () => {
+        const deliver = pendingListRelease;
+        pendingListRelease = null;
+        deliver?.();
+      },
+    });
   } finally {
     closed = true;
     await child.happyDOM.close();
@@ -365,9 +384,9 @@ const runPanel = async (scenario: (ctx: {
 
 describe('Jira panel integration harness', () => {
   test('renders the issue list, opens an issue and drives edit, transition, comment and filter flows', async () => {
-    await runPanel(async ({ rootNode, serviceCalls, trackerCalls, toasts }) => {
+    await runPanel(async ({ child, rootNode, serviceCalls, trackerCalls, toasts }) => {
       await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'issue row');
-      expect(rootNode.querySelector('.oc-panel-loading')?.classList.contains('oc-hidden')).toBe(true);
+      expect(rootNode.querySelector('.oc-panel-loading')?.classList.contains('oc-panel-spinner-idle')).toBe(true);
       expect(rootNode.querySelector('.oc-spinner')).toBeNull();
       await waitFor(
         () => serviceCalls.some((call) => call.path === '/edit/containers')
@@ -514,6 +533,100 @@ describe('Jira panel integration harness', () => {
       expect(createCall?.body.fields).toMatchObject({ summary: 'Created from the harness' });
       await waitFor(() => rootNode.textContent?.includes('Created from the harness') ?? false, 'created issue selected');
       expect(toasts.some((text) => text.includes('Created ORBIT-300'))).toBe(true);
+
+      const esc = new child.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }) as unknown as never;
+      rootNode.querySelector('.oc-detail-scroll')!.dispatchEvent(esc);
+      await waitFor(() => rootNode.querySelector('.oc-detail-pane')?.classList.contains('oc-hidden') ?? false, 'detail closed by Escape');
+      const slash = new child.KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }) as unknown as never;
+      rootNode.querySelector('.oc-issue-list')!.dispatchEvent(slash);
+      await waitFor(() => child.document.querySelector('.oc-palette-overlay') !== null, 'palette opened');
+      child.document.body.dispatchEvent(new child.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }) as unknown as never);
+      await waitFor(() => child.document.querySelector('.oc-palette-overlay') === null, 'palette closed by Escape');
+    });
+  });
+
+  test('traps focus in overlays, returns focus and closes the create dialog with Escape', async () => {
+    await runPanel(async ({ child, rootNode, serviceCalls }) => {
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'issue row');
+      const newButton = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === 'New');
+      expect(newButton).toBeTruthy();
+      newButton!.focus();
+      newButton!.click();
+      await waitFor(
+        () => rootNode.ownerDocument.querySelector('.oc-create-dialog')?.textContent?.includes('Description') ?? false,
+        'create dialog metadata',
+      );
+      expect(serviceCalls.some((call) => call.path === '/edit/create-meta')).toBe(true);
+      const dialog = rootNode.ownerDocument.querySelector('.oc-create-dialog') as unknown as HTMLElement;
+      const tab = new child.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }) as unknown as never;
+      (newButton as unknown as { dispatchEvent: (event: unknown) => boolean }).dispatchEvent(tab);
+      expect(dialog.contains(child.document.activeElement as unknown as Node)).toBe(true);
+
+      const esc = new child.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }) as unknown as never;
+      (child.document.activeElement as unknown as { dispatchEvent: (event: unknown) => boolean }).dispatchEvent(esc);
+      await waitFor(() => rootNode.ownerDocument.querySelector('.oc-create-dialog') === null, 'create dialog closed by Escape');
+      expect((child.document.activeElement as unknown) === (newButton as unknown)).toBe(true);
+    });
+  });
+
+  test('renders skeleton rows and toolbar before the first tracker list response', async () => {
+    await runPanel(async ({ rootNode, trackerCalls, releaseList }) => {
+      await waitFor(() => rootNode.querySelector('.oc-list-skeleton') !== null, 'panel skeleton rows');
+      expect(rootNode.querySelectorAll('.oc-issue-row-skeleton')).toHaveLength(5);
+      expect(rootNode.querySelectorAll('.oc-filter-row .oc-sdk-trigger')).toHaveLength(3);
+      expect(rootNode.querySelector('.oc-filters input')).not.toBeNull();
+      const spinner = rootNode.querySelector('.oc-panel-loading');
+      expect(spinner?.classList.contains('oc-panel-spinner-idle')).toBe(false);
+      expect(rootNode.querySelector('.oc-issue-list')?.getAttribute('aria-busy')).toBe('true');
+      await waitFor(() => trackerCalls.some((call) => call.op === 'list'), 'tracker list request');
+      releaseList();
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'list rows after release');
+      expect(rootNode.querySelector('.oc-list-skeleton')).toBeNull();
+      expect(spinner?.classList.contains('oc-panel-spinner-idle')).toBe(true);
+      expect(rootNode.querySelector('.oc-issue-list')?.getAttribute('aria-busy')).toBe('false');
+    }, { holdList: true });
+  });
+
+  test('hydrates cached last-view rows immediately and refreshes them in place', async () => {
+    const requestKey = panelListRequestKey({ state: 'open', people: 'me', containerId: 'ORBIT' });
+    const cached = fitPanelListCache({
+      key: requestKey,
+      items: [{ ...summary(), title: 'Cached issue from last open' }],
+      cursor: null,
+      hasMore: false,
+    });
+    expect(cached).not.toBeNull();
+    const view = {
+      project: { id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' },
+      state: 'open', people: 'me', person: null, search: '',
+      activePreset: 'my-open', activeSavedFilter: null,
+    };
+    await runPanel(async ({ rootNode, trackerCalls, releaseList, storage }) => {
+      await waitFor(() => rootNode.textContent?.includes('Cached issue from last open') ?? false, 'cached panel row');
+      expect(rootNode.querySelector('.oc-issue-row')?.textContent).toContain('ORBIT-210');
+      expect(rootNode.querySelector('.oc-list-skeleton')).toBeNull();
+      expect(rootNode.querySelector('.oc-issue-list')?.classList.contains('oc-list-refreshing')).toBe(false);
+      const spinner = rootNode.querySelector('.oc-panel-loading');
+      expect(spinner?.classList.contains('oc-panel-spinner-idle')).toBe(false);
+      await waitFor(() => trackerCalls.some((call) => call.op === 'list'), 'fresh list request');
+      expect(trackerCalls.find((call) => call.op === 'list')?.options).toMatchObject({
+        state: 'open', people: 'me', containerId: 'ORBIT', priority: 'all',
+      });
+      releaseList();
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'fresh panel row');
+      expect(rootNode.textContent).not.toContain('Cached issue from last open');
+      expect(spinner?.classList.contains('oc-panel-spinner-idle')).toBe(true);
+      await waitFor(() => {
+        const saved = storage.get(panelListCacheKey('Demo Account')) as { items?: Array<{ title?: string }> } | undefined;
+        return saved?.items?.[0]?.title === 'Design system and frontend framework';
+      }, 'updated list cache');
+    }, {
+      holdList: true,
+      initialStorage: {
+        'jira:last-view:Demo Account': view,
+        [panelListCacheKey('Demo Account')]: cached,
+      },
     });
   });
 });

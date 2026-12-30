@@ -1,5 +1,6 @@
 import { el } from '../ui/dom.ts';
 import { filterPaletteItems, nextFocusedIndex } from '../model/command.ts';
+import { pushOverlay } from '../ui/keyboard.ts';
 
 export type PaletteItem = { id: string; label: string; hint?: string; group: string; run: () => void };
 
@@ -27,9 +28,11 @@ export const openCommandPalette = (allItems: PaletteItem[], onClose: () => void)
   overlay.append(dialog);
 
   let closed = false;
+  let unregisterOverlay = (): void => {};
   const close = (): void => {
     if (closed) return;
     closed = true;
+    unregisterOverlay();
     document.removeEventListener('pointerdown', onPointerDown, true);
     overlay.remove();
     if (opener && opener.isConnected) opener.focus();
@@ -82,30 +85,26 @@ export const openCommandPalette = (allItems: PaletteItem[], onClose: () => void)
     paint();
   };
 
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
+  const onOverlayKey = (event: KeyboardEvent): boolean => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       activeIndex = nextFocusedIndex(activeIndex, visible.length, event.key);
       paint();
-      return;
+      return true;
     }
     if (event.key === 'Tab') {
       event.preventDefault();
       activeIndex = nextFocusedIndex(activeIndex, visible.length, event.shiftKey ? 'ArrowUp' : 'ArrowDown');
       paint();
-      return;
+      return true;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
       const item = visible[activeIndex];
       if (item) runItem(item);
+      return true;
     }
+    return false;
   };
 
   const onPointerDown = (event: Event): void => {
@@ -114,9 +113,14 @@ export const openCommandPalette = (allItems: PaletteItem[], onClose: () => void)
   };
 
   input.addEventListener('input', onInput);
-  overlay.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointerDown, true);
   document.body.append(overlay);
+  unregisterOverlay = pushOverlay({
+    id: 'command-palette',
+    getFocusable: () => [input],
+    onKeyDown: onOverlayKey,
+    onEscape: close,
+  });
   paint();
   input.focus();
   return close;

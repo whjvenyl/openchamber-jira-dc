@@ -457,6 +457,9 @@ describe('Jira board page integration harness', () => {
       expect(serviceCalls.some((call) => call.path === '/edit/meta')).toBe(true);
       expect(rootNode.querySelector('.board-detail')?.textContent).toContain('Description');
       expect(rootNode.querySelector('.board-detail')?.textContent).toContain('Initial thread');
+      const esc = new child.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }) as unknown as never;
+      (rootNode.querySelector('.board-scroll') as unknown as { dispatchEvent: (event: unknown) => boolean }).dispatchEvent(esc);
+      await waitFor(() => rootNode.querySelector('.board-detail')?.classList.contains('oc-hidden') ?? false, 'detail drawer closed by Escape');
 
       await flush();
     });

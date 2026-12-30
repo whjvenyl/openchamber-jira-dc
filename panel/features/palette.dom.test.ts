@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import { openCommandPalette, type PaletteItem } from './palette.ts';
+import { clearOverlays, installKeyboardRouter } from '../ui/keyboard.ts';
 
 const window = new Window();
+let disposeRouter: (() => void) | null = null;
 
 beforeAll(() => {
   const globalWindow = window as unknown as Window & typeof globalThis;
@@ -16,9 +18,12 @@ beforeAll(() => {
     Event: window.Event,
     KeyboardEvent: window.KeyboardEvent,
   });
+  disposeRouter = installKeyboardRouter({}, window.document as unknown as Document);
 });
 
 afterAll(() => {
+  disposeRouter?.();
+  clearOverlays(window.document as unknown as Document);
   window.close();
 });
 
@@ -79,5 +84,18 @@ describe('command palette', () => {
     expect(runs).toEqual(['work', 'open']);
     expect(closed).toBe(3);
     expect(document.querySelector('.oc-palette-overlay')).toBeNull();
+  });
+
+  test('returns focus to the opener when closed with Escape', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    let closed = 0;
+    openCommandPalette(items([]), () => { closed += 1; });
+    const input = document.querySelector<HTMLInputElement>('.oc-palette-input')!;
+    key(input, 'Escape');
+    expect(closed).toBe(1);
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 });

@@ -7,6 +7,7 @@ import type { PanelClient } from '../client/api.ts';
 import { el } from '../ui/dom.ts';
 import { mountButton } from '@openchamber/sdk/ui';
 import { openChoicePopover, type ChoiceOption } from '../ui/choice-popover.ts';
+import { focusableElements, pushOverlay } from '../ui/keyboard.ts';
 
 export type CreateControllerOptions = {
   api: PanelClient;
@@ -34,6 +35,8 @@ export const createCreateController = (options: CreateControllerOptions) => {
       return;
     }
 
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let unregisterOverlay = (): void => {};
     const overlay = el('div', 'oc-create-overlay');
     const dialog = el('div', 'oc-create-dialog');
     dialog.setAttribute('role', 'dialog');
@@ -89,23 +92,22 @@ export const createCreateController = (options: CreateControllerOptions) => {
     let submitting = false;
     let closed = false;
 
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
     const close = (): void => {
       if (closed) return;
       closed = true;
       loadSeq += 1;
-      document.removeEventListener('keydown', onKeyDown, true);
+      unregisterOverlay();
       overlay.remove();
       closeDialog = null;
+      if (opener && opener.isConnected) opener.focus();
     };
-    document.addEventListener('keydown', onKeyDown, true);
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay) close();
+    });
+    unregisterOverlay = pushOverlay({
+      id: 'create-issue',
+      getFocusable: () => focusableElements(dialog),
+      onEscape: close,
     });
     closeDialog = close;
 

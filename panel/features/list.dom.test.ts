@@ -72,4 +72,31 @@ describe('issue list controller', () => {
     expect(selected).toEqual(['PROJ-2', 'PROJ-1']);
     listBox.remove();
   });
+
+  test('renders skeleton rows while loading an empty list and clears them when done', () => {
+    const listBox = document.createElement('div');
+    document.body.append(listBox);
+    let loading = true;
+    const controller = createListController({
+      listBox,
+      getItems: () => [],
+      getSelected: () => null,
+      getLoading: () => loading,
+      getHasMore: () => false,
+      onSelect: () => {},
+      onMoreState: () => {},
+    });
+    controller.paint();
+    const skeleton = listBox.querySelector('.oc-list-skeleton');
+    expect(skeleton).not.toBeNull();
+    expect(skeleton!.getAttribute('aria-hidden')).toBe('true');
+    expect(listBox.querySelectorAll('.oc-issue-row-skeleton')).toHaveLength(5);
+    expect(listBox.textContent).not.toContain('No issues match');
+
+    loading = false;
+    controller.paint();
+    expect(listBox.querySelector('.oc-list-skeleton')).toBeNull();
+    expect(listBox.textContent).toContain('No issues match these filters.');
+    listBox.remove();
+  });
 });

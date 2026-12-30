@@ -82,6 +82,8 @@ In the issue list, `ArrowUp`/`ArrowDown` move the active row, `Home`/`End` jump 
 
 The panel and Jira Board share one keyboard router with an ordered overlay stack: the command palette, create dialog, Start agent dialog, attachment lightbox and board detail drawer handle Escape in top-down order, trap/cycle Tab focus inside dialogs and return focus to the opener, while nested pickers keep their local Escape handling. On the board, `/` or `Ctrl/Cmd+F` focuses the board search field with its current query selected, `Escape` in the field leaves search, and Escape closes the issue detail drawer.
 
+Panel and board shortcuts are handled inside the extension frame. OpenChamber's **Settings → Shortcuts** registry does not accept extension command shortcuts yet, so these bindings are not listed there and cannot be rebound in the host settings.
+
 ## Account health, tokens and access
 
 **Account health.** A refused write (403) marks the account card as needing attention with Jira's own reason on the next read; a successful write or a reconnect clears it.

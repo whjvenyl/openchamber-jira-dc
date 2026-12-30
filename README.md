@@ -85,6 +85,7 @@ Every repository, user, project key and issue in the demo is fictional.
 - **Native issue updates are upstream-blocked.** The tracker contract has no items create/update method yet ([openchamber#7647](https://github.com/openchamber/openchamber/issues/7647)). Panel field editing, comments and creation work through the editing token; native board detail, picker and composer remain read-only for fields.
 - **Jira Board scope and limits.** The board loads issues in pages of up to 100 with server-side JQL and **Load more issues** appends older pages; Refresh and mutations reset to the first page. Backlog ranking, sprint assignment and transition-screen fields are not supported; workflow transitions with required screens stay in Jira, and linked sessions never auto-move an issue to Done.
 - **Data Center constraints.** State changes with screen fields stay in Jira, the native state picker lists project statuses rather than per-issue transitions, agent waits and `@` mentions are not offered, and a specific-person filter appends an explicit `assignee = "username"` clause.
+- **Shortcuts are frame-local.** Panel and board keyboard shortcuts run inside the extension frame; OpenChamber does not yet expose extension shortcut registration, so they are not listed or rebindable in **Settings → Shortcuts**.
 - **More detail.** See [`docs/features.md`](docs/features.md) for field-by-field behaviour, loading/caching rules and the full notes; [`ARCHITECTURE.md`](ARCHITECTURE.md) documents the module layout and enforced boundaries.
 
 ## How it is built

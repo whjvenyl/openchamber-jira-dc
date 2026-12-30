@@ -300,6 +300,85 @@ describe('Jira editing service new capabilities', () => {
     expect((missingRequired.body as { error: { message: string } }).error.message).toContain('Regions is required');
   });
 
+  test('falls back to Jira 9 paginated createmeta endpoints when the legacy route is gone', async () => {
+    const calls: Array<{ method: string; path: string; query: string }> = [];
+    let createdBody: unknown = null;
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+      request: async (method, url, _headers, body) => {
+        const parsed = new URL(url);
+        const path = parsed.pathname;
+        calls.push({ method, path, query: parsed.search });
+        if (path.endsWith('/rest/api/2/field')) return json([]);
+        if (path.endsWith('/rest/api/2/project')) return json([{ id: '20', key: 'PISANG', name: 'Pisang' }]);
+        if (path.endsWith('/rest/api/2/issue/createmeta')) {
+          return json({ errorMessages: ['Issue Does Not Exist'] }, 404);
+        }
+        if (path.endsWith('/rest/api/2/issue/createmeta/PISANG/issuetypes')) {
+          const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+          if (startAt === 0) {
+            return json({ maxResults: 50, startAt: 0, total: 2, last: false, values: [{ id: '10001', name: 'Task' }] });
+          }
+          return json({ maxResults: 50, startAt: 1, total: 2, last: true, values: [{ id: '10002', name: 'Bug' }] });
+        }
+        if (path.endsWith('/rest/api/2/issue/createmeta/PISANG/issuetypes/10001')) {
+          const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+          if (startAt === 0) {
+            return json({
+              maxResults: 1, startAt: 0, total: 2, last: false,
+              values: [{ fieldId: 'summary', name: 'Summary', required: true, schema: { type: 'string' } }],
+            });
+          }
+          return json({
+            maxResults: 1, startAt: 1, total: 2, last: true,
+            values: [{
+              fieldId: 'customfield_10011', name: 'Regions', required: true,
+              schema: { type: 'array', items: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multiselect' },
+              allowedValues: [{ id: 'eu', name: 'Europe' }],
+            }],
+          });
+        }
+        if (method === 'POST' && path.endsWith('/rest/api/2/issue')) {
+          createdBody = body ? JSON.parse(body) : null;
+          return json({ id: '300', key: 'PISANG-300' }, 201);
+        }
+        return json({}, 500);
+      },
+    });
+
+    const metaReply = await editing.handle('/edit/create-meta', JSON.stringify({
+      issueUrl: 'https://jira.example.com/jira/browse/PISANG-210',
+      project: 'PISANG',
+      issueType: '10001',
+    }));
+    expect(metaReply.status).toBe(200);
+    const meta = (metaReply.body as { data: Record<string, any> }).data;
+    expect(meta.issueTypes).toEqual([{ id: '10001', name: 'Task' }, { id: '10002', name: 'Bug' }]);
+    expect(meta.fields.map((field: { id: string }) => field.id)).toEqual(['summary', 'customfield_10011']);
+    expect(calls.some((call) => call.path.endsWith('/createmeta/PISANG/issuetypes') && call.query.includes('startAt=1'))).toBe(true);
+    expect(calls.some((call) => call.path.endsWith('/createmeta/PISANG/issuetypes/10001') && call.query.includes('startAt=1'))).toBe(true);
+
+    const createReply = await editing.handle('/edit/create', JSON.stringify({
+      issueUrl: 'https://jira.example.com/jira/browse/PISANG-210',
+      project: 'PISANG',
+      issueType: '10001',
+      fields: { summary: 'Created via Jira 9 metadata', customfield_10011: ['eu'] },
+    }));
+    expect(createReply).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PISANG-300', key: 'PISANG-300', url: 'https://jira.example.com/jira/browse/PISANG-300' } },
+    });
+    expect(createdBody).toEqual({
+      fields: {
+        project: { key: 'PISANG' },
+        issuetype: { id: '10001' },
+        summary: 'Created via Jira 9 metadata',
+        customfield_10011: [{ id: 'eu' }],
+      },
+    });
+  });
+
   test('loads create metadata for the requested project even when project list omits it, and falls back when create is refused', async () => {
     const editingFor = (handler: JiraJsonRequester) => createJiraEditing({
       readSettings: async () => ({ 'editing-token': 'tok' }),

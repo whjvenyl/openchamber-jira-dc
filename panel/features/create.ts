@@ -6,6 +6,7 @@ import type { EditCreateData, EditCreateField, EditCreateMetaData } from '../../
 import type { PanelClient } from '../client/api.ts';
 import { el } from '../ui/dom.ts';
 import { mountButton } from '@openchamber/sdk/ui';
+import { openChoicePopover, type ChoiceOption } from '../ui/choice-popover.ts';
 
 export type CreateControllerOptions = {
   api: PanelClient;
@@ -83,7 +84,7 @@ export const createCreateController = (options: CreateControllerOptions) => {
     document.body.append(overlay);
 
     let meta: EditCreateMetaData | null = null;
-    let controls: Array<{ def: EditCreateField; read: () => unknown }> = [];
+    let controls: Array<{ def: EditCreateField; read: () => unknown; focus?: () => void }> = [];
     let loadSeq = 0;
     let submitting = false;
     let closed = false;
@@ -113,21 +114,102 @@ export const createCreateController = (options: CreateControllerOptions) => {
       errorLine.classList.toggle('oc-hidden', message === null || message.trim() === '');
     };
 
+    const onFieldKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        void submit();
+      }
+    };
+
     const renderField = (def: EditCreateField): HTMLElement => {
       const field = el('label', 'oc-create-field');
       const label = el('span', 'oc-create-field-label', def.name);
       if (def.required) label.append(el('span', 'oc-create-required', ' *'));
       field.append(label);
+
+      if (def.id === 'labels') {
+        let selectedLabels = def.selected.length > 0
+          ? [...def.selected]
+          : def.value.split(',').map((value) => value.trim()).filter((value) => value !== '');
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'oc-sdk-input oc-create-picker';
+        trigger.dataset.createField = 'labels';
+        const paint = (): void => {
+          trigger.textContent = selectedLabels.length > 0 ? selectedLabels.join(', ') : 'Choose labels';
+          trigger.dataset.empty = selectedLabels.length > 0 ? 'false' : 'true';
+        };
+        paint();
+        trigger.addEventListener('click', () => {
+          void (async () => {
+            const isSelected = (labelName: string): boolean =>
+              selectedLabels.some((entry) => entry.toLowerCase() === labelName.toLowerCase());
+            const labelOptions: ChoiceOption[] = selectedLabels.map((labelName) => ({
+              id: labelName, label: labelName, selected: true,
+            }));
+            try {
+              const answer = await options.api.labels({ issueUrl, query: '' });
+              for (const labelName of answer.labels) {
+                const trimmed = labelName.trim();
+                if (trimmed === '' || labelOptions.some((entry) => entry.id.toLowerCase() === trimmed.toLowerCase())) continue;
+                labelOptions.push({ id: trimmed, label: trimmed, selected: isSelected(trimmed) });
+              }
+            } catch {
+              // Existing selections are still editable when label suggestions fail.
+            }
+            openChoicePopover({
+              anchor: trigger,
+              placeholder: 'Search labels',
+              emptyText: 'No labels found',
+              multi: true,
+              allowCreate: true,
+              options: labelOptions,
+              remoteSearch: async (query) => {
+                const trimmed = query.trim();
+                if (trimmed === '') return [];
+                try {
+                  const answer = await options.api.labels({ issueUrl, query: trimmed });
+                  return answer.labels
+                    .map((labelName) => labelName.trim())
+                    .filter((labelName) => labelName !== '')
+                    .map((labelName) => ({ id: labelName, label: labelName, selected: isSelected(labelName) }));
+                } catch {
+                  return [];
+                }
+              },
+              onSave: (ids) => {
+                selectedLabels = [...new Set(ids.map((id) => id.trim()).filter((id) => id !== ''))];
+                paint();
+              },
+            });
+          })();
+        });
+        field.append(trigger);
+        controls.push({
+          def,
+          read: () => [...selectedLabels],
+          focus: () => trigger.focus(),
+        });
+        return field;
+      }
+
       if (def.kind === 'textarea') {
         const area = document.createElement('textarea');
         area.className = 'oc-sdk-input';
         area.rows = 4;
         area.value = def.value;
         area.placeholder = def.name;
+        area.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            void submit();
+          }
+        });
         field.append(area);
-        controls.push({ def, read: () => area.value });
+        controls.push({ def, read: () => area.value, focus: () => area.focus() });
         return field;
       }
+
       if (def.kind === 'select') {
         const select = document.createElement('select');
         select.className = 'oc-sdk-input';
@@ -152,35 +234,105 @@ export const createCreateController = (options: CreateControllerOptions) => {
           select.append(node);
         }
         field.append(select);
-        controls.push({ def, read: () => select.value });
+        controls.push({ def, read: () => select.value, focus: () => select.focus() });
         return field;
       }
+
       if (def.kind === 'multiselect') {
-        const select = document.createElement('select');
-        select.className = 'oc-sdk-input';
-        select.multiple = true;
-        select.size = Math.min(4, Math.max(2, def.options.length));
-        for (const option of def.options) {
-          const node = document.createElement('option');
-          node.value = option.id;
-          node.textContent = option.name;
-          if (def.selected.includes(option.id)) node.selected = true;
-          select.append(node);
+        const group = el('div', 'oc-create-checkboxes');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', def.name);
+        if (def.options.length === 0) {
+          group.append(el('span', 'oc-muted', 'No options available.'));
         }
-        field.append(select);
+        for (const option of def.options) {
+          const row = el('label', 'oc-create-check');
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.value = option.id;
+          checkbox.checked = def.selected.includes(option.id);
+          row.append(checkbox, el('span', undefined, option.name));
+          group.append(row);
+        }
+        field.append(group);
         controls.push({
           def,
-          read: () => Array.from(select.options).filter((option) => option.selected).map((option) => option.value),
+          read: () => Array.from(group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+            .filter((checkbox) => checkbox.checked)
+            .map((checkbox) => checkbox.value),
+          focus: () => group.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus(),
         });
         return field;
       }
+
+      if (def.kind === 'user') {
+        const wrap = el('div', 'oc-create-user');
+        const input = document.createElement('input');
+        input.className = 'oc-sdk-input';
+        input.type = 'text';
+        input.value = def.value;
+        input.placeholder = 'Username';
+        input.addEventListener('keydown', onFieldKeyDown);
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'oc-link-btn oc-create-pick';
+        pick.textContent = 'Pick';
+        pick.title = `Pick ${def.name}`;
+        pick.setAttribute('aria-label', `Pick ${def.name}`);
+        pick.addEventListener('click', (event) => {
+          event.preventDefault();
+          void (async () => {
+            pick.disabled = true;
+            try {
+              const project = projectSelect.value || undefined;
+              const toOption = (person: { username: string; name: string }): ChoiceOption => ({
+                id: `user:${person.username}`,
+                label: person.name,
+                hint: person.username,
+                selected: person.username.toLowerCase() === input.value.trim().toLowerCase(),
+              });
+              const answer = await options.api.people({ issueUrl, ...(project ? { project } : {}), query: '' });
+              openChoicePopover({
+                anchor: pick,
+                placeholder: 'Search people',
+                emptyText: 'No people found',
+                options: answer.people.map(toOption),
+                remoteSearch: async (query) => {
+                  const trimmed = query.trim();
+                  if (trimmed === '') return [];
+                  try {
+                    const found = await options.api.people({ issueUrl, ...(project ? { project } : {}), query: trimmed });
+                    return found.people.map(toOption);
+                  } catch {
+                    return [];
+                  }
+                },
+                onPick: (option) => {
+                  input.value = option.id.replace(/^user:/, '');
+                  input.dispatchEvent(new Event('input', { bubbles: true }));
+                },
+              });
+            } catch (error) {
+              setError(errorText(error));
+            } finally {
+              pick.disabled = false;
+            }
+          })();
+        });
+        wrap.append(input, pick);
+        field.append(wrap);
+        controls.push({ def, read: () => input.value, focus: () => input.focus() });
+        return field;
+      }
+
       const input = document.createElement('input');
       input.className = 'oc-sdk-input';
       input.type = def.kind === 'date' ? 'date' : def.kind === 'number' ? 'number' : 'text';
       input.value = def.value;
-      input.placeholder = def.kind === 'user' ? 'Username' : def.name;
+      input.placeholder = def.name;
+      input.addEventListener('keydown', onFieldKeyDown);
       field.append(input);
-      controls.push({ def, read: () => input.value });
+      controls.push({ def, read: () => input.value, focus: () => input.focus() });
       return field;
     };
 
@@ -261,10 +413,16 @@ export const createCreateController = (options: CreateControllerOptions) => {
       const fields: Record<string, unknown> = {};
       for (const control of controls) {
         const value = control.read();
+        const empty = Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '';
+        if (control.def.required && empty) {
+          setError(`${control.def.name} is required.`);
+          control.focus?.();
+          return;
+        }
         if (Array.isArray(value)) {
-          if (value.length > 0 || control.def.required) fields[control.def.id] = value;
-        } else if (typeof value === 'string') {
-          if (value.trim() !== '' || control.def.required) fields[control.def.id] = value;
+          if (value.length > 0) fields[control.def.id] = value;
+        } else if (typeof value === 'string' && value.trim() !== '') {
+          fields[control.def.id] = value;
         }
       }
       submitting = true;

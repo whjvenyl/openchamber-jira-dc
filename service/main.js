@@ -4092,7 +4092,85 @@ var parseCreateTypes = (payload, projectKey) => {
     throw new EditingError("Jira answered no issue types for this project.", 502, "JIRA_MALFORMED");
   return types;
 };
+var typeValuesOf = (payload) => {
+  if (Array.isArray(payload))
+    return payload;
+  if (!isRecord2(payload))
+    return null;
+  if (Array.isArray(payload.values))
+    return payload.values;
+  if (Array.isArray(payload.issueTypes))
+    return payload.issueTypes;
+  if (isRecord2(payload.issueTypes) && Array.isArray(payload.issueTypes.values))
+    return payload.issueTypes.values;
+  return null;
+};
+var fieldValuesOf = (payload) => {
+  if (Array.isArray(payload))
+    return payload;
+  if (!isRecord2(payload))
+    return null;
+  if (Array.isArray(payload.values))
+    return payload.values;
+  if (Array.isArray(payload.fields))
+    return payload.fields;
+  if (Array.isArray(payload.results))
+    return payload.results;
+  return null;
+};
+var pageFlags = (payload, received) => {
+  if (!isRecord2(payload))
+    return { last: received < 50, total: null };
+  const total = typeof payload.total === "number" && Number.isFinite(payload.total) && payload.total >= 0 ? payload.total : null;
+  const last = payload.isLast === true || payload.last === true;
+  return { last: last || total === null && received < 50, total };
+};
+var parseTypeSummaries = (payload) => {
+  const values = typeValuesOf(payload);
+  if (!values)
+    return null;
+  const seen = new Set;
+  const list = [];
+  for (const raw of values) {
+    if (!isRecord2(raw))
+      continue;
+    const id = raw.id === undefined || raw.id === null ? "" : String(raw.id).trim();
+    const name = textOf(raw.name)?.trim() ?? "";
+    if (id === "" || name === "" || seen.has(id))
+      continue;
+    seen.add(id);
+    list.push({ id, name: truncate(name, 256) });
+    if (list.length >= 100)
+      break;
+  }
+  return list;
+};
+var parseNewFields = (payload) => {
+  if (isRecord2(payload) && isRecord2(payload.fields))
+    return payload.fields;
+  const values = fieldValuesOf(payload);
+  if (!values)
+    return null;
+  const fields = {};
+  for (const raw of values) {
+    if (!isRecord2(raw))
+      continue;
+    const id = raw.fieldId !== undefined && raw.fieldId !== null ? String(raw.fieldId).trim() : textOf(raw.key) ?? textOf(raw.id) ?? "";
+    if (id === "" || id in fields)
+      continue;
+    fields[id] = raw;
+    if (Object.keys(fields).length >= 500)
+      break;
+  }
+  return fields;
+};
 var pickType = (types, requested) => {
+  const raw = requested.trim();
+  if (raw === "")
+    return types[0] ?? null;
+  return types.find((type) => type.id === raw) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? null;
+};
+var pickTypeOption = (types, requested) => {
   const raw = requested.trim();
   if (raw === "")
     return types[0] ?? null;
@@ -4107,11 +4185,105 @@ var createFieldName = (id, raw, names) => {
 };
 var createCreateHandlers = (ctx) => {
   const { api, parseServer, readToken, loadFieldCatalog, loadProjects } = ctx;
-  const loadTypes = async (server, token, projectKey) => {
+  const loadOldTypes = async (server, token, projectKey) => {
     const payload = await api(server, token, "GET", "/rest/api/2/issue/createmeta", {
       query: { projectKeys: projectKey, expand: "projects.issuetypes.fields" }
     });
     return parseCreateTypes(payload, projectKey);
+  };
+  const loadNewIssueTypes = async (server, token, projectKey) => {
+    const base = `/rest/api/2/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes`;
+    const types = [];
+    const seen = new Set;
+    let startAt = 0;
+    for (let page = 0;page < 4; page += 1) {
+      const payload = await api(server, token, "GET", base, {
+        query: { startAt: String(startAt), maxResults: "50" }
+      });
+      const pageTypes = parseTypeSummaries(payload);
+      if (!pageTypes)
+        throw new EditingError("Jira answered invalid create metadata for this project.", 502, "JIRA_MALFORMED");
+      for (const type of pageTypes) {
+        if (seen.has(type.id))
+          continue;
+        seen.add(type.id);
+        types.push(type);
+        if (types.length >= 100)
+          break;
+      }
+      if (types.length >= 100)
+        break;
+      const flags = pageFlags(payload, pageTypes.length);
+      const received = Array.isArray(typeValuesOf(payload)) ? typeValuesOf(payload)?.length ?? 0 : 0;
+      startAt += received;
+      if (received === 0 || flags.last || (flags.total !== null ? startAt >= flags.total : received < 50))
+        break;
+    }
+    if (types.length === 0) {
+      throw new EditingError(`Jira returned no issue types for ${projectKey}. Check that the editing token has Create Issues permission in this project.`, 403, "NO_CREATE_PERMISSION");
+    }
+    return types;
+  };
+  const loadNewFields = async (server, token, projectKey, issueTypeId) => {
+    const path = `/rest/api/2/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes/${encodeURIComponent(issueTypeId)}`;
+    const fields = {};
+    let startAt = 0;
+    for (let page = 0;page < 8; page += 1) {
+      const payload = await api(server, token, "GET", path, {
+        query: { startAt: String(startAt), maxResults: "50" }
+      });
+      const parsed = parseNewFields(payload);
+      if (!parsed)
+        throw new EditingError("Jira answered invalid create fields for this issue type.", 502, "JIRA_MALFORMED");
+      const objectPayload = isRecord2(payload) && isRecord2(payload.fields);
+      let received = 0;
+      let added = 0;
+      for (const [id, raw] of Object.entries(parsed)) {
+        received += 1;
+        if (id in fields)
+          continue;
+        fields[id] = raw;
+        added += 1;
+        if (Object.keys(fields).length >= 500)
+          break;
+      }
+      if (Object.keys(fields).length >= 500 || objectPayload)
+        break;
+      const flags = pageFlags(payload, received);
+      startAt += received;
+      if (received === 0 || flags.last || (flags.total !== null ? startAt >= flags.total : received < 50))
+        break;
+      if (added === 0)
+        break;
+    }
+    return fields;
+  };
+  const loadSelection = async (server, token, projectKey, requestedType) => {
+    let legacy = null;
+    try {
+      legacy = await loadOldTypes(server, token, projectKey);
+    } catch (error) {
+      if (!(error instanceof EditingError) || error.status !== 404 && error.status !== 405)
+        throw error;
+    }
+    if (legacy) {
+      const selectedType = pickType(legacy, requestedType);
+      if (!selectedType)
+        throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+      return {
+        issueTypes: legacy.map((type) => ({ id: type.id, name: type.name })),
+        selectedType
+      };
+    }
+    const issueTypes = await loadNewIssueTypes(server, token, projectKey);
+    const selected = pickTypeOption(issueTypes, requestedType);
+    if (!selected)
+      throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+    const fields = await loadNewFields(server, token, projectKey, selected.id);
+    return {
+      issueTypes,
+      selectedType: { id: selected.id, name: selected.name, fields }
+    };
   };
   const createMeta = async (input) => {
     const server = parseServer(input);
@@ -4121,16 +4293,17 @@ var createCreateHandlers = (ctx) => {
       loadFieldCatalog(server, token)
     ]);
     const requestedProject = isRecord2(input) && typeof input.project === "string" ? normalizeProjectKey(input.project) : null;
+    const requestedType = isRecord2(input) && typeof input.issueType === "string" ? input.issueType : "";
     let project = null;
     let projectList = [...projects];
-    let types = null;
+    let selection = null;
     if (requestedProject) {
       project = projects.find((entry) => entry.key === requestedProject) ?? null;
       if (project) {
-        types = await loadTypes(server, token, project.key);
+        selection = await loadSelection(server, token, project.key, requestedType);
       } else {
         try {
-          types = await loadTypes(server, token, requestedProject);
+          selection = await loadSelection(server, token, requestedProject, requestedType);
           project = { key: requestedProject, name: requestedProject };
           projectList = [...projects, project].sort((left, right) => left.key.localeCompare(right.key));
         } catch (error) {
@@ -4139,21 +4312,18 @@ var createCreateHandlers = (ctx) => {
           project = projects[0] ?? null;
           if (!project)
             throw error;
-          types = await loadTypes(server, token, project.key);
+          selection = await loadSelection(server, token, project.key, requestedType);
         }
       }
     } else {
       project = projects[0] ?? null;
       if (!project)
         throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
-      types = await loadTypes(server, token, project.key);
+      selection = await loadSelection(server, token, project.key, requestedType);
     }
-    if (!project || !types)
+    if (!project || !selection)
       throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
-    const requestedType = isRecord2(input) && typeof input.issueType === "string" ? input.issueType : "";
-    const selectedType = pickType(types, requestedType);
-    if (!selectedType)
-      throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+    const { issueTypes, selectedType } = selection;
     const fields = [];
     const rawFields = selectedType.fields;
     for (const [id, raw] of Object.entries(rawFields)) {
@@ -4190,7 +4360,6 @@ var createCreateHandlers = (ctx) => {
     fields.sort((left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
     if (fields.length > 80)
       fields.length = 80;
-    const issueTypes = types.map((type) => ({ id: type.id, name: type.name }));
     return {
       projects: projectList.map((entry) => ({ key: entry.key, name: entry.name })),
       projectKey: project.key,
@@ -4211,13 +4380,11 @@ var createCreateHandlers = (ctx) => {
     if (issueTypeId === "")
       throw new EditingError("Choose an issue type.", 400, "INVALID");
     const rawFields = isRecord2(input.fields) ? input.fields : {};
-    const [types, catalog] = await Promise.all([
-      loadTypes(server, token, projectKey),
+    const [selection, catalog] = await Promise.all([
+      loadSelection(server, token, projectKey, issueTypeId),
       loadFieldCatalog(server, token)
     ]);
-    const selectedType = pickType(types, issueTypeId);
-    if (!selectedType)
-      throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+    const selectedType = selection.selectedType;
     const typeFields = selectedType.fields;
     const payload = {
       project: { key: projectKey },

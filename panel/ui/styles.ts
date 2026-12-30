@@ -229,6 +229,14 @@ export const PANEL_STYLE = `
   .oc-create-field .oc-sdk-input { width: 100%; min-height: 28px; height: 28px; padding: 0 8px; font-size: 11.5px; }
   .oc-create-field textarea.oc-sdk-input { height: auto; min-height: 84px; padding: 7px 8px; resize: vertical; }
   .oc-create-field select[multiple].oc-sdk-input { height: auto; padding: 4px; }
+  .oc-create-picker { text-align: left; cursor: pointer; }
+  .oc-create-picker[data-empty="true"] { color: var(--oc-muted); }
+  .oc-create-user { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .oc-create-user .oc-sdk-input { flex: 1 1 auto; min-width: 0; }
+  .oc-create-pick { flex: none; align-self: center; white-space: nowrap; }
+  .oc-create-checkboxes { display: flex; flex-direction: column; gap: 4px; max-height: 140px; overflow-y: auto; padding: 5px 7px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 1px); background: var(--oc-muted-surface); }
+  .oc-create-check { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--oc-fg); }
+  .oc-create-check input { margin: 0; }
   .oc-create-actions { flex: none; display: flex; justify-content: flex-end; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--oc-border); }
   .oc-attachments { display: flex; flex-direction: column; gap: 6px; }
   .oc-attachment-row { display: flex; align-items: center; gap: 8px; min-width: 0; }

@@ -370,17 +370,47 @@ describe('Jira panel editing service', () => {
     expect(binaryCalls).toHaveLength(1);
   });
 
+  test('keeps boards and sprints when a Jira site has hundreds of projects', async () => {
+    const manyProjects = Array.from({ length: 450 }, (_, index) => ({
+      key: `P${String(index + 1).padStart(3, '0')}`,
+      name: `Project ${index + 1}`,
+    }));
+    const calls: Array<{ method: string; url: string }> = [];
+    const request: JiraJsonRequester = async (method, url) => {
+      calls.push({ method, url });
+      const path = new URL(url).pathname;
+      if (path.endsWith('/rest/api/2/project')) return json(manyProjects);
+      if (path.endsWith('/rest/agile/1.0/board')) {
+        return json({ values: [{ id: 11, name: 'Orbit Scrum', type: 'scrum', location: { projectKey: 'P001', projectName: 'Project 1' } }], isLast: true });
+      }
+      if (path.endsWith('/rest/agile/1.0/board/11/sprint')) return json({ values: [{ id: 501, name: 'Sprint 1' }] });
+      return json({}, 404);
+    };
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      request,
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+    });
+    const reply = await editing.handle('/edit/containers', JSON.stringify({ issueUrl }));
+    expect(reply.status).toBe(200);
+    const containers = (reply.body as { ok: true; data: { containers: Array<{ id: string; kind: string }> } }).data.containers;
+    expect(containers.some((entry) => entry.id === 'board-11' && entry.kind === 'board')).toBe(true);
+    expect(containers.some((entry) => entry.id === 'sprint-501' && entry.kind === 'sprint')).toBe(true);
+    expect(containers.filter((entry) => entry.kind === 'project')).toHaveLength(400);
+    expect(containers.length).toBe(402);
+  });
+
   test('lists projects, boards and active sprints as scopes', async () => {
     const { editing } = fakeJira();
     const listed = await editing.handle('/edit/containers', JSON.stringify({ issueUrl }));
     expect(listed).toEqual({
       status: 200,
       body: { ok: true, data: { containers: [
-        { id: 'ENG', key: 'ENG', name: 'Engineering', kind: 'project' },
-        { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
         { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' } },
         { id: 'board-12', key: null, name: 'Orbit Kanban', kind: 'board', parent: { id: 'PROJ', key: 'PROJ', name: 'Project One' } },
         { id: 'sprint-501', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
+        { id: 'ENG', key: 'ENG', name: 'Engineering', kind: 'project' },
+        { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
       ] } },
     });
   });

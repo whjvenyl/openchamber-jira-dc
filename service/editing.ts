@@ -890,7 +890,7 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester, bi
     if (cached && cached.expiresAt > Date.now()) return { containers: cached.containers };
     const token = await readToken();
     const projectList = (await projects({ issueUrl })).projects;
-    const result: EditContainer[] = projectList.map((project) => ({
+    const result: EditContainer[] = projectList.slice(0, 400).map((project) => ({
       id: project.key,
       key: project.key,
       name: project.name,
@@ -967,7 +967,6 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester, bi
       const board = scrumBoards[index];
       if (!board) continue;
       for (const sprint of sprintLists[index] ?? []) {
-        if (result.length >= 300) break;
         result.push({
           id: `sprint-${sprint.id}`,
           key: null,
@@ -977,9 +976,11 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester, bi
         });
       }
     }
-    if (result.length > 300) result.length = 300;
-    containerCache.set(server, { containers: result, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
-    return { containers: result };
+    const agile = result.filter((container) => container.kind !== 'project');
+    const projectsOnly = result.filter((container) => container.kind === 'project').slice(0, 400);
+    const containers = [...agile, ...projectsOnly];
+    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { containers };
   };
 
   const transitions = async (input: unknown): Promise<{ identifier: string; transitions: EditTransition[] }> => {

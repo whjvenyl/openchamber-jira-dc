@@ -3747,7 +3747,7 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
       return { containers: cached.containers };
     const token = await readToken();
     const projectList = (await projects({ issueUrl })).projects;
-    const result = projectList.map((project) => ({
+    const result = projectList.slice(0, 400).map((project) => ({
       id: project.key,
       key: project.key,
       name: project.name,
@@ -3832,8 +3832,6 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
       if (!board)
         continue;
       for (const sprint of sprintLists[index] ?? []) {
-        if (result.length >= 300)
-          break;
         result.push({
           id: `sprint-${sprint.id}`,
           key: null,
@@ -3843,10 +3841,11 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
         });
       }
     }
-    if (result.length > 300)
-      result.length = 300;
-    containerCache.set(server, { containers: result, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
-    return { containers: result };
+    const agile = result.filter((container) => container.kind !== "project");
+    const projectsOnly = result.filter((container) => container.kind === "project").slice(0, 400);
+    const containers = [...agile, ...projectsOnly];
+    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { containers };
   };
   const transitions = async (input) => {
     const { key, server } = parseTarget(input);

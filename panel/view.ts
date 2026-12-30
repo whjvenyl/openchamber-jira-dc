@@ -396,6 +396,30 @@ export const presetToFilters = (id: string): { people: string; state: string; qu
   };
 };
 
+export const mentionQueryAtCaret = (text: string, caret: number): { start: number; query: string } | null => {
+  const position = Math.max(0, Math.min(text.length, caret));
+  const before = text.slice(0, position);
+  const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
+  if (!match) return null;
+  const query = match[2] ?? '';
+  return { start: position - query.length - 1, query };
+};
+
+export const insertMentionToken = (
+  text: string,
+  caret: number,
+  start: number,
+  label: string,
+): { text: string; caret: number } => {
+  const position = Math.max(0, Math.min(text.length, caret));
+  const before = text.slice(0, Math.max(0, Math.min(start, position)));
+  const after = text.slice(position);
+  const token = `@${label.trim()}`;
+  const trailing = after === '' || !/^[\s.,;:!?)]/.test(after) ? ' ' : '';
+  const inserted = `${token}${trailing}`;
+  return { text: `${before}${inserted}${after}`, caret: before.length + inserted.length };
+};
+
 export const applyCommentMentions = (text: string, mentions: ReadonlyMap<string, string>): string => {
   let result = text;
   const entries = [...mentions.entries()].sort((left, right) => right[0].length - left[0].length);

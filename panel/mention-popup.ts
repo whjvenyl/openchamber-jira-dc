@@ -56,6 +56,15 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
     close();
   };
 
+  const setActive = (index: number): void => {
+    activeIndex = index;
+    Array.from(listbox.children).forEach((child, childIndex) => {
+      if (child instanceof HTMLElement && child.classList.contains('oc-sdk-option')) {
+        child.dataset.active = childIndex === activeIndex ? 'true' : 'false';
+      }
+    });
+  };
+
   const paint = (): void => {
     while (listbox.firstChild) listbox.removeChild(listbox.firstChild);
     if (options.length === 0) {
@@ -66,6 +75,7 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
     }
     options.forEach((option, index) => {
       const node = makeButton('oc-sdk-option');
+      node.dataset.optionIndex = String(index);
       node.dataset.active = index === activeIndex ? 'true' : 'false';
       const label = document.createElement('span');
       label.className = 'oc-sdk-option-label';
@@ -78,8 +88,7 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
         node.append(hint);
       }
       node.addEventListener('pointerenter', () => {
-        activeIndex = index;
-        paint();
+        setActive(index);
       });
       node.addEventListener('pointerdown', (event) => {
         event.preventDefault();

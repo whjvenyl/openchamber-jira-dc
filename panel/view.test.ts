@@ -6,7 +6,9 @@ import {
   createPreviewCache,
   dedupeRecent,
   detailMetaRows,
+  insertMentionToken,
   issueKeyFromInput,
+  mentionQueryAtCaret,
   MAX_RECENT_PEOPLE,
   parseRecentPeople,
   recentPeopleKey,
@@ -209,6 +211,25 @@ describe('Jira rail panel helpers', () => {
     expect(recent[0]).toEqual({ username: 'user6', name: 'User 6' });
     expect(rememberRecentPerson(recent, { username: 'USER3', name: 'User Three' })[0]).toEqual({ username: 'USER3', name: 'User Three' });
     expect(rememberRecentPerson(recent, { username: '   ', name: 'Bad' })).toEqual(recent);
+  });
+
+  test('detects mention queries at the caret and inserts mention tokens cleanly', () => {
+    expect(mentionQueryAtCaret('Hello @alex', 12)).toEqual({ start: 6, query: 'alex' });
+    expect(mentionQueryAtCaret('@', 1)).toEqual({ start: 0, query: '' });
+    expect(mentionQueryAtCaret('Hello @alex ', 13)).toBeNull();
+    expect(mentionQueryAtCaret('foo@bar', 7)).toBeNull();
+    expect(insertMentionToken('Hi @al and more', 6, 3, 'Rivera Alex')).toEqual({
+      text: 'Hi @Rivera Alex and more',
+      caret: 15,
+    });
+    expect(insertMentionToken('Hi @al', 6, 3, 'Rivera Alex')).toEqual({
+      text: 'Hi @Rivera Alex ',
+      caret: 16,
+    });
+    expect(insertMentionToken('Hi @al.', 6, 3, 'Rivera Alex')).toEqual({
+      text: 'Hi @Rivera Alex.',
+      caret: 15,
+    });
   });
 
   test('extracts issue keys from bare keys and pasted Jira URLs only', () => {

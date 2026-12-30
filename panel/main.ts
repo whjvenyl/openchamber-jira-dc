@@ -26,6 +26,8 @@ import {
   ageOf,
   applyCommentMentions,
   childrenProgress,
+  insertMentionToken,
+  mentionQueryAtCaret,
   commentsCountLabel,
   detailMetaRows,
   groupSelectOptions,
@@ -2021,17 +2023,13 @@ const insertMention = (textarea: HTMLTextAreaElement, option: MentionOption): vo
   if (!mentionState || !selected) return;
   const username = option.id.startsWith('user:') ? option.id.slice(5) : option.id;
   const caret = textarea.selectionStart ?? commentDraft.length;
-  const before = commentDraft.slice(0, mentionState.start);
-  const after = commentDraft.slice(caret);
-  const token = `@${option.label}`;
+  const inserted = insertMentionToken(commentDraft, caret, mentionState.start, option.label);
   commentMentions.set(option.label, username);
-  const next = `${before}${token} ${after}`;
-  const nextCaret = before.length + token.length + 1;
   closeMentionMenu();
-  textarea.value = next;
+  textarea.value = inserted.text;
   textarea.focus();
-  textarea.setSelectionRange(nextCaret, nextCaret);
-  commentDraft = next;
+  textarea.setSelectionRange(inserted.caret, inserted.caret);
+  commentDraft = inserted.text;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
 };
 
@@ -2288,15 +2286,12 @@ const paintDetail = (): void => {
       const area = commentTextarea;
       area.addEventListener('input', () => {
         const caret = area.selectionStart ?? commentDraft.length;
-        const before = commentDraft.slice(0, caret);
-        const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
+        const match = mentionQueryAtCaret(commentDraft, caret);
         if (!match) {
           closeMentionMenu();
           return;
         }
-        const query = match[2] ?? '';
-        const start = caret - query.length - 1;
-        showMentionMenu(area, start, query);
+        showMentionMenu(area, match.start, match.query);
       });
       area.addEventListener('keydown', (event) => {
         if (!mentionState) return;

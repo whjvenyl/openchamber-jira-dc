@@ -49,6 +49,32 @@ describe('comment mention popup', () => {
     textarea.remove();
   });
 
+  test('hover changes the active row without recreating the option nodes', () => {
+    const textarea = document.createElement('textarea');
+    document.body.append(textarea);
+    const picked: string[] = [];
+    const popup = openMentionPopup({
+      anchor: textarea,
+      options: [
+        { id: 'user:arivera', label: 'Rivera Alex' },
+        { id: 'user:mchen', label: 'Chen Maya' },
+      ],
+      activeIndex: 0,
+      onPick: (option) => picked.push(option.id),
+      onClose: () => {},
+    });
+    const before = Array.from(document.querySelectorAll<HTMLButtonElement>('.oc-mention-popup .oc-sdk-option'));
+    before[1]!.dispatchEvent(new window.Event('pointerenter') as unknown as Event);
+    const after = Array.from(document.querySelectorAll<HTMLButtonElement>('.oc-mention-popup .oc-sdk-option'));
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]!.dataset.active).toBe('true');
+    expect(after[0]!.dataset.active).toBe('false');
+    after[1]!.click();
+    expect(picked).toEqual(['user:mchen']);
+    popup.close();
+    textarea.remove();
+  });
+
   test('closes on outside pointerdown and reports containment', () => {
     const textarea = document.createElement('textarea');
     document.body.append(textarea);

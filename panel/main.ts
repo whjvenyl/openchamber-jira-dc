@@ -299,11 +299,13 @@ style.textContent = `
   .oc-filter-row .oc-sdk-select:first-child { flex: 1.3 1 0; }
   .oc-filter-row .oc-sdk-field-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .oc-filter-row .oc-sdk-select .oc-sdk-trigger { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; font-size: 12px; }
-  .oc-preset-row { display: flex; align-items: center; gap: 4px; }
-  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-width: 0; flex: 1 1 auto; padding: 2px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); }
-  .oc-presets .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px; border-radius: calc(var(--oc-radius) - 4px); }
-  .oc-presets .oc-sdk-btn[data-variant="secondary"] { background: var(--oc-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
-  .oc-preset-row .oc-icon-btn { flex: none; }
+  .oc-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: -3px; }
+  .oc-filter-heading { font-size: 11px; font-weight: 600; color: var(--oc-muted); }
+  .oc-quick-head .oc-icon-btn { width: 22px; height: 22px; margin-inline-end: -4px; }
+  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; width: 100%; min-width: 0; padding: 2px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); }
+  .oc-presets .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px; border-radius: calc(var(--oc-radius) - 4px); flex: 0 0 auto; }
+  .oc-presets .oc-sdk-btn[data-variant="secondary"] { background: var(--oc-bg); color: var(--oc-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--oc-border); }
+  .oc-presets .oc-sdk-btn[data-variant="ghost"]:hover { background: color-mix(in srgb, var(--oc-fg) 7%, transparent); color: var(--oc-fg); }
   .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -2px; }
   .oc-recents .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 8px; border-radius: 999px; background: var(--oc-muted-surface); color: var(--oc-muted); }
   .oc-recents .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
@@ -448,10 +450,20 @@ shell.append(listPane);
 const filters = el('div', 'oc-filters');
 listPane.append(filters);
 
-const presetRow = el('div', 'oc-preset-row');
-filters.append(presetRow);
+const quickHead = el('div', 'oc-quick-head');
+quickHead.append(el('span', 'oc-filter-heading', 'Quick filters'));
+filters.append(quickHead);
+iconButton(quickHead, 'Refresh issues', REFRESH_ICON, () => {
+  previewCache.clear();
+  projectServiceTried = false;
+  if (selected) {
+    void selectItem(selected.identifier);
+    return;
+  }
+  void reload();
+});
 const presetBox = el('div', 'oc-presets');
-presetRow.append(presetBox);
+filters.append(presetBox);
 const presetButtons: Array<{ id: string; handle: ReturnType<typeof mountButton> }> = [];
 const syncPresetButtons = (): void => {
   for (const button of presetButtons) {
@@ -467,15 +479,6 @@ for (const preset of PRESET_DEFS) {
   });
   presetButtons.push({ id: preset.id, handle });
 }
-iconButton(presetRow, 'Refresh issues', REFRESH_ICON, () => {
-  previewCache.clear();
-  projectServiceTried = false;
-  if (selected) {
-    void selectItem(selected.identifier);
-    return;
-  }
-  void reload();
-});
 
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);

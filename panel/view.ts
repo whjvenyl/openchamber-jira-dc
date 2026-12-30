@@ -168,7 +168,7 @@ export const mergeProjectOptions = (
 export const PEOPLE_OPTIONS = [
   { id: 'me', label: 'Assigned to me' },
   { id: 'created', label: 'Created by me' },
-  { id: 'any', label: 'Anyone' },
+  { id: 'any', label: 'Any person' },
 ] as const;
 
 export const stateOptionsOf = (stateFilters: readonly string[]): Array<{ id: string; label: string }> => {

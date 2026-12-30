@@ -85,9 +85,10 @@ Multiple account/server pairs can be connected and switched.
   built-in preset, or an existing saved view), a **Clear** action when any
   filter is active (resets project to all,
   state to all, people to any, clears search and quick-filter highlights),
-  recent searches per account, searchable project and person pickers (grouped
-  as **Defined filters** first, then **Projects** / **People**) plus a compact
-  state select, search with issue-key autocomplete, read-only
+  recent searches per account, token-searching project and person pickers
+  (grouped as **Defined filters** first, then **Projects** / **People**; names
+  and usernames match in any word order) plus a compact state select, search
+  with issue-key autocomplete, read-only
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and
   label tags. Paste an issue key or Jira link into search to open it directly.
@@ -113,10 +114,11 @@ Multiple account/server pairs can be connected and switched.
   seen in loaded issues otherwise, then passes the selected project key as the
   native `containerId` list scope. The searchable person picker lists assignable
   users from Jira (`/edit/people`, scoped to the chosen project; falls back to
-  assignees seen in loaded issues), searches Jira on demand for usernames /
-  display names not in the first page, and filters by the chosen username
-  through an explicit `assignee = "username"` clause in the query, since the
-  native people option only supports any/me/created. The native board issue detail remains
+  assignees seen in loaded issues), matches multi-word names in any order and
+  by username (for example `lukas eis` finds `Eisenring Lukas`), searches Jira
+  on demand for people not in the first page, and filters by the chosen
+  username through an explicit `assignee = "username"` clause in the query,
+  since the native people option only supports any/me/created. The native board issue detail remains
   read-only for fields until upstream `items.update` lands (openchamber#7647).
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and

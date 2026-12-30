@@ -129,6 +129,8 @@ describe('Jira issue mentions', () => {
       .toBe('statusCategory != Done AND assignee is EMPTY AND reporter = "ada" AND status = "Open" AND issuetype = "Bug" AND priority = "High" AND labels = "auth" AND summary ~ "login" AND description ~ "flow" ORDER BY updated DESC');
     expect((await searchJql('jira:is:done,key:OPS-9')).jql)
       .toBe('statusCategory = Done AND key = "OPS-9" ORDER BY updated DESC');
+    expect((await searchJql('jira:is:inprogress,ee')).jql)
+      .toBe('statusCategory = "In Progress" AND text ~ "ee" ORDER BY updated DESC');
     expect((await searchJql('is:open,login')).jql)
       .toBe('statusCategory != Done AND text ~ "is:open" AND text ~ "login" ORDER BY updated DESC');
   });

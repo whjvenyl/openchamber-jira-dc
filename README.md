@@ -59,7 +59,7 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 
 **Pinned projects.** **Settings → Extensions → Jira Data Center → Pinned projects** accepts comma-separated project keys that always appear first in the board/picker group menu, even on sites with many projects.
 
-**Where tokens live.** The native tracker token stays in OpenChamber's tracker account store and is added by the host outbound proxy; the extension service only gets per-call handles for tracker reads. The editing token is stored as a secret extension setting and read only by the service. The panel never reads either token: reads go through `host.tracker`, and panel writes go through `/edit/*` on the service. See [`docs/features.md`](docs/features.md#tokens-and-access) for the service's origin, redirect, size and timeout guarantees.
+**Where tokens live.** The native tracker token stays in OpenChamber's tracker account store and is added by the host outbound proxy; the extension service only gets per-call handles for tracker reads. The editing token is stored as a secret extension setting and read only by the service. The panel never reads either token: reads go through `host.tracker`, panel writes go through `/edit/*` on the service, and composer `@` Jira issue search/resolve goes through the host-driven `/mentions/*` service routes. See [`docs/features.md`](docs/features.md#tokens-and-access) for the service's origin, redirect, size and timeout guarantees.
 
 ## Demo and screenshots
 

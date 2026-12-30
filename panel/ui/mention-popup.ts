@@ -37,15 +37,39 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
   listbox.setAttribute('role', 'listbox');
   popup.append(listbox);
 
+  let anchorObserver: MutationObserver | null = null;
+  const position = (): void => {
+    if (closed) return;
+    const rect = props.anchor.getBoundingClientRect();
+    const bounds = props.anchor.closest('.oc-panel, .board-detail')?.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+    const width = popup.offsetWidth || 280;
+    const height = popup.offsetHeight || 0;
+    const minLeft = bounds ? Math.max(8, bounds.left + 8) : 8;
+    const maxLeft = Math.max(minLeft, bounds ? bounds.right - width - 8 : viewportWidth - width - 8);
+    popup.style.left = `${Math.round(Math.max(minLeft, Math.min(rect.left, maxLeft)))}px`;
+    const minTop = bounds ? Math.max(8, bounds.top + 8) : 8;
+    const maxTop = Math.max(minTop, (bounds ? Math.min(bounds.bottom, viewportHeight) : viewportHeight) - height - 8);
+    const roomBelow = (bounds ? Math.min(bounds.bottom, viewportHeight) : viewportHeight) - rect.bottom - 8;
+    const roomAbove = rect.top - minTop;
+    let top = rect.bottom + 4;
+    if (height > roomBelow && roomAbove > roomBelow) top = rect.top - height - 4;
+    popup.style.top = `${Math.round(Math.max(minTop, Math.min(top, maxTop)))}px`;
+  };
+
   const close = (): void => {
     if (closed) return;
     closed = true;
+    anchorObserver?.disconnect();
+    anchorObserver = null;
     document.removeEventListener('pointerdown', onPointerDown, true);
-    window.removeEventListener('resize', close);
+    window.removeEventListener('resize', onResize);
     window.removeEventListener('scroll', onScroll, true);
     popup.remove();
     props.onClose();
   };
+  const onResize = (): void => position();
 
   const onPointerDown = (event: Event): void => {
     if (event.target instanceof Node && (popup.contains(event.target) || props.anchor.contains(event.target))) return;
@@ -100,27 +124,23 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
 
   document.body.append(popup);
   paint();
-  const rect = props.anchor.getBoundingClientRect();
-  const bounds = props.anchor.closest('.oc-panel')?.getBoundingClientRect();
-  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
-  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
-  const minLeft = bounds ? Math.max(8, bounds.left + 8) : 8;
-  const maxLeft = bounds ? bounds.right - popup.offsetWidth - 8 : viewportWidth - popup.offsetWidth - 8;
-  popup.style.left = `${Math.round(Math.max(minLeft, Math.min(rect.left, maxLeft)))}px`;
-  popup.style.top = `${Math.round(rect.bottom + 4)}px`;
-  const roomBelow = (bounds ? bounds.bottom : viewportHeight) - rect.bottom - 8;
-  if (popup.offsetHeight > roomBelow && rect.top - 8 > roomBelow) {
-    popup.style.top = `${Math.max(8, Math.round(rect.top - popup.offsetHeight - 4))}px`;
-  }
+  position();
   document.addEventListener('pointerdown', onPointerDown, true);
-  window.addEventListener('resize', close);
+  window.addEventListener('resize', onResize);
   window.addEventListener('scroll', onScroll, true);
+  const Observer = popup.ownerDocument.defaultView?.MutationObserver
+    ?? (typeof MutationObserver !== 'undefined' ? MutationObserver : undefined);
+  if (Observer) {
+    anchorObserver = new Observer(() => position());
+    anchorObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
 
   return {
     update: (nextOptions, nextActive) => {
       options = nextOptions;
       activeIndex = nextActive;
       paint();
+      position();
     },
     close,
     contains: (node) => node !== null && popup.contains(node),

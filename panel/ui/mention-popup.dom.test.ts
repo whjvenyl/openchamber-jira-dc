@@ -95,6 +95,36 @@ describe('comment mention popup', () => {
     textarea.remove();
   });
 
+  test('repositions when the anchor moves after opening', async () => {
+    const textarea = document.createElement('textarea');
+    document.body.append(textarea);
+    let top = 200;
+    Object.defineProperty(textarea, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 40, right: 120, top, bottom: top + 80, width: 80, height: 80, x: 40, y: top, toJSON: () => ({}) }),
+    });
+    const popup = openMentionPopup({
+      anchor: textarea,
+      options: [{ id: 'user:arivera', label: 'Rivera Alex' }],
+      activeIndex: 0,
+      onPick: () => {},
+      onClose: () => {},
+    });
+    const node = document.querySelector<HTMLElement>('.oc-mention-popup')!;
+    expect(Number.parseFloat(node.style.top)).toBe(284);
+    top = 520;
+    popup.update([{ id: 'user:arivera', label: 'Rivera Alex' }], 0);
+    expect(Number.parseFloat(node.style.top)).toBe(604);
+    top = 640;
+    const extra = document.createElement('div');
+    document.body.append(extra);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    expect(Number.parseFloat(node.style.top)).toBe(724);
+    extra.remove();
+    popup.close();
+    textarea.remove();
+  });
+
   test('updates options and active row in place', () => {
     const textarea = document.createElement('textarea');
     document.body.append(textarea);

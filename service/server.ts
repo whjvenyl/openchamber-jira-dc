@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { TRACKER_PROVIDER_PATH, type TrackerProviderResult } from '@openchamber/sdk';
 
-import { EDIT_PATHS } from '../src/shared/edit-contract.ts';
+import { EDIT_PATHS, EDIT_ROUTES } from '../src/shared/edit-contract.ts';
 import type { EditingHandler } from './editing.ts';
 import { OperationTimeoutError, withTimeout } from './timeout.ts';
 
@@ -10,6 +10,7 @@ import { OperationTimeoutError, withTimeout } from './timeout.ts';
 // tracker call to `/tracker` with the service bearer token.
 
 export const MAX_BODY = 512 * 1024;
+export const MAX_UPLOAD_BODY = 6_000_000;
 export const BODY_TIMEOUT_MS = 10_000;
 export const EDIT_ROUTE_TIMEOUT_MS = 19_000;
 export const TRACKER_ROUTE_TIMEOUT_MS = 29_000;
@@ -50,7 +51,7 @@ const requestFailure = (error: unknown): RequestFailure | null => {
   return null;
 };
 
-const readBody = (request: IncomingMessage, timeoutMs: number) =>
+const readBody = (request: IncomingMessage, timeoutMs: number, maxBytes = MAX_BODY) =>
   new Promise<string>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -69,7 +70,7 @@ const readBody = (request: IncomingMessage, timeoutMs: number) =>
     request.on('data', (chunk: Buffer) => {
       if (settled) return;
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > maxBytes) {
         chunks.length = 0;
         fail(Object.assign(new Error('The request is too large.'), { status: 413 }));
         request.resume();
@@ -139,7 +140,11 @@ export const createServiceServer = ({
     }
     if (request.method === 'POST' && editing && typeof request.url === 'string' && EDIT_PATHS.has(request.url)) {
       try {
-        const body = await readBody(request, bodyTimeoutMs);
+        const body = await readBody(
+          request,
+          bodyTimeoutMs,
+          request.url === EDIT_ROUTES.upload ? MAX_UPLOAD_BODY : MAX_BODY,
+        );
         const reply = await withTimeout(
           editing(request.url, body),
           editingTimeoutMs,

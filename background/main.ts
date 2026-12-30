@@ -11,7 +11,8 @@ import {
   type HostReadyContext,
   type ResolveRequest,
 } from '@openchamber/sdk';
-import { branchHintFor, detectKeys, summarizeForChat } from './helpers.ts';
+import { EDIT_ROUTES } from '../src/shared/edit-contract.ts';
+import { branchHintFor, createIssueSummary, detectKeys, summarizeForChat } from './helpers.ts';
 
 const host = connectHost();
 let ready: HostReadyContext | null = null;
@@ -62,9 +63,60 @@ const resolveIssue = async (args: string): Promise<AttachIssueRequest> => {
 const actionText = (item: GuestActionItem): string =>
   'text' in item && typeof item.text === 'string' ? item.text : '';
 
+const serviceCall = async <T,>(path: string, payload: unknown): Promise<T> => {
+  const response = await host.serviceRequest({ method: 'POST', path, body: JSON.stringify(payload) });
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(response.body) as unknown;
+  } catch {
+    throw new Error('The Jira service answered something invalid.');
+  }
+  if (response.status >= 200 && response.status < 300 && parsed && typeof parsed === 'object' && 'ok' in parsed && (parsed as { ok: unknown }).ok === true) {
+    return (parsed as unknown as { data: T }).data;
+  }
+  const message = parsed && typeof parsed === 'object' && 'error' in parsed
+    ? (parsed as { error?: { message?: unknown } }).error?.message
+    : null;
+  throw new Error(typeof message === 'string' && message !== '' ? message : `Jira edit failed (HTTP ${response.status}).`);
+};
+
 const runAction = async (item: GuestActionItem) => {
   const context = await readyPromise;
   const text = actionText(item);
+  if (item.action === 'create-jira-issue') {
+    const summary = createIssueSummary(actionText(item));
+    if (summary === '') throw new Error('Select text to use as the Jira issue summary.');
+    const listed = await host.tracker.list({ state: 'all', people: 'any', priority: 'all' });
+    if (!listed.connected) throw notConnected();
+    const anchor = listed.items[0];
+    if (!anchor) {
+      throw new Error('No visible Jira issue identifies the Jira server. Open the Jira panel and use New to create this issue.');
+    }
+    const meta = await serviceCall<{ projectKey: string | null; issueTypeId: string | null }>(EDIT_ROUTES.createMeta, {
+      issueUrl: anchor.url,
+      project: anchor.container?.key && /^[A-Z][A-Z0-9_]+$/.test(anchor.container.key) ? anchor.container.key : undefined,
+    });
+    if (!meta.projectKey || !meta.issueTypeId) throw new Error('Jira did not return a project and issue type for creating issues.');
+    const created = await serviceCall<{ identifier: string; key: string; url: string }>(EDIT_ROUTES.create, {
+      issueUrl: anchor.url,
+      project: meta.projectKey,
+      issueType: meta.issueTypeId,
+      fields: { summary },
+    });
+    await host.toast({ kind: 'success', message: `Created ${created.identifier}` });
+    try {
+      await host.attach({
+        providerId: anchor.provider,
+        id: created.identifier,
+        title: summary,
+        url: created.url,
+        kind: 'issue',
+      });
+    } catch {
+      // The issue exists even if attaching its chip is refused.
+    }
+    return;
+  }
   if (item.action === 'link-jira-issue' || item.action === 'link-jira-issues-in-message') {
     const keys = detectKeys(text).slice(0, 5);
     if (keys.length === 0) throw new Error('No Jira issue key found. Select an issue key like PROJ-123.');

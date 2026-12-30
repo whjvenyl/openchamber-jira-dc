@@ -14,6 +14,11 @@ export const EDIT_ROUTES = {
   containers: '/edit/containers',
   transitions: '/edit/transitions',
   transition: '/edit/transition',
+  createMeta: '/edit/create-meta',
+  create: '/edit/create',
+  filters: '/edit/filters',
+  upload: '/edit/upload',
+  links: '/edit/links',
 } as const;
 
 export type EditRoute = (typeof EDIT_ROUTES)[keyof typeof EDIT_ROUTES];
@@ -21,6 +26,42 @@ export type EditRoute = (typeof EDIT_ROUTES)[keyof typeof EDIT_ROUTES];
 export const EDIT_PATHS: ReadonlySet<string> = new Set(Object.values(EDIT_ROUTES));
 
 export type EditOption = { id: string; name: string };
+export type EditFieldKind = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'multiselect' | 'user';
+export type EditFieldDef = {
+  id: string;
+  name: string;
+  kind: EditFieldKind;
+  required: boolean;
+  value: string;
+  selected: string[];
+  options: EditOption[];
+};
+export type EditCustomField = EditFieldDef & { editable: boolean };
+export type EditCreateField = EditFieldDef;
+export type EditCreateMetaData = {
+  projects: EditProject[];
+  projectKey: string | null;
+  issueTypes: EditOption[];
+  issueTypeId: string | null;
+  fields: EditCreateField[];
+};
+export type EditCreateData = { identifier: string; key: string; url: string };
+export type EditFilter = { id: string; name: string; jql: string | null };
+export type EditFiltersData = { filters: EditFilter[] };
+export type EditIssueLink = {
+  id: string;
+  type: string;
+  relation: string;
+  direction: 'inward' | 'outward';
+  issue: {
+    identifier: string;
+    title: string;
+    url: string;
+    state: { name: string; category: string | null } | null;
+    priority: string | null;
+  };
+};
+export type EditLinksData = { identifier: string; links: EditIssueLink[] };
 export type EditProject = { key: string; name: string };
 export type EditPerson = { username: string; name: string };
 export type EditUser = { username: string; name: string };
@@ -57,6 +98,7 @@ export type EditMeta = {
     fixVersions: boolean;
     storyPoints: boolean;
   };
+  customFields: EditCustomField[];
 };
 export type EditAttachmentDownload = { id: string; mime: string; size: number; base64: string };
 export type EditAttachmentsData = { identifier: string; attachments: EditAttachment[] };
@@ -69,3 +111,4 @@ export type EditMeData = { user: EditUser };
 export type EditUpdateData = { identifier: string; updated: true };
 export type EditCommentData = { identifier: string; commentId: string };
 export type EditTransitionResult = { identifier: string; transitioned: true };
+export type EditUploadData = { identifier: string; attachment: EditAttachment };

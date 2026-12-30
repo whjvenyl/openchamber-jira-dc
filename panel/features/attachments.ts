@@ -4,12 +4,19 @@
 
 import type { GuestTrackerItem } from '@openchamber/sdk';
 
-import type { EditAttachment } from '../../src/shared/edit-contract.ts';
+import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
 import { el } from '../ui/dom.ts';
 import { formatBytes, isImageMime } from '../model/index.ts';
 
-type AttachmentViewHost = { openUrl: (url: string) => Promise<void> };
+type AttachmentViewHost = {
+  openUrl: (url: string) => Promise<void>;
+  toast?: (options: { kind: 'info' | 'success' | 'error'; message: string }) => Promise<void> | void;
+};
+
+type AttachmentControllerOptions = {
+  onUploaded?: (item: GuestTrackerItem, result: EditUploadData) => Promise<void> | void;
+};
 
 type CachedMeta = { attachments: EditAttachment[]; expiresAt: number };
 
@@ -17,6 +24,7 @@ const META_TTL_MS = 60_000;
 const MAX_BLOB_URLS = 40;
 const MAX_PREVIEW_BYTES = 4_000_000;
 const MAX_PREVIEW_IMAGES = 12;
+const MAX_UPLOAD_BYTES = 4_000_000;
 
 const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
   const binary = atob(value);
@@ -25,7 +33,23 @@ const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
   return bytes;
 };
 
-export const createAttachmentController = (api: PanelClient, host: AttachmentViewHost) => {
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const fileToBase64 = async (file: File): Promise<string> => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
+};
+
+export const createAttachmentController = (
+  api: PanelClient,
+  host: AttachmentViewHost,
+  options: AttachmentControllerOptions = {},
+) => {
   const metaCache = new Map<string, CachedMeta>();
   const objectUrls = new Map<string, string>();
   let lightboxCleanup: (() => void) | null = null;
@@ -151,6 +175,74 @@ export const createAttachmentController = (api: PanelClient, host: AttachmentVie
     }
   };
 
+  const uploadFile = async (item: GuestTrackerItem, file: File): Promise<EditUploadData> => {
+    if (!item.url) throw new Error('Open the issue before uploading an attachment.');
+    if (file.size > MAX_UPLOAD_BYTES) throw new Error('The file is too large to upload (maximum 4 MB).');
+    const base64 = await fileToBase64(file);
+    const result = await api.upload(item, {
+      filename: file.name || 'attachment',
+      mime: file.type || 'application/octet-stream',
+      base64,
+    });
+    invalidate(item.identifier);
+    return result;
+  };
+
+  const appendUploader = (item: GuestTrackerItem, body: HTMLElement, seq: number): void => {
+    const uploadWrap = el('div', 'oc-attachment-upload');
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.className = 'oc-hidden';
+    fileInput.setAttribute('data-attachment-input', 'true');
+    const addButton = el('button', 'oc-link-btn', 'Add attachment') as HTMLButtonElement;
+    addButton.type = 'button';
+    const status = el('span', 'oc-attachment-meta');
+    const errorLine = el('p', 'oc-inline-error oc-hidden');
+    addButton.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      void (async () => {
+        const files: File[] = [];
+        if (fileInput.files) {
+          for (let index = 0; index < fileInput.files.length; index += 1) {
+            const file = fileInput.files.item(index);
+            if (file) files.push(file);
+          }
+        }
+        if (files.length === 0) return;
+        addButton.disabled = true;
+        errorLine.classList.add('oc-hidden');
+        let lastResult: EditUploadData | null = null;
+        let uploaded = 0;
+        for (const file of files) {
+          status.textContent = `Uploading ${file.name}…`;
+          try {
+            lastResult = await uploadFile(item, file);
+            uploaded += 1;
+          } catch (error) {
+            errorLine.textContent = errorText(error);
+            errorLine.classList.remove('oc-hidden');
+            await Promise.resolve(host.toast?.({ kind: 'error', message: errorText(error) })).catch(() => {});
+          }
+        }
+        addButton.disabled = false;
+        fileInput.value = '';
+        if (uploaded > 0) {
+          status.textContent = '';
+          await Promise.resolve(host.toast?.({
+            kind: 'success',
+            message: uploaded === 1 ? `Uploaded ${files[0]?.name ?? 'attachment'}` : `Uploaded ${uploaded} attachments`,
+          })).catch(() => {});
+          if (lastResult && seq === generation) await options.onUploaded?.(item, lastResult);
+        } else {
+          status.textContent = '';
+        }
+      })();
+    });
+    uploadWrap.append(addButton, fileInput, status, errorLine);
+    body.append(uploadWrap);
+  };
+
   const load = async (
     item: GuestTrackerItem,
     section: HTMLElement,
@@ -171,10 +263,14 @@ export const createAttachmentController = (api: PanelClient, host: AttachmentVie
         metaCache.set(cacheKey, { attachments, expiresAt: Date.now() + META_TTL_MS });
       }
       if (seq !== generation || !section.isConnected) return;
-      if (attachments.length === 0) return;
       section.classList.remove('oc-hidden');
-      title.append(el('span', 'oc-section-count', String(attachments.length)));
-      paintRows(attachments, body, item, seq);
+      if (attachments.length > 0) {
+        title.append(el('span', 'oc-section-count', String(attachments.length)));
+        paintRows(attachments, body, item, seq);
+      } else {
+        body.append(el('p', 'oc-muted', 'No attachments.'));
+      }
+      appendUploader(item, body, seq);
     } catch {
       // Attachments need the editing token; leave the Markdown attachment links usable.
     }
@@ -208,6 +304,7 @@ export const createAttachmentController = (api: PanelClient, host: AttachmentVie
   return {
     begin,
     load,
+    uploadFile,
     closeLightbox,
     invalidate,
     dispose,

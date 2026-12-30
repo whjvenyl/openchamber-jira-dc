@@ -4,15 +4,16 @@ import { jiraFieldNames, parseSiteFieldIds, type SiteFieldIds } from '../jira/fi
 import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
 import type { EditProject } from '../../src/shared/edit-contract.ts';
 import { rememberCapped } from './cache.ts';
-import { FIELD_CACHE_TTL_MS, PROJECT_CACHE_TTL_MS, TOKEN_SETTING } from './constants.ts';
+import { FIELD_CACHE_TTL_MS, PROJECT_CACHE_TTL_MS, TOKENS_SETTING, TOKEN_SETTING } from './constants.ts';
 import { instanceFromIssueUrl, parseFailure, parseJson } from './parsing.ts';
-import { defaultBinaryRequester, defaultRequester } from './transport.ts';
-import { EditingError, type JiraBinaryRequester, type JiraJsonRequester } from './types.ts';
+import { defaultBinaryRequester, defaultRequester, defaultUploadRequester } from './transport.ts';
+import { EditingError, type JiraBinaryRequester, type JiraJsonRequester, type JiraUploadRequester } from './types.ts';
 
 export type JiraEditingOptions = {
   readSettings: () => Promise<Record<string, string>>;
   request?: JiraJsonRequester;
   binaryRequest?: JiraBinaryRequester;
+  uploadRequest?: JiraUploadRequester;
   /** Overall route deadline override; defaults to 18 seconds, under the host's 20 second limit. */
   timeoutMs?: number;
 };
@@ -20,8 +21,9 @@ export type JiraEditingOptions = {
 export type EditingContext = {
   readonly request: JiraJsonRequester;
   readonly binaryRequest: JiraBinaryRequester;
+  readonly uploadRequest: JiraUploadRequester;
   readonly runWithDeadline: <T>(timeoutMs: number, work: () => Promise<T>) => Promise<T>;
-  readToken: () => Promise<string>;
+  readToken: (server?: string) => Promise<string>;
   loadFieldCatalog: (server: string, token: string) => Promise<{ ids: SiteFieldIds; names: Map<string, string> }>;
   api: (
     server: string,
@@ -31,13 +33,45 @@ export type EditingContext = {
     options?: { query?: Record<string, string>; body?: unknown },
   ) => Promise<unknown>;
   parseTarget: (input: unknown) => { key: string; server: string };
+  parseServer: (input: unknown) => string;
   loadProjects: (server: string, token: string) => Promise<EditProject[]>;
+};
+
+const normalizeServer = (value: string): string => {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+const perServerToken = (raw: unknown, server: string): string => {
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > 100_000 || server === '') return '';
+  const wanted = normalizeServer(server);
+  if (wanted === '') return '';
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return '';
+    let checked = 0;
+    for (const [key, value] of Object.entries(parsed)) {
+      checked += 1;
+      if (checked > 100) break;
+      if (typeof value !== 'string' || value.trim() === '') continue;
+      if (normalizeServer(key) === wanted) return value.trim();
+    }
+  } catch {
+    // Ignore malformed per-server maps and fall back to the single token.
+  }
+  return '';
 };
 
 export const createEditingContext = ({
   readSettings,
   request: requestImpl = defaultRequester,
   binaryRequest: binaryImpl = defaultBinaryRequester,
+  uploadRequest: uploadImpl = defaultUploadRequester,
 }: JiraEditingOptions): EditingContext => {
   const deadlines = new AsyncLocalStorage<number>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
@@ -73,17 +107,30 @@ export const createEditingContext = ({
     );
   };
 
+  const uploadRequest: JiraUploadRequester = async (url, headers, body) => {
+    const remaining = remainingTimeout();
+    return uploadImpl(
+      url,
+      headers,
+      body,
+      remaining === undefined ? undefined : { timeoutMs: remaining },
+    );
+  };
+
   const runWithDeadline = <T>(timeoutMs: number, work: () => Promise<T>): Promise<T> =>
     deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
 
-  const readToken = async (): Promise<string> => {
+  const readToken = async (server = ''): Promise<string> => {
     let settings: Record<string, string> = {};
     try {
       settings = await readSettings();
     } catch {
       settings = {};
     }
-    const token = typeof settings[TOKEN_SETTING] === 'string' ? settings[TOKEN_SETTING].trim() : '';
+    const specific = perServerToken(settings[TOKENS_SETTING], server);
+    const token = specific !== ''
+      ? specific
+      : (typeof settings[TOKEN_SETTING] === 'string' ? settings[TOKEN_SETTING].trim() : '');
     if (token === '') {
       throw new EditingError(
         'Add a Jira personal access token under Settings → Extensions → Jira Data Center → Personal access token for editing to edit issues from the panel.',
@@ -154,12 +201,18 @@ export const createEditingContext = ({
     return parseJson(response.body);
   };
 
+  const parseServer = (input: unknown): string => {
+    if (!isRecord(input)) throw new EditingError('Invalid edit request.', 400, 'BAD_REQUEST');
+    const server = instanceFromIssueUrl(input.issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    return server;
+  };
+
   const parseTarget = (input: unknown): { key: string; server: string } => {
     if (!isRecord(input)) throw new EditingError('Invalid edit request.', 400, 'BAD_REQUEST');
     const key = normalizeIssueKey(input.identifier);
     if (!key) throw new EditingError('A valid Jira issue key is required.', 400, 'INVALID');
-    const server = instanceFromIssueUrl(input.issueUrl);
-    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const server = parseServer(input);
     return { key, server };
   };
 
@@ -192,11 +245,13 @@ export const createEditingContext = ({
   return {
     request,
     binaryRequest,
+    uploadRequest,
     runWithDeadline,
     readToken,
     loadFieldCatalog,
     api,
     parseTarget,
+    parseServer,
     loadProjects,
   };
 };

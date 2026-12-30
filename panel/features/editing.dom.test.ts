@@ -63,6 +63,7 @@ const meta = (overrides: Partial<EditMeta> = {}): EditMeta => ({
     summary: true, description: true, assignee: true, priority: true,
     labels: true, dueDate: false, components: true, fixVersions: true, storyPoints: true,
   },
+  customFields: [],
   ...overrides,
 });
 
@@ -203,5 +204,34 @@ describe('inline editing controller', () => {
     expect(updates).toEqual([{ assignee: 'pnovak' }]);
     expect(remembered).toEqual([{ username: 'pnovak', name: 'Nova Pat' }]);
     expect(updated).toEqual(['ORBIT-210']);
+  });
+
+  test('renders and saves a generic custom field from editmeta', async () => {
+    const { controller, detailScroll, updates, updated, toasts } = setup({
+      meta: meta({
+        customFields: [{
+          id: 'customfield_10010',
+          name: 'Customer tier',
+          kind: 'select',
+          required: false,
+          value: 'gold',
+          selected: [],
+          options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }],
+          editable: true,
+        }],
+      }),
+    });
+    await controller.openInlineEdit(item, 'custom:customfield_10010');
+    expect(controller.inlineEdit?.field).toBe('custom:customfield_10010');
+    const editor = controller.renderInlineFieldEditor('custom:customfield_10010', controller.inlineEdit!);
+    detailScroll.append(editor);
+    const select = editor.querySelector<HTMLSelectElement>('select')!;
+    expect(select.value).toBe('gold');
+    select.value = 'silver';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }) as unknown as Event);
+    await controller.saveInlineEdit();
+    expect(updates).toEqual([{ customFields: { customfield_10010: 'silver' } }]);
+    expect(updated).toEqual(['ORBIT-210']);
+    expect(toasts.at(-1)).toEqual({ kind: 'success', message: 'Updated customer tier' });
   });
 });

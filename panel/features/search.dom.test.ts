@@ -77,6 +77,15 @@ describe('search controller', () => {
     expect(controller.getQuery()).toBe('PROJ-2');
     expect(reloads).toBe(1);
 
+    controller.setValue('jql: project = ORBIT ORDER BY created DESC');
+    const rawApply = Array.from(parent.querySelectorAll<HTMLButtonElement>('.oc-jql-actions button'))
+      .find((button) => button.textContent?.includes('Apply'));
+    expect(rawApply!.disabled).toBe(false);
+    rawApply!.click();
+    expect(reloads).toBe(2);
+    expect(applied).toHaveLength(1);
+    expect(parent.querySelector('.oc-jql-text')?.textContent).toBe('project = ORBIT ORDER BY created DESC');
+
     controller.clear();
     expect(controller.getSearch()).toBe('');
     expect(controller.getQuery()).toBeNull();

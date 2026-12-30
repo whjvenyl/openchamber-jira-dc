@@ -32,6 +32,11 @@ export const branchHintFor = (item: Pick<GuestTrackerItem, 'identifier' | 'title
 
 const escapeMarkdown = (value: string): string => value.replace(/\\/g, '\\\\').replace(/[*_`~]/g, '\\$&');
 
+/** Turn selected chat text into one trimmed Jira summary line. */
+export const createIssueSummary = (text: string, max = 4_096): string =>
+  String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+
+
 const DESCRIPTIONS_MAX = 800_000;
 const COMMENT_MAX = 65_536;
 

@@ -31,6 +31,8 @@ import { createPanelClient } from './client/api.ts';
 import { createAttachmentController } from './features/attachments.ts';
 import { createCommentsController } from './features/comments.ts';
 import { createTransitionsController } from './features/transitions.ts';
+import { createLinksController } from './features/links.ts';
+import { createCreateController } from './features/create.ts';
 import { renderIssueDetail } from './features/detail.ts';
 import { createListController, LIST_KEYS } from './features/list.ts';
 import { createSearchController } from './features/search.ts';
@@ -48,9 +50,13 @@ const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('Missing #root');
 
 const api = createPanelClient(host);
-const attachments = createAttachmentController(api, host);
-
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
+const attachments = createAttachmentController(api, host, {
+  onUploaded: async (item) => {
+    previewCache.invalidate(item.identifier);
+    await selectItem(item.identifier);
+  },
+});
 
 let ready = false;
 let connected = false;
@@ -108,6 +114,34 @@ const filtersUi = createFiltersController({
     }
     void reload();
   },
+});
+
+const createUi = createCreateController({
+  api,
+  isConnected: () => connected,
+  getIssueUrl: () => selected?.url ?? items[0]?.url ?? knownIssueUrl,
+  getDefaultProject: () => {
+    const source = selected ?? items[0] ?? null;
+    const key = source?.container?.key ?? null;
+    return key && /^[A-Z][A-Z0-9_]+$/.test(key) ? key : null;
+  },
+  toast: (options) => host.toast(options),
+  onCreated: async (result) => {
+    previewCache.clear();
+    await read(false);
+    await selectItem(result.identifier);
+  },
+});
+mountButton(filtersUi.quickActions, {
+  label: 'New',
+  variant: 'ghost',
+  size: 'xs',
+  onClick: () => createUi.open(),
+});
+
+const links = createLinksController({
+  api,
+  onSelect: (identifier) => void selectItem(identifier),
 });
 
 const searchUi = createSearchController({
@@ -326,6 +360,7 @@ const paintDetail = (): void => {
     comments,
     transitions,
     attachments,
+    links,
     detailPane,
     listPane,
     detailScroll,
@@ -539,6 +574,7 @@ const openPalette = (): void => {
     currentFiltersActive: filtersUi.currentFiltersActive,
     currentViewIsAlreadySaved: filtersUi.currentViewIsAlreadySaved,
     refreshIssues,
+    openCreate: () => createUi.open(),
     applyPreset: (id) => void filtersUi.applyPreset(id),
     clearAllFilters: filtersUi.clearAllFilters,
     openSaveFilter: filtersUi.openSaveFilter,

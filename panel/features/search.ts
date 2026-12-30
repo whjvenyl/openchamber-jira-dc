@@ -31,7 +31,7 @@ export const createSearchController = (options: SearchControllerOptions) => {
   let recentTimer: ReturnType<typeof setTimeout> | null = null;
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
   let suggestSeq = 0;
-  let latestPreview: { jql: string; warning?: string } = { jql: '' };
+  let latestPreview: { jql: string; warning?: string; raw?: boolean } = { jql: '' };
 
   const searchWrap = el('div');
   const suggestBox = el('div', 'oc-suggest oc-hidden');
@@ -227,7 +227,8 @@ export const createSearchController = (options: SearchControllerOptions) => {
     disabled: true,
     onClick: () => {
       if (!options.isConnected() || !latestPreview.jql || latestPreview.warning) return;
-      options.onApplyJql(latestPreview.jql);
+      if (latestPreview.raw) options.onReload();
+      else options.onApplyJql(latestPreview.jql);
     },
   });
 

@@ -80,6 +80,7 @@ export const optionsOf = (value: unknown): EditOption[] => {
     if (!option || seen.has(option.id)) continue;
     seen.add(option.id);
     result.push(option);
+    if (result.length >= 500) break;
   }
   return result;
 };

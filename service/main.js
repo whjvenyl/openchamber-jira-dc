@@ -481,6 +481,14 @@ var extractExplicitAssignee = (query) => {
   return { conditions, rest };
 };
 var queryMentionsPriority = (query) => /\bpriority\b|\bp[1-5]\b/i.test(query);
+var rawJqlFromQuery = (query) => {
+  if (typeof query !== "string")
+    return null;
+  const trimmed = query.trim();
+  if (!/^jql:/i.test(trimmed))
+    return null;
+  return trimmed.slice(4).trim();
+};
 var parseNaturalJql = (query, priorityNames = []) => {
   const trimmed = query.trim();
   if (trimmed === "" || isIssueKey(trimmed))
@@ -686,6 +694,14 @@ var buildJql = (input, priorityNames) => {
     throw new Error(`unknown people filter "${String(input.people)}"`);
   if (input.priority !== "all" && !["none", "urgent", "high", "medium", "low"].includes(input.priority)) {
     throw new Error(`unknown priority filter "${String(input.priority)}"`);
+  }
+  const rawJql = rawJqlFromQuery(input.query ?? "");
+  if (rawJql !== null) {
+    if (rawJql === "")
+      throw new Error("Write JQL after jql: (for example jql: project = ORBIT).");
+    if (rawJql.length > 4000)
+      throw new Error("Raw JQL is too long (maximum 4000 characters).");
+    return { jql: rawJql, matchesNothing: false };
   }
   const conditions = [];
   if (input.savedFilter !== undefined && input.savedFilter !== null) {
@@ -2616,9 +2632,12 @@ var createItemHandlers = (ctx) => {
       const priority = typeof input.priority === "string" ? input.priority : "all";
       let containerId = null;
       let boardFilter = null;
+      let savedFilter = null;
       if (input.containerId !== null && input.containerId !== undefined) {
         const rawContainer = String(input.containerId).trim();
-        if (isBoardContainer(rawContainer)) {
+        if (/^filter-\d+$/.test(rawContainer)) {
+          savedFilter = rawContainer.slice("filter-".length);
+        } else if (isBoardContainer(rawContainer)) {
           const filterId = await agile.boardFilterId(call, boardIdOf(rawContainer));
           if (filterId === null) {
             throw new CallError("This Jira board has no filter this account can read. Choose one of its sprints, or its project, instead.", 400, { code: "INVALID" });
@@ -2632,7 +2651,6 @@ var createItemHandlers = (ctx) => {
             throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: "INVALID" });
         }
       }
-      let savedFilter = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
         const raw = typeof input.savedFilter === "string" ? input.savedFilter.trim() : "";
         if (!/^\d+$/.test(raw))
@@ -2649,7 +2667,8 @@ var createItemHandlers = (ctx) => {
           throw new CallError("Invalid pagination cursor.", 400, { code: "INVALID" });
       }
       const queryText = typeof input.query === "string" ? input.query : "";
-      const needsPriorities = priority !== "all" && priority !== "none" || queryMentionsPriority(queryText);
+      const rawJql = rawJqlFromQuery(queryText) !== null;
+      const needsPriorities = !rawJql && (priority !== "all" && priority !== "none" || queryMentionsPriority(queryText));
       const names = needsPriorities ? await priorityNames(call) : [];
       const filters = {
         state,
@@ -3059,12 +3078,18 @@ var EDIT_ROUTES = {
   attachment: "/edit/attachment",
   containers: "/edit/containers",
   transitions: "/edit/transitions",
-  transition: "/edit/transition"
+  transition: "/edit/transition",
+  createMeta: "/edit/create-meta",
+  create: "/edit/create",
+  filters: "/edit/filters",
+  upload: "/edit/upload",
+  links: "/edit/links"
 };
 var EDIT_PATHS = new Set(Object.values(EDIT_ROUTES));
 
 // service/server.ts
 var MAX_BODY = 512 * 1024;
+var MAX_UPLOAD_BODY = 6000000;
 var BODY_TIMEOUT_MS = 1e4;
 var EDIT_ROUTE_TIMEOUT_MS = 19000;
 var TRACKER_ROUTE_TIMEOUT_MS = 29000;
@@ -3095,7 +3120,7 @@ var requestFailure = (error) => {
     return { status, code: "BAD_REQUEST", message: "The request was cancelled or invalid." };
   return null;
 };
-var readBody = (request, timeoutMs) => new Promise((resolve, reject) => {
+var readBody = (request, timeoutMs, maxBytes = MAX_BODY) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
   let settled = false;
@@ -3116,7 +3141,7 @@ var readBody = (request, timeoutMs) => new Promise((resolve, reject) => {
     if (settled)
       return;
     size += chunk.length;
-    if (size > MAX_BODY) {
+    if (size > maxBytes) {
       chunks.length = 0;
       fail(Object.assign(new Error("The request is too large."), { status: 413 }));
       request.resume();
@@ -3182,7 +3207,7 @@ var createServiceServer = ({
     }
     if (request.method === "POST" && editing && typeof request.url === "string" && EDIT_PATHS.has(request.url)) {
       try {
-        const body = await readBody(request, bodyTimeoutMs);
+        const body = await readBody(request, bodyTimeoutMs, request.url === EDIT_ROUTES.upload ? MAX_UPLOAD_BODY : MAX_BODY);
         const reply = await withTimeout(editing(request.url, body), editingTimeoutMs, "The Jira edit handler did not answer in time.");
         answer(response, reply.status, reply.body);
       } catch (error) {
@@ -3211,20 +3236,24 @@ var createServiceServer = ({
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, Summarize Jira issue to chat adds the issue description and newest comments to the composer, and Start session from Jira issue creates a worktree/branch and session with the issue attached.
-- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes. The Jira rail panel provides segmented quick filters with your own saved views (Save view stores the current scope/state/people/search per account and renders it beside the built-in presets), recent searches, grouped token-searching scope (Defined filters, Projects, Boards, Active sprints) and person pickers (names and usernames match in any word order) plus a compact state filter, search that accepts a pasted issue key or Jira link, issue-key autocomplete, a natural-language JQL preview with Apply, rich issue rows (state glyph, assignee, age, priority, label tags), an issue preview with a clickable state pill opening available workflow transitions, metadata, rendered Markdown description and comments, sub-issues, attachment thumbnails with a lightbox for images and Open in Jira for all files, pencil editing (shown only for fields the issue editmeta allows) for title/description/priority/due date/story points inline and searchable pickers for assignee (Pinned Assigned to me / Unassigned, Recently used, then People), labels (with create), components and fix versions, a Leave a comment box with an @ mention picker and mention-chip draft preview that posts Jira [~username] mentions, rendered as mention chips in markdown bodies, keyboard navigation (Arrow/Home/End/Enter/Esc in the list and detail, / opens a command palette with actions and quick filters), and a pinned action bar (Start work, Link to chat, Summarize, branch-name copy, Open issue). Panel editing (including transitions, label suggestions, scope and people catalogs and attachment previews) needs a Personal access token for editing saved in Settings → Extensions → Jira Data Center; the native tracker surfaces remain read-only for fields.
-- Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
-- Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.
-- State changes use allowed workflow transitions. The panel lists per-issue transitions; the native picker lists all project statuses and refuses unreachable ones with allowed moves named. Required transition-screen fields stay in Jira.
-- A refused write marks the Jira account as needing attention on its card until a write succeeds or the account is reconnected.
-- The extension has no create-issue or attachment-upload API; attachment previews are read-only. Use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
-- Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you. Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
+- Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. The /jira command links an issue by key/search; selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
+- The tracker supports state filters, people filters, priorities, saved favourite filters, projects and Jira Software boards with active sprints as group scopes. The Jira rail panel has quick filters plus saved views (scope/state/people/search per account in host storage), recent searches, grouped token-searching scope (Defined filters including Jira favourite filters, Boards, Active sprints, Projects), person pickers, search by issue key/link with autocomplete, natural-language JQL preview with Apply, and raw JQL passthrough when search starts with jql: (for example jql: project = PROJ ORDER BY created DESC).
+- Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill opening available workflow transitions, metadata, Markdown descriptions/comments, sub-issues, issue links (blocks/relates/duplicates and others), attachments with image thumbnails/lightbox, upload up to 4 MB, and Open in Jira.
+- Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview and Jira [~username] wiki mentions; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. The action bar has Start work, Link to chat, Summarize, branch copy and Open issue.
+- Descriptions/comments show Markdown converted from Jira wiki markup; written comments convert back to wiki markup.
+- State changes use allowed workflow transitions. The panel lists per-issue transitions; the native picker lists project statuses and refuses unreachable moves naming allowed moves. Required transition-screen fields stay in Jira.
+- A refused write marks the Jira account as needing attention until a write succeeds or reconnect.
+- Panel writes (edit, custom fields, create, comments, transitions, upload, label/scope/filter/people catalogs, attachment previews, issue links, favourite filters) use a Personal access token for editing in Settings -> Extensions -> Jira Data Center. An optional editing-tokens JSON map keyed by Jira server URL overrides the single token per server. Native tracker surfaces remain read-only for fields.
+- The chat selection action Create Jira issue from selection creates an issue in the first project/issue type with the selected text as summary; required fields without defaults need Jira or the panel dialog. Native tracker service has no create/upload route; panel and chat writes use editing-token service routes.
+- Work Status shows session-linked Jira issues and assigned-open counts. Jira Cloud/ADF is unsupported; this extension uses REST API v2 (Data Center/Server only).`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
 };
 
 // service/editing/constants.ts
 var TOKEN_SETTING = "editing-token";
+var TOKENS_SETTING = "editing-tokens";
+var MAX_ATTACHMENT_UPLOAD_BYTES = 4000000;
 var FIELD_CACHE_TTL_MS = 5 * 60 * 1000;
 var PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
 var MAX_RESPONSE_BYTES = 8000000;
@@ -3260,98 +3289,6 @@ class EditingError extends Error {
     this.fields = fields;
   }
 }
-
-// service/editing/attachments.ts
-var createAttachmentHandlers = (ctx) => {
-  const { api, binaryRequest, parseTarget, readToken } = ctx;
-  const attachmentCache = new Map;
-  const loadAttachments = async (input) => {
-    const { key, server } = parseTarget(input);
-    const cacheKey = `${server}\x00${key}`;
-    const cached = attachmentCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now())
-      return { identifier: key, attachments: cached.attachments };
-    const token = await readToken();
-    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
-      query: { fields: "attachment" }
-    });
-    const fields = isRecord2(payload) && isRecord2(payload.fields) ? payload.fields : {};
-    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
-    const base = new URL(server.endsWith("/") ? server : `${server}/`);
-    const list = [];
-    for (const raw of rawList) {
-      if (!isRecord2(raw))
-        continue;
-      const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
-      const id = rawId?.trim() ?? "";
-      const filename = textOf(raw.filename)?.trim() ?? "";
-      const content = textOf(raw.content);
-      if (!/^\d+$/.test(id) || filename === "" || !content)
-        continue;
-      let url;
-      try {
-        url = new URL(content, base);
-      } catch {
-        continue;
-      }
-      if (url.protocol !== "https:" && url.protocol !== "http:" || url.origin !== base.origin)
-        continue;
-      const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
-      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
-      list.push({
-        id: truncate(id, 64),
-        filename: truncate(filename, 256),
-        mime: truncate(textOf(raw.mimeType)?.trim() || "application/octet-stream", 128),
-        size,
-        url: truncate(url.href, 2048)
-      });
-      if (list.length >= 100)
-        break;
-    }
-    rememberCapped(attachmentCache, cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
-    return { identifier: key, attachments: list };
-  };
-  const attachment = async (input) => {
-    parseTarget(input);
-    const rawId = isRecord2(input) ? input.attachmentId ?? input.id : null;
-    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
-    if (!/^\d+$/.test(id))
-      throw new EditingError("A valid attachment id is required.", 400, "INVALID");
-    const token = await readToken();
-    const listed = await loadAttachments(input);
-    const found = listed.attachments.find((entry) => entry.id === id);
-    if (!found)
-      throw new EditingError("That attachment is not on this issue.", 404, "NOT_FOUND");
-    if (found.size > MAX_ATTACHMENT_BYTES) {
-      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
-    }
-    const downloaded = await binaryRequest(found.url, {
-      accept: found.mime,
-      authorization: `Bearer ${token}`
-    });
-    if (downloaded.status === 401 || downloaded.status === 403) {
-      throw new EditingError("Jira refused the editing token while loading the attachment. Check the Personal access token for editing.", downloaded.status, "EDIT_AUTH_FAILED");
-    }
-    if (downloaded.status === 404)
-      throw new EditingError("The attachment is no longer available in Jira.", 404, "NOT_FOUND");
-    if (downloaded.status < 200 || downloaded.status >= 300) {
-      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, "JIRA_REJECTED");
-    }
-    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
-      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
-    }
-    return {
-      id,
-      mime: found.mime,
-      size: found.size || downloaded.body.length,
-      base64: downloaded.body.toString("base64")
-    };
-  };
-  return {
-    [EDIT_ROUTES.attachments]: loadAttachments,
-    [EDIT_ROUTES.attachment]: attachment
-  };
-};
 
 // service/editing/parsing.ts
 var instanceFromIssueUrl = (issueUrl) => {
@@ -3432,6 +3369,8 @@ var optionsOf = (value) => {
       continue;
     seen.add(option.id);
     result.push(option);
+    if (result.length >= 500)
+      break;
   }
   return result;
 };
@@ -3464,6 +3403,188 @@ var parseLabels = (value) => {
   return labels;
 };
 
+// service/editing/attachments.ts
+var createAttachmentHandlers = (ctx) => {
+  const { api, binaryRequest, uploadRequest, parseTarget, readToken } = ctx;
+  const attachmentCache = new Map;
+  const loadAttachments = async (input) => {
+    const { key, server } = parseTarget(input);
+    const cacheKey = `${server}\x00${key}`;
+    const cached = attachmentCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return { identifier: key, attachments: cached.attachments };
+    const token = await readToken(server);
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      query: { fields: "attachment" }
+    });
+    const fields = isRecord2(payload) && isRecord2(payload.fields) ? payload.fields : {};
+    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
+    const base = new URL(server.endsWith("/") ? server : `${server}/`);
+    const list = [];
+    for (const raw of rawList) {
+      if (!isRecord2(raw))
+        continue;
+      const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+      const id = rawId?.trim() ?? "";
+      const filename = textOf(raw.filename)?.trim() ?? "";
+      const content = textOf(raw.content);
+      if (!/^\d+$/.test(id) || filename === "" || !content)
+        continue;
+      let url;
+      try {
+        url = new URL(content, base);
+      } catch {
+        continue;
+      }
+      if (url.protocol !== "https:" && url.protocol !== "http:" || url.origin !== base.origin)
+        continue;
+      const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
+      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
+      list.push({
+        id: truncate(id, 64),
+        filename: truncate(filename, 256),
+        mime: truncate(textOf(raw.mimeType)?.trim() || "application/octet-stream", 128),
+        size,
+        url: truncate(url.href, 2048)
+      });
+      if (list.length >= 100)
+        break;
+    }
+    rememberCapped(attachmentCache, cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
+    return { identifier: key, attachments: list };
+  };
+  const attachment = async (input) => {
+    const { server } = parseTarget(input);
+    const rawId = isRecord2(input) ? input.attachmentId ?? input.id : null;
+    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
+    if (!/^\d+$/.test(id))
+      throw new EditingError("A valid attachment id is required.", 400, "INVALID");
+    const token = await readToken(server);
+    const listed = await loadAttachments(input);
+    const found = listed.attachments.find((entry) => entry.id === id);
+    if (!found)
+      throw new EditingError("That attachment is not on this issue.", 404, "NOT_FOUND");
+    if (found.size > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    const downloaded = await binaryRequest(found.url, {
+      accept: found.mime,
+      authorization: `Bearer ${token}`
+    });
+    if (downloaded.status === 401 || downloaded.status === 403) {
+      throw new EditingError("Jira refused the editing token while loading the attachment. Check the Personal access token for editing.", downloaded.status, "EDIT_AUTH_FAILED");
+    }
+    if (downloaded.status === 404)
+      throw new EditingError("The attachment is no longer available in Jira.", 404, "NOT_FOUND");
+    if (downloaded.status < 200 || downloaded.status >= 300) {
+      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, "JIRA_REJECTED");
+    }
+    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    return {
+      id,
+      mime: found.mime,
+      size: found.size || downloaded.body.length,
+      base64: downloaded.body.toString("base64")
+    };
+  };
+  const upload = async (input) => {
+    if (!isRecord2(input))
+      throw new EditingError("Invalid attachment upload request.", 400, "BAD_REQUEST");
+    const { key, server } = parseTarget(input);
+    const token = await readToken(server);
+    const rawName = typeof input.filename === "string" ? input.filename.trim() : "";
+    const filename = truncate(rawName.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim(), 255);
+    if (filename === "")
+      throw new EditingError("Choose a file to upload.", 400, "INVALID");
+    const rawMime = typeof input.mime === "string" ? input.mime.trim() : "";
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(rawMime) ? truncate(rawMime, 128) : "application/octet-stream";
+    const rawBase64 = typeof input.base64 === "string" ? input.base64.trim() : "";
+    const maxBase64 = Math.ceil(MAX_ATTACHMENT_UPLOAD_BYTES * 4 / 3) + 8;
+    if (rawBase64 === "")
+      throw new EditingError("The file is empty.", 400, "INVALID");
+    if (rawBase64.length > maxBase64) {
+      throw new EditingError("The file is too large to upload (maximum 4 MB).", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    if (rawBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(rawBase64)) {
+      throw new EditingError("The file data is not valid base64.", 400, "INVALID");
+    }
+    const bytes = Buffer.from(rawBase64, "base64");
+    if (bytes.length === 0)
+      throw new EditingError("The file is empty.", 400, "INVALID");
+    if (bytes.length > MAX_ATTACHMENT_UPLOAD_BYTES) {
+      throw new EditingError("The file is too large to upload (maximum 4 MB).", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    const boundary = `----OpenChamber${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+    const safeName = filename.replace(/["\\\r\n]/g, "_");
+    const head = `--${boundary}\r
+Content-Disposition: form-data; name="file"; filename="${safeName}"\r
+Content-Type: ${mime}\r
+\r
+`;
+    const tail = `\r
+--${boundary}--\r
+`;
+    const body = Buffer.concat([Buffer.from(head, "utf8"), bytes, Buffer.from(tail, "utf8")]);
+    const base = server.replace(/\/+$/, "");
+    const response = await uploadRequest(`${base}/rest/api/2/issue/${encodeURIComponent(key)}/attachments`, {
+      accept: "application/json",
+      authorization: `Bearer ${token}`,
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+      "x-atlassian-token": "no-check"
+    }, body);
+    if (response.status === 401 || response.status === 403) {
+      const failure = parseFailure(response.body);
+      const detail = failure.message.trim() === "" ? "" : ` ${failure.message.trim()}`;
+      throw new EditingError(`Jira refused the editing token while uploading the attachment (${response.status}). Check the Personal access token for editing.${detail}`, response.status, "EDIT_AUTH_FAILED");
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const failure = parseFailure(response.body);
+      const detail = failure.message.trim() === "" ? "" : `: ${failure.message.trim()}`;
+      throw new EditingError(`Jira answered ${response.status} while uploading the attachment${detail}`, response.status, "JIRA_REJECTED");
+    }
+    const payload = parseJson(response.body);
+    const raw = Array.isArray(payload) ? payload.find(isRecord2) : null;
+    const rawId = raw && (typeof raw.id === "number" ? String(raw.id) : textOf(raw.id));
+    const id = rawId?.trim() ?? "";
+    if (!raw || !/^\d+$/.test(id)) {
+      throw new EditingError("Jira uploaded the file but answered no attachment id.", 502, "JIRA_MALFORMED");
+    }
+    const returnedName = textOf(raw.filename)?.trim() || filename;
+    const returnedMime = textOf(raw.mimeType)?.trim() || mime;
+    const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
+    const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : bytes.length;
+    const content = textOf(raw.content);
+    let url = `${base}/secure/attachment/${encodeURIComponent(id)}/${encodeURIComponent(returnedName)}`;
+    if (content) {
+      try {
+        const resolved = new URL(content, `${base}/`);
+        const baseUrl = new URL(`${base}/`);
+        if ((resolved.protocol === "https:" || resolved.protocol === "http:") && resolved.origin === baseUrl.origin) {
+          url = truncate(resolved.href, 2048);
+        }
+      } catch {}
+    }
+    attachmentCache.delete(`${server}\x00${key}`);
+    return {
+      identifier: key,
+      attachment: {
+        id: truncate(id, 64),
+        filename: truncate(returnedName, 256),
+        mime: truncate(returnedMime, 128),
+        size,
+        url
+      }
+    };
+  };
+  return {
+    [EDIT_ROUTES.attachments]: loadAttachments,
+    [EDIT_ROUTES.attachment]: attachment,
+    [EDIT_ROUTES.upload]: upload
+  };
+};
+
 // service/editing/catalog.ts
 var createCatalogHandlers = (ctx) => {
   const { api, readToken, loadProjects } = ctx;
@@ -3475,7 +3596,7 @@ var createCatalogHandlers = (ctx) => {
     const server = instanceFromIssueUrl(issueUrl);
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const token = await readToken();
+    const token = await readToken(server);
     return { projects: await loadProjects(server, token) };
   };
   const people = async (input) => {
@@ -3489,7 +3610,7 @@ var createCatalogHandlers = (ctx) => {
     const cached = peopleCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now())
       return { people: cached.people };
-    const token = await readToken();
+    const token = await readToken(server);
     const limit = query === "" ? 100 : 25;
     const maxResults = String(limit);
     const attempts = [];
@@ -3564,7 +3685,7 @@ var createCatalogHandlers = (ctx) => {
     const cached = labelCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now())
       return { labels: cached.labels };
-    const token = await readToken();
+    const token = await readToken(server);
     const attempts = [];
     if (key) {
       try {
@@ -3636,7 +3757,7 @@ var createCatalogHandlers = (ctx) => {
     const cached = meCache.get(server);
     if (cached && cached.expiresAt > Date.now())
       return { user: cached.user };
-    const token = await readToken();
+    const token = await readToken(server);
     const payload = await api(server, token, "GET", "/rest/api/2/myself");
     if (!isRecord2(payload))
       throw new EditingError("Jira answered an invalid user record.", 502, "JIRA_MALFORMED");
@@ -3661,7 +3782,7 @@ var createCommentHandlers = (ctx) => {
   const { api, parseTarget, readToken } = ctx;
   const comment = async (input) => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
+    const token = await readToken(server);
     const markdown = isRecord2(input) && typeof input.body === "string" ? input.body.trim() : "";
     if (markdown === "")
       throw new EditingError("A comment cannot be empty.", 400, "INVALID");
@@ -3689,7 +3810,7 @@ var createContainerHandlers = (ctx) => {
     const cached = containerCache.get(server);
     if (cached && cached.expiresAt > Date.now())
       return { containers: cached.containers };
-    const token = await readToken();
+    const token = await readToken(server);
     const projectList = await loadProjects(server, token);
     const result = projectList.slice(0, 400).map((project) => ({
       id: project.key,
@@ -3794,6 +3915,476 @@ var createContainerHandlers = (ctx) => {
   return { [EDIT_ROUTES.containers]: containers };
 };
 
+// service/editing/fields-schema.ts
+var customType = (raw) => {
+  if (!isRecord2(raw) || !isRecord2(raw.schema))
+    return "";
+  return typeof raw.schema.custom === "string" ? raw.schema.custom.toLowerCase() : "";
+};
+var mapFieldKind = (raw) => {
+  if (!isRecord2(raw))
+    return "text";
+  const schema = isRecord2(raw.schema) ? raw.schema : {};
+  const type = typeof schema.type === "string" ? schema.type.toLowerCase() : "";
+  const custom = customType(raw);
+  const items = isRecord2(schema.items) && typeof schema.items.type === "string" ? schema.items.type.toLowerCase() : "";
+  const itemsCustom = isRecord2(schema.items) ? customType({ schema: schema.items }) : "";
+  if (custom.includes("textarea"))
+    return "textarea";
+  if (custom.includes("multiselect") || custom.includes("multicheckboxes"))
+    return "multiselect";
+  if (custom.includes("select") || custom.includes("radiobuttons"))
+    return "select";
+  if (custom.includes("userpicker"))
+    return "user";
+  if (type === "array") {
+    if (items === "option" || items === "component" || items === "version" || items === "user" || itemsCustom !== "") {
+      return items === "string" || items === "number" ? "text" : "multiselect";
+    }
+    return "multiselect";
+  }
+  if (type === "option" || type === "priority")
+    return "select";
+  if (type === "number")
+    return "number";
+  if (type === "date" || type === "datetime")
+    return "date";
+  if (type === "user")
+    return "user";
+  if (type === "string")
+    return custom.includes("textfield") ? "text" : "text";
+  return "text";
+};
+var fieldDefinitionOf = (raw, id, fallbackName) => {
+  const name = (isRecord2(raw) ? textOf(raw.name) : null) ?? fallbackName ?? id;
+  const required = isRecord2(raw) && raw.required === true;
+  const options = optionsOf(isRecord2(raw) ? raw.allowedValues : undefined);
+  return { name: truncate(name, 256), kind: mapFieldKind(raw), required, options };
+};
+var valueOfRecord = (raw) => {
+  if (typeof raw === "string")
+    return raw;
+  if (typeof raw === "number" && Number.isFinite(raw))
+    return String(raw);
+  if (isRecord2(raw)) {
+    return textOf(raw.id) ?? textOf(raw.name) ?? textOf(raw.key) ?? textOf(raw.displayName) ?? textOf(raw.value) ?? "";
+  }
+  return "";
+};
+var optionIdFor = (options, rawId, rawName) => {
+  const direct = options.find((option) => option.id === rawId);
+  if (direct)
+    return direct.id;
+  if (rawName) {
+    const byName = options.find((option) => option.name.toLowerCase() === rawName.toLowerCase());
+    if (byName)
+      return byName.id;
+  }
+  return rawId;
+};
+var fieldValueOf = (definition, raw) => {
+  if (raw === null || raw === undefined)
+    return { value: "", selected: [] };
+  if (definition.kind === "multiselect") {
+    const entries = Array.isArray(raw) ? raw : [raw];
+    const selected = [];
+    for (const entry of entries) {
+      const id = valueOfRecord(entry).trim();
+      if (id === "")
+        continue;
+      const name = isRecord2(entry) ? textOf(entry.name) ?? undefined : undefined;
+      const resolved = optionIdFor(definition.options, id, name);
+      if (!selected.includes(resolved))
+        selected.push(resolved);
+      if (selected.length >= 100)
+        break;
+    }
+    return { value: truncate(selected.join(", "), 4000), selected };
+  }
+  if (definition.kind === "select") {
+    const name = isRecord2(raw) ? textOf(raw.name) ?? undefined : undefined;
+    const id = valueOfRecord(raw).trim();
+    return { value: id === "" ? "" : truncate(optionIdFor(definition.options, id, name), 128), selected: [] };
+  }
+  if (definition.kind === "user") {
+    return { value: truncate(valueOfRecord(raw).trim(), 128), selected: [] };
+  }
+  if (definition.kind === "date") {
+    const value = valueOfRecord(raw).trim();
+    return { value: value.length >= 10 ? value.slice(0, 10) : value, selected: [] };
+  }
+  return { value: truncate(valueOfRecord(raw), 32767), selected: [] };
+};
+var serializeFieldValue = (definition, raw) => {
+  const missing = () => {
+    throw new EditingError(`${definition.name} is required.`, 400, "INVALID");
+  };
+  const empty = raw === null || raw === undefined || typeof raw === "string" && raw.trim() === "";
+  if (definition.kind === "multiselect") {
+    const values = Array.isArray(raw) ? raw.filter((entry) => typeof entry === "string" && entry.trim() !== "") : typeof raw === "string" && raw.trim() !== "" ? [raw.trim()] : [];
+    if (values.length === 0 && definition.required)
+      missing();
+    return values.map((id) => ({ id: truncate(id.trim(), 128) }));
+  }
+  if (empty) {
+    if (definition.required)
+      missing();
+    return null;
+  }
+  if (definition.kind === "select") {
+    const id = typeof raw === "number" ? String(raw) : String(raw).trim();
+    if (id === "")
+      missing();
+    return { id: truncate(id, 128) };
+  }
+  if (definition.kind === "user") {
+    const username = String(raw).trim();
+    if (username === "")
+      missing();
+    return { name: truncate(username, 128) };
+  }
+  if (definition.kind === "number") {
+    const value = typeof raw === "number" ? raw : Number(String(raw).trim());
+    if (!Number.isFinite(value))
+      throw new EditingError(`${definition.name} must be a number.`, 400, "INVALID");
+    return value;
+  }
+  if (definition.kind === "date") {
+    const value = String(raw).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new EditingError(`${definition.name} must be a date in YYYY-MM-DD format.`, 400, "INVALID");
+    }
+    return value;
+  }
+  const text = String(raw).trim();
+  if (text === "")
+    missing();
+  return truncate(text, 32767);
+};
+
+// service/editing/create.ts
+var CORE_FIELD_ORDER = ["summary", "description", "priority", "assignee", "reporter", "labels", "duedate", "components", "fixVersions"];
+var EXCLUDED_FIELDS = new Set(["project", "issuetype", "attachment", "comment", "worklog"]);
+var parseCreateTypes = (payload, projectKey) => {
+  if (!isRecord2(payload) || !Array.isArray(payload.projects)) {
+    throw new EditingError("Jira answered an invalid create metadata response.", 502, "JIRA_MALFORMED");
+  }
+  const project = payload.projects.filter(isRecord2).find((entry) => {
+    const key = textOf(entry.key);
+    return key !== null && key.toUpperCase() === projectKey;
+  }) ?? payload.projects.filter(isRecord2)[0];
+  const rawTypes = isRecord2(project) && Array.isArray(project.issuetypes) ? project.issuetypes : null;
+  if (!rawTypes)
+    throw new EditingError("Jira answered no issue types for this project.", 502, "JIRA_MALFORMED");
+  const types = [];
+  for (const raw of rawTypes) {
+    if (!isRecord2(raw))
+      continue;
+    const id = raw.id === undefined || raw.id === null ? "" : String(raw.id).trim();
+    const name = textOf(raw.name)?.trim() ?? "";
+    if (id === "" || name === "")
+      continue;
+    types.push({ id, name, fields: isRecord2(raw.fields) ? raw.fields : {} });
+    if (types.length >= 100)
+      break;
+  }
+  if (types.length === 0)
+    throw new EditingError("Jira answered no issue types for this project.", 502, "JIRA_MALFORMED");
+  return types;
+};
+var pickType = (types, requested) => {
+  const raw = requested.trim();
+  if (raw === "")
+    return types[0] ?? null;
+  return types.find((type) => type.id === raw) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? null;
+};
+var createFieldName = (id, raw, names) => {
+  const direct = isRecord2(raw) ? textOf(raw.name) : null;
+  if (direct)
+    return direct;
+  const fallback = names.get(id) ?? id;
+  return id === "summary" ? "Summary" : id === "description" ? "Description" : id === "duedate" ? "Due date" : fallback;
+};
+var createCreateHandlers = (ctx) => {
+  const { api, parseServer, readToken, loadFieldCatalog, loadProjects } = ctx;
+  const loadTypes = async (server, token, projectKey) => {
+    const payload = await api(server, token, "GET", "/rest/api/2/issue/createmeta", {
+      query: { projectKeys: projectKey, expand: "projects.issuetypes.fields" }
+    });
+    return parseCreateTypes(payload, projectKey);
+  };
+  const createMeta = async (input) => {
+    const server = parseServer(input);
+    const token = await readToken(server);
+    const [projects, catalog] = await Promise.all([
+      loadProjects(server, token),
+      loadFieldCatalog(server, token)
+    ]);
+    if (projects.length === 0)
+      throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
+    const requestedProject = isRecord2(input) && typeof input.project === "string" ? normalizeProjectKey(input.project) : null;
+    const project = requestedProject ? projects.find((entry) => entry.key === requestedProject) ?? null : projects[0] ?? null;
+    if (!project)
+      throw new EditingError("That Jira project is not available to this editing token.", 400, "INVALID");
+    const types = await loadTypes(server, token, project.key);
+    const requestedType = isRecord2(input) && typeof input.issueType === "string" ? input.issueType : "";
+    const selectedType = pickType(types, requestedType);
+    if (!selectedType)
+      throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+    const fields = [];
+    const rawFields = selectedType.fields;
+    for (const [id, raw] of Object.entries(rawFields)) {
+      if (EXCLUDED_FIELDS.has(id) || id === "project" || id === "issuetype")
+        continue;
+      const isRequired = isRecord2(raw) && raw.required === true;
+      const isCore = CORE_FIELD_ORDER.includes(id);
+      const isCustom = isCustomFieldId(id);
+      if (!isRequired && !isCore && !isCustom)
+        continue;
+      const definition = fieldDefinitionOf(raw, id, catalog.names.get(id));
+      const value = fieldValueOf(definition, isRecord2(raw) ? raw.defaultValue : undefined);
+      fields.push({
+        id,
+        name: createFieldName(id, raw, catalog.names),
+        kind: definition.kind,
+        required: definition.required,
+        value: value.value,
+        selected: value.selected,
+        options: definition.options
+      });
+    }
+    if (!fields.some((field) => field.id === "summary")) {
+      fields.unshift({ id: "summary", name: "Summary", kind: "text", required: true, value: "", selected: [], options: [] });
+    }
+    const rank = (field) => {
+      if (field.id === "summary")
+        return -2;
+      if (field.required)
+        return -1;
+      const index = CORE_FIELD_ORDER.indexOf(field.id);
+      return index >= 0 ? index : 100;
+    };
+    fields.sort((left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    if (fields.length > 80)
+      fields.length = 80;
+    const issueTypes = types.map((type) => ({ id: type.id, name: type.name }));
+    return {
+      projects: projects.map((entry) => ({ key: entry.key, name: entry.name })),
+      projectKey: project.key,
+      issueTypes,
+      issueTypeId: selectedType.id,
+      fields
+    };
+  };
+  const create = async (input) => {
+    if (!isRecord2(input))
+      throw new EditingError("Invalid create request.", 400, "BAD_REQUEST");
+    const server = parseServer(input);
+    const token = await readToken(server);
+    const projectKey = normalizeProjectKey(input.project);
+    if (!projectKey)
+      throw new EditingError("Choose a Jira project.", 400, "INVALID");
+    const issueTypeId = typeof input.issueType === "string" ? input.issueType.trim() : "";
+    if (issueTypeId === "")
+      throw new EditingError("Choose an issue type.", 400, "INVALID");
+    const rawFields = isRecord2(input.fields) ? input.fields : {};
+    const [types, catalog] = await Promise.all([
+      loadTypes(server, token, projectKey),
+      loadFieldCatalog(server, token)
+    ]);
+    const selectedType = pickType(types, issueTypeId);
+    if (!selectedType)
+      throw new EditingError("That Jira issue type is not available in this project.", 400, "INVALID");
+    const typeFields = selectedType.fields;
+    const payload = {
+      project: { key: projectKey },
+      issuetype: { id: selectedType.id }
+    };
+    const names = new Map(catalog.names);
+    for (const [id, raw] of Object.entries(typeFields)) {
+      if (!isCustomFieldId(id))
+        continue;
+      const name = isRecord2(raw) ? textOf(raw.name) : null;
+      if (name)
+        names.set(id, name);
+    }
+    for (const [id, rawValue] of Object.entries(rawFields)) {
+      if (id === "project" || id === "issuetype")
+        continue;
+      const rawDef = typeFields[id];
+      if (!rawDef) {
+        if (id === "summary") {
+          const summary = typeof rawValue === "string" ? rawValue.trim() : "";
+          if (summary === "")
+            throw new EditingError("Summary is required.", 400, "INVALID");
+          payload.summary = truncate(summary, 4096);
+          continue;
+        }
+        throw new EditingError(`Field ${id} is not on the create screen for this issue type.`, 400, "INVALID");
+      }
+      const definition = fieldDefinitionOf(rawDef, id, catalog.names.get(id));
+      const label = createFieldName(id, rawDef, catalog.names);
+      if (id === "summary") {
+        const summary = typeof rawValue === "string" ? rawValue.trim() : "";
+        if (summary === "")
+          throw new EditingError("Summary is required.", 400, "INVALID");
+        payload.summary = truncate(summary, 4096);
+      } else if (id === "description") {
+        const markdown = typeof rawValue === "string" ? rawValue.trim() : "";
+        payload.description = markdown === "" ? null : markdownToWiki(markdown);
+      } else if (id === "labels") {
+        payload.labels = parseLabels(rawValue);
+      } else if (id === "components" || id === "fixVersions") {
+        const ids = Array.isArray(rawValue) ? rawValue.filter((value) => typeof value === "string" && value.trim() !== "") : [];
+        payload[id] = ids.map((value) => ({ id: truncate(value.trim(), 128) }));
+      } else {
+        try {
+          payload[id] = serializeFieldValue(definition, rawValue);
+        } catch (error) {
+          if (error instanceof EditingError && error.code === "INVALID" && error.message.startsWith(label))
+            throw error;
+          if (error instanceof EditingError)
+            throw new EditingError(`${label}: ${error.message}`, error.status, error.code);
+          throw error;
+        }
+      }
+    }
+    for (const [id, rawDef] of Object.entries(typeFields)) {
+      if (EXCLUDED_FIELDS.has(id) || id === "project" || id === "issuetype")
+        continue;
+      if (!isRecord2(rawDef) || rawDef.required !== true)
+        continue;
+      if (isRecord2(rawDef) && rawDef.hasDefaultValue === true)
+        continue;
+      const present = id in rawFields && (() => {
+        const value = rawFields[id];
+        if (Array.isArray(value))
+          return value.length > 0;
+        return value !== null && value !== undefined && String(value).trim() !== "";
+      })();
+      if (present)
+        continue;
+      if (id === "summary")
+        throw new EditingError("Summary is required.", 400, "INVALID");
+      throw new EditingError(`${createFieldName(id, rawDef, catalog.names)} is required.`, 400, "INVALID");
+    }
+    try {
+      const created = await api(server, token, "POST", "/rest/api/2/issue", { body: { fields: payload } });
+      const key = isRecord2(created) ? textOf(created.key) : null;
+      if (!key)
+        throw new EditingError("Jira created the issue but answered no key.", 502, "JIRA_MALFORMED");
+      const normalizedKey = key.trim().toUpperCase();
+      const base = server.replace(/\/+$/, "");
+      return { identifier: normalizedKey, key: normalizedKey, url: `${base}/browse/${encodeURIComponent(normalizedKey)}` };
+    } catch (error) {
+      if (error instanceof EditingError && error.code === "JIRA_REJECTED") {
+        const detail = error.message.replace(/^Jira answered \d+: /, "");
+        const customIds = [...error.fields].filter(isCustomFieldId);
+        const explained = customIds.length > 0 && names.size > 0 ? explainFieldErrors(detail, customIds, names) : detail;
+        throw new EditingError(`Jira rejected the new issue: ${explained}`, error.status, error.code);
+      }
+      throw error;
+    }
+  };
+  return {
+    [EDIT_ROUTES.createMeta]: createMeta,
+    [EDIT_ROUTES.create]: create
+  };
+};
+
+// service/editing/filters.ts
+var createFilterHandlers = (ctx) => {
+  const { api, readToken, parseServer } = ctx;
+  const filters = async (input) => {
+    const server = parseServer(input);
+    const token = await readToken(server);
+    let payload;
+    try {
+      payload = await api(server, token, "GET", "/rest/api/2/filter/favourite");
+    } catch (error) {
+      if (!(error instanceof EditingError) || error.status !== 404)
+        throw error;
+      payload = await api(server, token, "GET", "/rest/api/2/filter/my");
+    }
+    const values = Array.isArray(payload) ? payload : isRecord2(payload) && Array.isArray(payload.values) ? payload.values : [];
+    const list = [];
+    const seen = new Set;
+    for (const value of values.filter(isRecord2)) {
+      const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+      const name = textOf(value.name)?.trim() ?? "";
+      const id = rawId?.trim() ?? "";
+      if (!/^\d+$/.test(id) || name === "" || seen.has(id))
+        continue;
+      seen.add(id);
+      const jql = textOf(value.jql)?.trim() ?? null;
+      list.push({ id: truncate(id, 64), name: truncate(name, 256), jql: jql ? truncate(jql, 4000) : null });
+      if (list.length >= 100)
+        break;
+    }
+    list.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    return { filters: list };
+  };
+  return { [EDIT_ROUTES.filters]: filters };
+};
+
+// service/editing/links.ts
+var createLinkHandlers = (ctx) => {
+  const { api, readToken, parseTarget } = ctx;
+  const links = async (input) => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken(server);
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      query: { fields: "issuelinks" }
+    });
+    const fields = isRecord2(payload) && isRecord2(payload.fields) ? payload.fields : {};
+    const rawLinks = Array.isArray(fields.issuelinks) ? fields.issuelinks : [];
+    const base = server.replace(/\/+$/, "");
+    const list = [];
+    for (const raw of rawLinks) {
+      if (!isRecord2(raw))
+        continue;
+      const rawId = raw.id === undefined || raw.id === null ? "" : String(raw.id).trim();
+      if (rawId === "")
+        continue;
+      const type = isRecord2(raw.type) ? raw.type : {};
+      const typeName = textOf(type.name)?.trim() ?? "Link";
+      const inward = isRecord2(raw.inwardIssue) ? raw.inwardIssue : null;
+      const outward = isRecord2(raw.outwardIssue) ? raw.outwardIssue : null;
+      const linked = outward ?? inward;
+      const direction = outward ? "outward" : "inward";
+      if (!linked)
+        continue;
+      const issueKey = normalizeIssueKey(linked.key);
+      if (!issueKey)
+        continue;
+      const linkedFields = isRecord2(linked.fields) ? linked.fields : {};
+      const stateRaw = isRecord2(linkedFields.status) ? linkedFields.status : null;
+      const stateName = stateRaw ? textOf(stateRaw.name) : null;
+      const state = stateName ? { name: truncate(stateName, 256), category: stateRaw ? mapStatusCategory(stateRaw.statusCategory) : null } : null;
+      const title = textOf(linkedFields.summary)?.trim() ?? issueKey;
+      const priorityName = isRecord2(linkedFields.priority) ? textOf(linkedFields.priority.name) : null;
+      const relation = textOf(direction === "outward" ? type.outward : type.inward)?.trim() ?? (direction === "outward" ? typeName : `is ${typeName.toLowerCase()} by`);
+      list.push({
+        id: truncate(rawId, 64),
+        type: truncate(typeName, 128),
+        relation: truncate(relation, 256),
+        direction,
+        issue: {
+          identifier: issueKey,
+          title: truncate(title, 1024),
+          url: `${base}/browse/${encodeURIComponent(issueKey)}`,
+          state,
+          priority: priorityName ? truncate(priorityName, 128) : null
+        }
+      });
+      if (list.length >= 100)
+        break;
+    }
+    return { identifier: key, links: list };
+  };
+  return { [EDIT_ROUTES.links]: links };
+};
+
 // service/editing/context.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -3814,6 +4405,20 @@ var mapTransportError = (error, context) => {
 var timeoutOf = (options) => {
   const value = options?.timeoutMs ?? REQUEST_TIMEOUT_MS2;
   return Math.max(1, Math.min(REQUEST_TIMEOUT_MS2, value));
+};
+var defaultUploadRequester = async (rawUrl, headers, body, options) => {
+  try {
+    const response = await requestHttp(rawUrl, {
+      method: "POST",
+      headers,
+      body,
+      timeoutMs: timeoutOf(options),
+      maxBytes: MAX_RESPONSE_BYTES
+    });
+    return { status: response.status, body: response.body.toString("utf8") };
+  } catch (error) {
+    throw mapTransportError(error, "json");
+  }
 };
 var defaultRequester2 = async (method, rawUrl, headers, body, options) => {
   try {
@@ -3845,10 +4450,44 @@ var defaultBinaryRequester = async (rawUrl, headers, options) => {
 };
 
 // service/editing/context.ts
+var normalizeServer = (value) => {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      return "";
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`.toLowerCase();
+  } catch {
+    return "";
+  }
+};
+var perServerToken = (raw, server) => {
+  if (typeof raw !== "string" || raw.trim() === "" || raw.length > 1e5 || server === "")
+    return "";
+  const wanted = normalizeServer(server);
+  if (wanted === "")
+    return "";
+  try {
+    const parsed = JSON.parse(raw);
+    if (!isRecord2(parsed))
+      return "";
+    let checked = 0;
+    for (const [key, value] of Object.entries(parsed)) {
+      checked += 1;
+      if (checked > 100)
+        break;
+      if (typeof value !== "string" || value.trim() === "")
+        continue;
+      if (normalizeServer(key) === wanted)
+        return value.trim();
+    }
+  } catch {}
+  return "";
+};
 var createEditingContext = ({
   readSettings,
   request: requestImpl = defaultRequester2,
-  binaryRequest: binaryImpl = defaultBinaryRequester
+  binaryRequest: binaryImpl = defaultBinaryRequester,
+  uploadRequest: uploadImpl = defaultUploadRequester
 }) => {
   const deadlines = new AsyncLocalStorage;
   const fieldCache = new Map;
@@ -3871,15 +4510,20 @@ var createEditingContext = ({
     const remaining = remainingTimeout();
     return binaryImpl(url, headers, remaining === undefined ? undefined : { timeoutMs: remaining });
   };
+  const uploadRequest = async (url, headers, body) => {
+    const remaining = remainingTimeout();
+    return uploadImpl(url, headers, body, remaining === undefined ? undefined : { timeoutMs: remaining });
+  };
   const runWithDeadline = (timeoutMs, work) => deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
-  const readToken = async () => {
+  const readToken = async (server = "") => {
     let settings = {};
     try {
       settings = await readSettings();
     } catch {
       settings = {};
     }
-    const token = typeof settings[TOKEN_SETTING] === "string" ? settings[TOKEN_SETTING].trim() : "";
+    const specific = perServerToken(settings[TOKENS_SETTING], server);
+    const token = specific !== "" ? specific : typeof settings[TOKEN_SETTING] === "string" ? settings[TOKEN_SETTING].trim() : "";
     if (token === "") {
       throw new EditingError("Add a Jira personal access token under Settings → Extensions → Jira Data Center → Personal access token for editing to edit issues from the panel.", 400, "EDIT_TOKEN_MISSING");
     }
@@ -3932,15 +4576,21 @@ var createEditingContext = ({
     }
     return parseJson(response.body);
   };
+  const parseServer = (input) => {
+    if (!isRecord2(input))
+      throw new EditingError("Invalid edit request.", 400, "BAD_REQUEST");
+    const server = instanceFromIssueUrl(input.issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    return server;
+  };
   const parseTarget = (input) => {
     if (!isRecord2(input))
       throw new EditingError("Invalid edit request.", 400, "BAD_REQUEST");
     const key = normalizeIssueKey(input.identifier);
     if (!key)
       throw new EditingError("A valid Jira issue key is required.", 400, "INVALID");
-    const server = instanceFromIssueUrl(input.issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const server = parseServer(input);
     return { key, server };
   };
   const loadProjects = async (server, token) => {
@@ -3972,11 +4622,13 @@ var createEditingContext = ({
   return {
     request,
     binaryRequest,
+    uploadRequest,
     runWithDeadline,
     readToken,
     loadFieldCatalog,
     api,
     parseTarget,
+    parseServer,
     loadProjects
   };
 };
@@ -3986,8 +4638,13 @@ var createIssueFieldHandlers = (ctx) => {
   const { api, parseTarget, readToken, loadFieldCatalog } = ctx;
   const meta = async (input) => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
-    const catalog = await loadFieldCatalog(server, token);
+    const token = await readToken(server);
+    const [catalog, editmetaRaw] = await Promise.all([
+      loadFieldCatalog(server, token),
+      api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`)
+    ]);
+    const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
+    const customIds = Object.keys(editFields).filter(isCustomFieldId).filter((id) => id !== catalog.ids.storyPoints && id !== catalog.ids.sprint && id !== catalog.ids.epicLink && id !== catalog.ids.epicName).slice(0, 80);
     const fields = [
       "summary",
       "description",
@@ -3998,13 +4655,10 @@ var createIssueFieldHandlers = (ctx) => {
       "components",
       "fixVersions",
       "project",
-      ...catalog.ids.storyPoints ? [catalog.ids.storyPoints] : []
+      ...catalog.ids.storyPoints ? [catalog.ids.storyPoints] : [],
+      ...customIds
     ].join(",");
-    const [editmetaRaw, issueRaw] = await Promise.all([
-      api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`),
-      api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, { query: { fields } })
-    ]);
-    const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
+    const issueRaw = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, { query: { fields } });
     const issueFields = isRecord2(issueRaw) && isRecord2(issueRaw.fields) ? issueRaw.fields : {};
     const projectKey = (isRecord2(issueFields.project) ? normalizeProjectKey(issueFields.project.key) : null) ?? normalizeProjectKey(key.split("-")[0] ?? "");
     const isEditable = (field) => isRecord2(editFields[field]);
@@ -4047,7 +4701,23 @@ var createIssueFieldHandlers = (ctx) => {
       fixVersions: isEditable("fixVersions"),
       storyPoints: storyPointsEditable
     };
-    if (!Object.values(editable).some(Boolean)) {
+    const customFields = [];
+    for (const id of customIds) {
+      const raw = editFields[id];
+      const definition = fieldDefinitionOf(raw, id, catalog.names.get(id));
+      const value = fieldValueOf(definition, issueFields[id]);
+      customFields.push({
+        id,
+        name: definition.name,
+        kind: definition.kind,
+        required: definition.required,
+        value: value.value,
+        selected: value.selected,
+        options: definition.options,
+        editable: isRecord2(raw)
+      });
+    }
+    if (!Object.values(editable).some(Boolean) && !customFields.some((field) => field.editable)) {
       throw new EditingError(`Jira does not allow this account to edit issue ${key}.`, 403, "NO_EDIT_PERMISSION");
     }
     const assigneeRaw = isRecord2(issueFields.assignee) ? issueFields.assignee : null;
@@ -4068,15 +4738,18 @@ var createIssueFieldHandlers = (ctx) => {
       components: { selected: idsOf(issueFields.components), options: componentOptions },
       fixVersions: { selected: idsOf(issueFields.fixVersions), options: versionOptions },
       storyPoints: storyPointsEditable ? { label: catalog.names.get(storyPointsField) ?? "Story points", value: storyValue } : null,
-      editable
+      editable,
+      customFields
     };
   };
   const update = async (input) => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
+    const token = await readToken(server);
     const fields = isRecord2(input) && isRecord2(input.fields) ? input.fields : null;
-    if (!fields)
+    const customFields = isRecord2(input) && isRecord2(input.customFields) ? input.customFields : {};
+    if (!fields && Object.keys(customFields).length === 0) {
       throw new EditingError("The edit payload is missing fields.", 400, "BAD_REQUEST");
+    }
     const [editmetaRaw, catalog] = await Promise.all([
       api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`),
       loadFieldCatalog(server, token)
@@ -4084,85 +4757,104 @@ var createIssueFieldHandlers = (ctx) => {
     const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
     const isEditable = (field) => isRecord2(editFields[field]);
     const payload = {};
-    if ("summary" in fields) {
-      if (!isEditable("summary"))
-        throw new EditingError("Summary is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const summary = typeof fields.summary === "string" ? fields.summary.trim() : "";
-      if (summary === "")
-        throw new EditingError("Summary cannot be empty.", 400, "INVALID");
-      payload.summary = truncate(summary, 4096);
-    }
-    if ("description" in fields) {
-      if (!isEditable("description"))
-        throw new EditingError("Description is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const description = typeof fields.description === "string" ? fields.description.trim() : "";
-      payload.description = description === "" ? null : markdownToWiki(description);
-    }
-    if ("assignee" in fields) {
-      if (!isEditable("assignee"))
-        throw new EditingError("Assignee is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const assignee = typeof fields.assignee === "string" ? fields.assignee.trim() : "";
-      payload.assignee = assignee === "" ? null : { name: assignee };
-    }
-    if ("priority" in fields) {
-      if (!isEditable("priority"))
-        throw new EditingError("Priority is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const priority = typeof fields.priority === "string" ? fields.priority.trim() : "";
-      if (priority === "")
-        throw new EditingError("Choose a priority.", 400, "INVALID");
-      payload.priority = { id: priority };
-    }
-    if ("labels" in fields) {
-      if (!isEditable("labels"))
-        throw new EditingError("Labels are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      payload.labels = parseLabels(fields.labels);
-    }
-    if ("dueDate" in fields) {
-      if (!isEditable("duedate"))
-        throw new EditingError("Due date is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const dueDate = typeof fields.dueDate === "string" ? fields.dueDate.trim() : "";
-      if (dueDate !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-        throw new EditingError("Due date must be YYYY-MM-DD.", 400, "INVALID");
+    if (fields) {
+      if ("summary" in fields) {
+        if (!isEditable("summary"))
+          throw new EditingError("Summary is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const summary = typeof fields.summary === "string" ? fields.summary.trim() : "";
+        if (summary === "")
+          throw new EditingError("Summary cannot be empty.", 400, "INVALID");
+        payload.summary = truncate(summary, 4096);
       }
-      payload.duedate = dueDate === "" ? null : dueDate;
-    }
-    if ("components" in fields) {
-      if (!isEditable("components"))
-        throw new EditingError("Components are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const ids = Array.isArray(fields.components) ? fields.components.filter((value) => typeof value === "string" && value.trim() !== "") : [];
-      payload.components = ids.map((id) => ({ id }));
-    }
-    if ("fixVersions" in fields) {
-      if (!isEditable("fixVersions"))
-        throw new EditingError("Fix versions are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
-      const ids = Array.isArray(fields.fixVersions) ? fields.fixVersions.filter((value) => typeof value === "string" && value.trim() !== "") : [];
-      payload.fixVersions = ids.map((id) => ({ id }));
-    }
-    if ("storyPoints" in fields) {
-      const storyPointsField = catalog.ids.storyPoints;
-      if (!storyPointsField || !isEditable(storyPointsField)) {
-        throw new EditingError("Story points are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+      if ("description" in fields) {
+        if (!isEditable("description"))
+          throw new EditingError("Description is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const description = typeof fields.description === "string" ? fields.description.trim() : "";
+        payload.description = description === "" ? null : markdownToWiki(description);
       }
-      const raw = fields.storyPoints;
-      if (raw === null || raw === "" || typeof raw === "string" && raw.trim() === "") {
-        payload[storyPointsField] = null;
-      } else {
-        const value = typeof raw === "number" ? raw : Number(String(raw).trim());
-        if (!Number.isFinite(value))
-          throw new EditingError("Story points must be a number.", 400, "INVALID");
-        payload[storyPointsField] = value;
+      if ("assignee" in fields) {
+        if (!isEditable("assignee"))
+          throw new EditingError("Assignee is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const assignee = typeof fields.assignee === "string" ? fields.assignee.trim() : "";
+        payload.assignee = assignee === "" ? null : { name: assignee };
       }
+      if ("priority" in fields) {
+        if (!isEditable("priority"))
+          throw new EditingError("Priority is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const priority = typeof fields.priority === "string" ? fields.priority.trim() : "";
+        if (priority === "")
+          throw new EditingError("Choose a priority.", 400, "INVALID");
+        payload.priority = { id: priority };
+      }
+      if ("labels" in fields) {
+        if (!isEditable("labels"))
+          throw new EditingError("Labels are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        payload.labels = parseLabels(fields.labels);
+      }
+      if ("dueDate" in fields) {
+        if (!isEditable("duedate"))
+          throw new EditingError("Due date is not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const dueDate = typeof fields.dueDate === "string" ? fields.dueDate.trim() : "";
+        if (dueDate !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+          throw new EditingError("Due date must be YYYY-MM-DD.", 400, "INVALID");
+        }
+        payload.duedate = dueDate === "" ? null : dueDate;
+      }
+      if ("components" in fields) {
+        if (!isEditable("components"))
+          throw new EditingError("Components are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const ids = Array.isArray(fields.components) ? fields.components.filter((value) => typeof value === "string" && value.trim() !== "") : [];
+        payload.components = ids.map((id) => ({ id }));
+      }
+      if ("fixVersions" in fields) {
+        if (!isEditable("fixVersions"))
+          throw new EditingError("Fix versions are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        const ids = Array.isArray(fields.fixVersions) ? fields.fixVersions.filter((value) => typeof value === "string" && value.trim() !== "") : [];
+        payload.fixVersions = ids.map((id) => ({ id }));
+      }
+      if ("storyPoints" in fields) {
+        const storyPointsField = catalog.ids.storyPoints;
+        if (!storyPointsField || !isEditable(storyPointsField)) {
+          throw new EditingError("Story points are not editable for this issue.", 400, "FIELD_NOT_EDITABLE");
+        }
+        const raw = fields.storyPoints;
+        if (raw === null || raw === "" || typeof raw === "string" && raw.trim() === "") {
+          payload[storyPointsField] = null;
+        } else {
+          const value = typeof raw === "number" ? raw : Number(String(raw).trim());
+          if (!Number.isFinite(value))
+            throw new EditingError("Story points must be a number.", 400, "INVALID");
+          payload[storyPointsField] = value;
+        }
+      }
+    }
+    for (const [id, raw] of Object.entries(customFields)) {
+      if (!isCustomFieldId(id))
+        throw new EditingError("Only Jira custom fields can be sent as custom fields.", 400, "INVALID");
+      const definition = fieldDefinitionOf(editFields[id], id, catalog.names.get(id));
+      if (!isEditable(id)) {
+        throw new EditingError(`${definition.name} is not editable for this issue.`, 400, "FIELD_NOT_EDITABLE");
+      }
+      payload[id] = serializeFieldValue(definition, raw);
     }
     if (Object.keys(payload).length === 0)
       throw new EditingError("No editable fields were sent.", 400, "INVALID");
+    const knownNames = new Map(catalog.names);
+    for (const [id, raw] of Object.entries(editFields)) {
+      if (!isCustomFieldId(id))
+        continue;
+      const name = isRecord2(raw) ? textOf(raw.name) : null;
+      if (name && !knownNames.has(id))
+        knownNames.set(id, name);
+    }
     try {
       await api(server, token, "PUT", `/rest/api/2/issue/${encodeURIComponent(key)}`, { body: { fields: payload } });
     } catch (error) {
       if (error instanceof EditingError && error.code === "JIRA_REJECTED") {
         const detail = error.message.replace(/^Jira answered \d+: /, "");
         const customIds = [...error.fields].filter(isCustomFieldId);
-        if (customIds.length > 0 && catalog.names.size > 0) {
-          const explained = explainFieldErrors(detail, customIds, catalog.names);
+        if (customIds.length > 0 && knownNames.size > 0) {
+          const explained = explainFieldErrors(detail, customIds, knownNames);
           throw new EditingError(`Jira rejected the edit: ${explained}`, error.status, error.code);
         }
         throw new EditingError(`Jira rejected the edit: ${detail}`, error.status, error.code);
@@ -4182,7 +4874,7 @@ var createWorkflowHandlers = (ctx) => {
   const { api, parseTarget, readToken, loadFieldCatalog } = ctx;
   const transitions = async (input) => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
+    const token = await readToken(server);
     const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
       query: { expand: "transitions.fields" }
     });
@@ -4218,7 +4910,7 @@ var createWorkflowHandlers = (ctx) => {
     const transitionId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
     if (!/^\d+$/.test(transitionId))
       throw new EditingError("A valid transition id is required.", 400, "INVALID");
-    const token = await readToken();
+    const token = await readToken(server);
     const catalog = await loadFieldCatalog(server, token);
     try {
       await api(server, token, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
@@ -4260,7 +4952,10 @@ var createJiraEditing = (options) => {
     ...createCatalogHandlers(ctx),
     ...createAttachmentHandlers(ctx),
     ...createContainerHandlers(ctx),
-    ...createWorkflowHandlers(ctx)
+    ...createWorkflowHandlers(ctx),
+    ...createCreateHandlers(ctx),
+    ...createFilterHandlers(ctx),
+    ...createLinkHandlers(ctx)
   };
   return {
     handle: async (path, rawBody) => {

@@ -104,4 +104,38 @@ describe('attachment controller caching', () => {
       URL.revokeObjectURL = originalRevoke;
     }
   });
+
+  test('uploads a file as base64, invalidates cached metadata and calls onUploaded from the UI contract', async () => {
+    let metaCalls = 0;
+    const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
+    const api = {
+      attachments: async () => {
+        metaCalls += 1;
+        return { identifier: 'PROJ-1', attachments: [attachment] };
+      },
+      attachment: async () => ({ id: '9', mime: 'image/png', size: 3, base64: 'AQID' }),
+      upload: async (_item: GuestTrackerItem, input: { filename: string; mime: string; base64: string }) => {
+        uploads.push(input);
+        return {
+          identifier: 'PROJ-1',
+          attachment: { id: '501', filename: input.filename, mime: input.mime, size: 5, url: 'https://jira.example.com/jira/secure/attachment/501/notes.txt' },
+        };
+      },
+    } as unknown as PanelClient;
+    const controller = createAttachmentController(api, { openUrl: async () => {} });
+    const first = mount();
+    await controller.load(item, first.section, first.title, first.body, controller.begin());
+    await flush();
+    expect(metaCalls).toBe(1);
+    const file = new window.File(['hello'], 'notes.txt', { type: 'text/plain' }) as unknown as File;
+    const result = await controller.uploadFile(item, file);
+    expect(uploads).toEqual([{ filename: 'notes.txt', mime: 'text/plain', base64: 'aGVsbG8=' }]);
+    expect(result.attachment.filename).toBe('notes.txt');
+    const second = mount();
+    await controller.load(item, second.section, second.title, second.body, controller.begin());
+    await flush();
+    expect(metaCalls).toBe(2);
+    expect(second.body.querySelector('.oc-attachment-upload')?.textContent).toContain('Add attachment');
+    controller.dispose();
+  });
 });

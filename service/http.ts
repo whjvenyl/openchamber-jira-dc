@@ -87,7 +87,7 @@ export type HttpRequester = (
 export type HttpRequestOptions = {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Buffer;
   timeoutMs?: number;
   maxBytes?: number;
   /** Test seam; production always uses the protocol-specific Node request. */

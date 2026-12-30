@@ -26,8 +26,10 @@ service/
   editing/               editing-token capabilities
     index.ts             handler map + response envelope
     context.ts           token/API/catalog cache context
-    transport.ts         default JSON/binary requesters
+    transport.ts         default JSON/binary/upload requesters
+    fields-schema.ts     Jira editmeta/createmeta field parsing and serialization
     meta.ts comments.ts workflow.ts catalog.ts containers.ts attachments.ts
+    create.ts filters.ts links.ts
   provider/              native tracker capabilities
     index.ts             provider router + health notes
     context.ts           caches, item loading, project/agile queries
@@ -42,7 +44,7 @@ panel/
     api.ts               typed serviceRequest adapter
   features/              feature controllers with narrow ports
     filters.ts search.ts list.ts detail.ts editing.ts comments.ts
-    attachments.ts transitions.ts palette.ts commands.ts
+    attachments.ts transitions.ts links.ts create.ts palette.ts commands.ts
 ```
 
 `background/` and `status/` are small guest surfaces and stay flat. The
@@ -67,7 +69,7 @@ These are enforced by `scripts/architecture.test.ts`:
    primitives and receive adapters from the composition root.
 4. **One request adapter.** Only `panel/client/api.ts` calls
    `serviceRequest`; only `service/editing/constants.ts` names the
-   `editing-token` secret setting.
+   `editing-token`/`editing-tokens` secret settings.
 5. **Jira domain isolation.** `service/jira/*` never depends on editing,
    provider, server, or process entry modules.
 6. **Capability isolation.** `service/editing/*` and `service/provider/*`

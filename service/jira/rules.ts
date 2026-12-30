@@ -7,6 +7,7 @@ import {
   normalizeProjectKey,
   parseNaturalJql,
   priorityFilterNames,
+  rawJqlFromQuery,
 } from '../../src/shared/jql.ts';
 
 export {
@@ -21,6 +22,7 @@ export {
   parseNaturalJql,
   priorityFilterNames,
   queryMentionsPriority,
+  rawJqlFromQuery,
 } from '../../src/shared/jql.ts';
 export type { NaturalJql } from '../../src/shared/jql.ts';
 
@@ -125,6 +127,12 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
   if (!['any', 'me', 'created'].includes(input.people)) throw new Error(`unknown people filter "${String(input.people)}"`);
   if (input.priority !== 'all' && !['none', 'urgent', 'high', 'medium', 'low'].includes(input.priority)) {
     throw new Error(`unknown priority filter "${String(input.priority)}"`);
+  }
+  const rawJql = rawJqlFromQuery(input.query ?? '');
+  if (rawJql !== null) {
+    if (rawJql === '') throw new Error('Write JQL after jql: (for example jql: project = ORBIT).');
+    if (rawJql.length > 4_000) throw new Error('Raw JQL is too long (maximum 4000 characters).');
+    return { jql: rawJql, matchesNothing: false };
   }
   const conditions: string[] = [];
   if (input.savedFilter !== undefined && input.savedFilter !== null) {

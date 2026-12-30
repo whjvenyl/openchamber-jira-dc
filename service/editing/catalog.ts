@@ -23,7 +23,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
     const issueUrl = isRecord(input) ? input.issueUrl : null;
     const server = instanceFromIssueUrl(issueUrl);
     if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
-    const token = await readToken();
+    const token = await readToken(server);
     return { projects: await loadProjects(server, token) };
   };
 
@@ -36,7 +36,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
     const cacheKey = `${server}\0${projectKey ?? '*'}\0${query.toLowerCase()}`;
     const cached = peopleCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return { people: cached.people };
-    const token = await readToken();
+    const token = await readToken(server);
     const limit = query === '' ? 100 : 25;
     const maxResults = String(limit);
     const attempts: Array<{ path: string; query: Record<string, string> }> = [];
@@ -111,7 +111,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
     const cacheKey = `${server}\0${query.toLowerCase()}`;
     const cached = labelCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return { labels: cached.labels };
-    const token = await readToken();
+    const token = await readToken(server);
     const attempts: Array<{ path: string; query?: Record<string, string> }> = [];
     if (key) {
       try {
@@ -193,7 +193,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
     if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
     const cached = meCache.get(server);
     if (cached && cached.expiresAt > Date.now()) return { user: cached.user };
-    const token = await readToken();
+    const token = await readToken(server);
     const payload = await api(server, token, 'GET', '/rest/api/2/myself');
     if (!isRecord(payload)) throw new EditingError('Jira answered an invalid user record.', 502, 'JIRA_MALFORMED');
     const username = (textOf(payload.name) ?? textOf(payload.key) ?? textOf(payload.accountId) ?? '').trim();

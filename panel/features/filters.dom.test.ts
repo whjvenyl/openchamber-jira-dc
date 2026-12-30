@@ -89,4 +89,63 @@ describe('filters controller', () => {
     expect(controller.listRequest(null)).toEqual({ state: 'all', people: 'any' });
     parent.remove();
   });
+
+  test('loads favourite filters into Scope and passes raw JQL straight through', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const api = {
+      people: async () => ({ people: [] }),
+      containers: async () => ({
+        containers: [
+          { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+          { id: 'board-11', name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', name: 'Orbit Platform' } },
+        ],
+      }),
+      filters: async () => ({
+        filters: [
+          { id: '10001', name: 'My open filter', jql: 'assignee = currentUser()' },
+          { id: '10002', name: 'Team filter', jql: null },
+        ],
+      }),
+    } as unknown as PanelClient;
+    let search = '';
+    let reloads = 0;
+    const controller = createFiltersController({
+      parent,
+      api,
+      storage: storage(),
+      isConnected: () => true,
+      getAccountName: () => 'test',
+      getIssueUrl: () => 'https://jira.example.com/browse/ORBIT-1',
+      getItems: () => [],
+      getSearch: () => search,
+      setSearchValue: (value) => { search = value; },
+      clearSearch: () => { search = ''; },
+      refreshPreview: () => {},
+      toast: async () => {},
+      onReload: () => { reloads += 1; },
+      onRefresh: () => {},
+    });
+    await controller.loadProjectCatalog();
+    const scopeTrigger = parent.querySelector<HTMLButtonElement>('.oc-sdk-trigger');
+    expect(scopeTrigger).toBeTruthy();
+    scopeTrigger!.click();
+    const options = Array.from(parent.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'));
+    const favourite = options.find((button) => button.textContent?.includes('My open filter'));
+    expect(favourite).toBeTruthy();
+    favourite!.click();
+    expect(reloads).toBe(1);
+    expect(controller.listRequest(null)).toEqual({
+      state: 'all',
+      people: 'any',
+      containerId: 'filter-10001',
+    });
+
+    expect(controller.listRequest('jql: project = ORBIT ORDER BY created DESC')).toEqual({
+      query: 'jql: project = ORBIT ORDER BY created DESC',
+      state: 'all',
+      people: 'any',
+    });
+    parent.remove();
+  });
 });

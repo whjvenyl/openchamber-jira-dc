@@ -21,6 +21,7 @@ import {
   normalizeIssueKey,
   normalizeProjectKey,
   queryMentionsPriority,
+  rawJqlFromQuery,
   textOf,
   truncate,
   type JiraListFilters,
@@ -49,9 +50,12 @@ export const createItemHandlers = (ctx: ProviderContext): ProviderHandlerMap => 
       const priority = typeof input.priority === 'string' ? input.priority as JiraListFilters['priority'] : 'all';
       let containerId: string | null = null;
       let boardFilter: string | null = null;
+      let savedFilter: string | null = null;
       if (input.containerId !== null && input.containerId !== undefined) {
         const rawContainer = String(input.containerId).trim();
-        if (isBoardContainer(rawContainer)) {
+        if (/^filter-\d+$/.test(rawContainer)) {
+          savedFilter = rawContainer.slice('filter-'.length);
+        } else if (isBoardContainer(rawContainer)) {
           const filterId = await agile.boardFilterId(call, boardIdOf(rawContainer));
           if (filterId === null) {
             throw new CallError(
@@ -68,7 +72,6 @@ export const createItemHandlers = (ctx: ProviderContext): ProviderHandlerMap => 
           if (!containerId) throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: 'INVALID' });
         }
       }
-      let savedFilter: string | null = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
         const raw = typeof input.savedFilter === 'string' ? input.savedFilter.trim() : '';
         if (!/^\d+$/.test(raw)) throw new CallError('A saved filter id is a number.', 400, { code: 'INVALID' });
@@ -82,7 +85,8 @@ export const createItemHandlers = (ctx: ProviderContext): ProviderHandlerMap => 
         if (!Number.isSafeInteger(startAt) || startAt < 0) throw new CallError('Invalid pagination cursor.', 400, { code: 'INVALID' });
       }
       const queryText = typeof input.query === 'string' ? input.query : '';
-      const needsPriorities = (priority !== 'all' && priority !== 'none') || queryMentionsPriority(queryText);
+      const rawJql = rawJqlFromQuery(queryText) !== null;
+      const needsPriorities = !rawJql && ((priority !== 'all' && priority !== 'none') || queryMentionsPriority(queryText));
       const names = needsPriorities ? await priorityNames(call) : [];
       const filters: JiraListFilters = {
         state,

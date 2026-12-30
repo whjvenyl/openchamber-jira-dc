@@ -14,7 +14,7 @@ export const createWorkflowHandlers = (ctx: EditingContext): Record<string, Edit
 
   const transitions = async (input: unknown): Promise<EditTransitionsData> => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
+    const token = await readToken(server);
     const payload = await api(server, token, 'GET', `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
       query: { expand: 'transitions.fields' },
     });
@@ -47,7 +47,7 @@ export const createWorkflowHandlers = (ctx: EditingContext): Record<string, Edit
     const rawId = isRecord(input) ? input.transitionId : null;
     const transitionId = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
     if (!/^\d+$/.test(transitionId)) throw new EditingError('A valid transition id is required.', 400, 'INVALID');
-    const token = await readToken();
+    const token = await readToken(server);
     const catalog = await loadFieldCatalog(server, token);
     try {
       await api(server, token, 'POST', `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {

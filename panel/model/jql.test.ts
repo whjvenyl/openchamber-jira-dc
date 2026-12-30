@@ -13,6 +13,15 @@ describe('Jira panel natural-language JQL preview', () => {
     expect(preview.jql).toContain('project = "ENG"');
   });
 
+  test('passes raw jql through when prefixed with jql:', () => {
+    expect(previewJql('jql: project = ORBIT AND labels = "frontend" ORDER BY created DESC')).toEqual({
+      jql: 'project = ORBIT AND labels = "frontend" ORDER BY created DESC',
+      raw: true,
+    });
+    expect(previewJql('  JQL: status = Open  ', 'mona')).toEqual({ jql: 'status = Open', raw: true });
+    expect(previewJql('jql:   ')).toEqual({ jql: '', warning: 'Write JQL after jql: (for example jql: project = ORBIT).' });
+  });
+
   test('previews an issue key and falls back to text search for plain text', () => {
     expect(previewJql('proj-123')).toEqual({ jql: 'key = "PROJ-123"' });
     expect(previewJql('https://jira.example.com/jira/browse/eng-42')).toEqual({ jql: 'key = "ENG-42"' });

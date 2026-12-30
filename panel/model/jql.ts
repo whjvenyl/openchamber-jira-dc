@@ -2,18 +2,24 @@
 // The service does the actual translation; this mirrors it for the panel's
 // read-only preview and Apply button.
 
-import { extractExplicitAssignee, parseNaturalJql } from '../../src/shared/jql.ts';
+import { extractExplicitAssignee, parseNaturalJql, rawJqlFromQuery } from '../../src/shared/jql.ts';
 import { issueKeyFromInput } from './index.ts';
 
 export type PreviewJqlResult = {
   jql: string;
   warning?: string;
+  raw?: boolean;
 };
 
 const PREVIEW_PRIORITIES = ['Highest', 'Urgent', 'Critical', 'High', 'Medium', 'Low', 'Lowest'];
 
 export const previewJql = (nl: string, personUsername?: string | null): PreviewJqlResult => {
   const trimmed = typeof nl === 'string' ? nl.trim() : '';
+  const raw = rawJqlFromQuery(trimmed);
+  if (raw !== null) {
+    if (raw === '') return { jql: '', warning: 'Write JQL after jql: (for example jql: project = ORBIT).' };
+    return { jql: raw, raw: true };
+  }
   const conditions: string[] = [];
   let explicitPerson = false;
   if (typeof personUsername === 'string' && personUsername.trim() !== '') {

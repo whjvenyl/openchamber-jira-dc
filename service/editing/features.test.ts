@@ -1,0 +1,407 @@
+import { describe, expect, test } from 'bun:test';
+
+import { createJiraEditing, type JiraBinaryRequester, type JiraJsonRequester, type JiraJsonResult, type JiraUploadRequester } from '../editing.ts';
+
+const issueUrl = 'https://jira.example.com/jira/browse/PROJ-1';
+const json = (body: unknown, status = 200): JiraJsonResult => ({ status, body: status === 204 ? '' : JSON.stringify(body) });
+
+const editmeta = {
+  fields: {
+    summary: { required: true, name: 'Summary', schema: { type: 'string', system: 'summary' } },
+    description: { required: false, name: 'Description', schema: { type: 'string', system: 'description' } },
+    customfield_10010: {
+      required: false,
+      name: 'Customer tier',
+      schema: { type: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:select' },
+      allowedValues: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }],
+    },
+    customfield_10011: {
+      required: false,
+      name: 'Regions',
+      schema: { type: 'array', items: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multiselect' },
+      allowedValues: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }],
+    },
+    customfield_10012: {
+      required: false,
+      name: 'Effort',
+      schema: { type: 'number', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:float' },
+    },
+    customfield_10013: {
+      required: false,
+      name: 'Launch date',
+      schema: { type: 'date', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:datepicker' },
+    },
+    customfield_10014: {
+      required: false,
+      name: 'Notes',
+      schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea' },
+    },
+    customfield_10002: { required: false, name: 'Story Points', schema: { type: 'number' } },
+  },
+};
+
+const issue = {
+  key: 'PROJ-1',
+  fields: {
+    summary: 'Existing summary',
+    description: 'h1. Existing',
+    project: { key: 'PROJ' },
+    priority: { id: '2', name: 'High' },
+    customfield_10010: { id: 'gold', name: 'Gold' },
+    customfield_10011: [{ id: 'eu', name: 'Europe' }],
+    customfield_10012: 5,
+    customfield_10013: '2026-03-04',
+    customfield_10014: 'Line one',
+    customfield_10002: 8,
+  },
+};
+
+const createMeta = {
+  projects: [{
+    id: '10',
+    key: 'PROJ',
+    name: 'Project One',
+    issuetypes: [
+      {
+        id: '10001',
+        name: 'Task',
+        fields: {
+          summary: { required: true, name: 'Summary', schema: { type: 'string' } },
+          description: { required: false, name: 'Description', schema: { type: 'string' } },
+          project: { required: true, name: 'Project', schema: { type: 'project' } },
+          issuetype: { required: true, name: 'Issue Type', schema: { type: 'issuetype' } },
+          priority: { required: false, name: 'Priority', schema: { type: 'priority' }, allowedValues: [{ id: '2', name: 'High' }] },
+          components: { required: false, name: 'Components', schema: { type: 'array', items: 'component' }, allowedValues: [{ id: 'c1', name: 'API' }] },
+          customfield_10011: {
+            required: true,
+            name: 'Regions',
+            schema: { type: 'array', items: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multiselect' },
+            allowedValues: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }],
+            defaultValue: [{ id: 'eu', name: 'Europe' }],
+          },
+          assignee: { required: false, name: 'Assignee', schema: { type: 'user' } },
+        },
+      },
+      { id: '10002', name: 'Bug', fields: { summary: { required: true, name: 'Summary', schema: { type: 'string' } } } },
+    ],
+  }],
+};
+
+const fakeJira = (options: {
+  settings?: Record<string, string>;
+  createFailure?: { status: number; body: unknown };
+  uploadStatus?: number;
+  uploadBody?: unknown;
+} = {}) => {
+  const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string | Buffer }> = [];
+  const uploads: Array<{ url: string; headers: Record<string, string>; body: Buffer }> = [];
+  let createdKey = 'PROJ-77';
+  const request: JiraJsonRequester = async (method, url, headers, body) => {
+    calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
+    const parsed = new URL(url);
+    const path = parsed.pathname;
+    if (method === 'GET' && path.endsWith('/rest/api/2/field')) {
+      return json([
+        { id: 'customfield_10002', name: 'Story Points', schema: { custom: 'com.pyxis.greenhopper.jira:jsw-story-points', type: 'number' } },
+        { id: 'customfield_10010', name: 'Customer tier', schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:select', type: 'option' } },
+      ]);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/myself')) return json({ name: 'arivera', displayName: 'Rivera Alex' });
+    if (method === 'GET' && path.endsWith('/rest/api/2/project')) {
+      return json([{ id: '10', key: 'PROJ', name: 'Project One' }, { id: '11', key: 'ENG', name: 'Engineering' }]);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/issue/PROJ-1/editmeta')) return json(editmeta);
+    if (method === 'GET' && path.endsWith('/rest/api/2/issue/PROJ-1/transitions')) return json({ transitions: [] });
+    if (method === 'GET' && path.endsWith('/rest/api/2/issue/PROJ-1')) {
+      if (parsed.searchParams.get('fields') === 'issuelinks') {
+        return json({
+          fields: {
+            issuelinks: [
+              {
+                id: '200',
+                type: { name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+                outwardIssue: {
+                  key: 'PROJ-2',
+                  fields: {
+                    summary: 'Blocked follow-up',
+                    status: { name: 'In Progress', statusCategory: { key: 'indeterminate', name: 'In Progress' } },
+                    priority: { name: 'High' },
+                  },
+                },
+              },
+              {
+                id: '201',
+                type: { name: 'Duplicate', inward: 'duplicates', outward: 'is duplicated by' },
+                inwardIssue: {
+                  key: 'PROJ-3',
+                  fields: { summary: 'Maybe duplicate', status: { name: 'Open', statusCategory: { key: 'new' } } },
+                },
+              },
+            ],
+          },
+        });
+      }
+      return json(issue);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/issue/createmeta')) {
+      const projectKey = parsed.searchParams.get('projectKeys') ?? '';
+      if (projectKey === '') return json({ projects: [] });
+      return json({
+        projects: [{ ...createMeta.projects[0], key: projectKey, name: projectKey === 'ENG' ? 'Engineering' : 'Project One' }],
+      });
+    }
+    if (method === 'POST' && path.endsWith('/rest/api/2/issue')) {
+      if (options.createFailure) return json(options.createFailure.body, options.createFailure.status);
+      return json({ id: '1099', key: createdKey, self: `${issueUrl.split('/browse')[0]}/rest/api/2/issue/1099` }, 201);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/filter/favourite')) {
+      return json([{ id: 10001, name: 'My open', jql: 'assignee = currentUser()' }, { id: 'bad', name: 'Bad' }]);
+    }
+    if (method === 'PUT' && path.endsWith('/rest/api/2/issue/PROJ-1')) return json({}, 204);
+    return json({ message: 'unexpected' }, 500);
+  };
+  const uploadRequest: JiraUploadRequester = async (url, headers, body) => {
+    uploads.push({ url, headers, body });
+    if (options.uploadStatus) return json(options.uploadBody ?? { errorMessages: ['upload denied'] }, options.uploadStatus);
+    return json([{
+      id: '501',
+      filename: 'notes.txt',
+      mimeType: 'text/plain',
+      size: 5,
+      content: 'https://jira.example.com/jira/secure/attachment/501/notes.txt',
+    }], 200);
+  };
+  const settings = options.settings ?? { 'editing-token': 'tok' };
+  const editing = createJiraEditing({
+    readSettings: async () => settings,
+    request,
+    uploadRequest,
+    binaryRequest: (async () => ({ status: 200, body: Buffer.alloc(0), contentType: null })) as JiraBinaryRequester,
+  });
+  return { calls, uploads, editing, setCreatedKey: (key: string) => { createdKey = key; } };
+};
+
+describe('Jira editing service new capabilities', () => {
+  test('returns generic custom fields from editmeta with values and updates them by kind', async () => {
+    const { calls, editing } = fakeJira();
+    const loaded = await editing.handle('/edit/meta', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(loaded.status).toBe(200);
+    const meta = (loaded.body as { data: { customFields: Array<Record<string, unknown>> } }).data;
+    expect(meta.customFields).toEqual([
+      {
+        id: 'customfield_10010', name: 'Customer tier', kind: 'select', required: false,
+        value: 'gold', selected: [], options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }], editable: true,
+      },
+      {
+        id: 'customfield_10011', name: 'Regions', kind: 'multiselect', required: false,
+        value: 'eu', selected: ['eu'], options: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }], editable: true,
+      },
+      {
+        id: 'customfield_10012', name: 'Effort', kind: 'number', required: false,
+        value: '5', selected: [], options: [], editable: true,
+      },
+      {
+        id: 'customfield_10013', name: 'Launch date', kind: 'date', required: false,
+        value: '2026-03-04', selected: [], options: [], editable: true,
+      },
+      {
+        id: 'customfield_10014', name: 'Notes', kind: 'textarea', required: false,
+        value: 'Line one', selected: [], options: [], editable: true,
+      },
+    ]);
+
+    const updated = await editing.handle('/edit/update', JSON.stringify({
+      identifier: 'PROJ-1',
+      issueUrl,
+      customFields: {
+        customfield_10010: 'silver',
+        customfield_10011: ['eu', 'na'],
+        customfield_10012: '6.5',
+        customfield_10013: '2026-04-01',
+        customfield_10014: 'Updated notes',
+      },
+    }));
+    expect(updated).toEqual({ status: 200, body: { ok: true, data: { identifier: 'PROJ-1', updated: true } } });
+    const put = calls.find((call) => call.method === 'PUT');
+    expect(JSON.parse(String(put?.body ?? '{}'))).toEqual({
+      fields: {
+        customfield_10010: { id: 'silver' },
+        customfield_10011: [{ id: 'eu' }, { id: 'na' }],
+        customfield_10012: 6.5,
+        customfield_10013: '2026-04-01',
+        customfield_10014: 'Updated notes',
+      },
+    });
+
+    const badNumber = await editing.handle('/edit/update', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, customFields: { customfield_10012: 'many' },
+    }));
+    expect(badNumber.status).toBe(400);
+    expect(badNumber.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+  });
+
+  test('loads create metadata for a project and issue type and creates issues', async () => {
+    const { calls, editing } = fakeJira();
+    const metaReply = await editing.handle('/edit/create-meta', JSON.stringify({ issueUrl }));
+    expect(metaReply.status).toBe(200);
+    const meta = (metaReply.body as { data: Record<string, any> }).data;
+    expect(meta.projects).toEqual([
+      { key: 'ENG', name: 'Engineering' },
+      { key: 'PROJ', name: 'Project One' },
+    ]);
+    expect(meta.projectKey).toBe('ENG');
+    const projectMeta = await editing.handle('/edit/create-meta', JSON.stringify({ issueUrl, project: 'PROJ', issueType: '10001' }));
+    const selected = (projectMeta.body as { data: Record<string, any> }).data;
+    expect(selected.projectKey).toBe('PROJ');
+    expect(selected.issueTypeId).toBe('10001');
+    expect(selected.issueTypes).toEqual([{ id: '10001', name: 'Task' }, { id: '10002', name: 'Bug' }]);
+    expect(selected.fields.map((field: { id: string }) => field.id)).toEqual([
+      'summary', 'customfield_10011', 'description', 'priority', 'assignee', 'components',
+    ]);
+    const regions = selected.fields.find((field: { id: string }) => field.id === 'customfield_10011');
+    expect(regions).toMatchObject({ required: true, kind: 'multiselect', selected: ['eu'], options: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }] });
+
+    const created = await editing.handle('/edit/create', JSON.stringify({
+      issueUrl,
+      project: 'proj',
+      issueType: '10001',
+      fields: {
+        summary: 'New issue',
+        description: '**Bold**',
+        priority: '2',
+        components: ['c1'],
+        customfield_10011: ['eu', 'na'],
+        assignee: 'arivera',
+      },
+    }));
+    expect(created).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PROJ-77', key: 'PROJ-77', url: 'https://jira.example.com/jira/browse/PROJ-77' } },
+    });
+    const post = calls.find((call) => call.method === 'POST' && new URL(call.url).pathname.endsWith('/rest/api/2/issue'));
+    expect(JSON.parse(String(post?.body ?? '{}'))).toEqual({
+      fields: {
+        project: { key: 'PROJ' },
+        issuetype: { id: '10001' },
+        summary: 'New issue',
+        description: '*Bold*',
+        priority: { id: '2' },
+        components: [{ id: 'c1' }],
+        customfield_10011: [{ id: 'eu' }, { id: 'na' }],
+        assignee: { name: 'arivera' },
+      },
+    });
+
+    const missingRequired = await editing.handle('/edit/create', JSON.stringify({
+      issueUrl, project: 'PROJ', issueType: '10001', fields: { summary: 'No regions' },
+    }));
+    expect(missingRequired.status).toBe(400);
+    expect(missingRequired.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+    expect((missingRequired.body as { error: { message: string } }).error.message).toContain('Regions is required');
+  });
+
+  test('lists favourite filters and issue links through the editing token', async () => {
+    const { editing } = fakeJira();
+    const filters = await editing.handle('/edit/filters', JSON.stringify({ issueUrl }));
+    expect(filters).toEqual({
+      status: 200,
+      body: { ok: true, data: { filters: [{ id: '10001', name: 'My open', jql: 'assignee = currentUser()' }] } },
+    });
+    const links = await editing.handle('/edit/links', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(links).toEqual({
+      status: 200,
+      body: {
+        ok: true,
+        data: {
+          identifier: 'PROJ-1',
+          links: [
+            {
+              id: '200', type: 'Blocks', relation: 'blocks', direction: 'outward',
+              issue: {
+                identifier: 'PROJ-2', title: 'Blocked follow-up',
+                url: 'https://jira.example.com/jira/browse/PROJ-2',
+                state: { name: 'In Progress', category: 'in-progress' }, priority: 'High',
+              },
+            },
+            {
+              id: '201', type: 'Duplicate', relation: 'duplicates', direction: 'inward',
+              issue: {
+                identifier: 'PROJ-3', title: 'Maybe duplicate',
+                url: 'https://jira.example.com/jira/browse/PROJ-3',
+                state: { name: 'Open', category: 'todo' }, priority: null,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  test('uploads attachments as multipart with the Jira token header and refuses invalid files', async () => {
+    const { uploads, editing } = fakeJira();
+    const uploaded = await editing.handle('/edit/upload', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, filename: '../notes.txt', mime: 'text/plain', base64: Buffer.from('hello').toString('base64'),
+    }));
+    expect(uploaded).toEqual({
+      status: 200,
+      body: {
+        ok: true,
+        data: {
+          identifier: 'PROJ-1',
+          attachment: {
+            id: '501', filename: 'notes.txt', mime: 'text/plain', size: 5,
+            url: 'https://jira.example.com/jira/secure/attachment/501/notes.txt',
+          },
+        },
+      },
+    });
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]?.url).toBe('https://jira.example.com/jira/rest/api/2/issue/PROJ-1/attachments');
+    expect(uploads[0]?.headers.authorization).toBe('Bearer tok');
+    expect(uploads[0]?.headers['x-atlassian-token']).toBe('no-check');
+    expect(uploads[0]?.headers['content-type']).toContain('multipart/form-data; boundary=');
+    const text = uploads[0]?.body.toString('utf8') ?? '';
+    expect(text).toContain('filename="notes.txt"');
+    expect(text).toContain('Content-Type: text/plain');
+    expect(text).toContain('hello');
+
+    const invalid = await editing.handle('/edit/upload', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, filename: 'a.txt', mime: 'text/plain', base64: 'not base64!',
+    }));
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+    const tooBig = await editing.handle('/edit/upload', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, filename: 'a.txt', mime: 'text/plain', base64: 'A'.repeat(6_000_000),
+    }));
+    expect(tooBig.status).toBe(413);
+    expect(tooBig.body).toMatchObject({ ok: false, error: { code: 'ATTACHMENT_TOO_LARGE' } });
+    expect(uploads).toHaveLength(1);
+
+    const denied = fakeJira({ uploadStatus: 403, uploadBody: { errorMessages: ['No attach permission'] } });
+    const refused = await denied.editing.handle('/edit/upload', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, filename: 'a.txt', mime: 'text/plain', base64: Buffer.from('a').toString('base64'),
+    }));
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ ok: false, error: { code: 'EDIT_AUTH_FAILED' } });
+  });
+
+  test('chooses a per-server token from editing-tokens and falls back to the single token', async () => {
+    const { calls, editing } = fakeJira({
+      settings: {
+        'editing-token': 'default-token',
+        'editing-tokens': JSON.stringify({
+          'https://jira.example.com/jira/': 'jira-specific-token',
+          'https://other.example.com': 'other-token',
+        }),
+      },
+    });
+    await editing.handle('/edit/me', JSON.stringify({ issueUrl }));
+    expect(calls.at(-1)?.headers.authorization).toBe('Bearer jira-specific-token');
+    const otherUrl = 'https://other.example.com/browse/PROJ-1';
+    await editing.handle('/edit/me', JSON.stringify({ issueUrl: otherUrl }));
+    expect(calls.at(-1)?.headers.authorization).toBe('Bearer other-token');
+    const fallbackUrl = 'https://third.example.com/browse/PROJ-1';
+    await editing.handle('/edit/me', JSON.stringify({ issueUrl: fallbackUrl }));
+    expect(calls.at(-1)?.headers.authorization).toBe('Bearer default-token');
+  });
+});

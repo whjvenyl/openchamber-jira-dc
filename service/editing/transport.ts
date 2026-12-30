@@ -1,6 +1,6 @@
 import { HttpTransportError, requestHttp } from '../http.ts';
 import { MAX_ATTACHMENT_BYTES, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_MS } from './constants.ts';
-import { EditingError, type JiraBinaryRequester, type JiraJsonRequester } from './types.ts';
+import { EditingError, type JiraBinaryRequester, type JiraJsonRequester, type JiraUploadRequester } from './types.ts';
 
 const mapTransportError = (error: unknown, context: 'json' | 'attachment'): EditingError => {
   if (error instanceof HttpTransportError) {
@@ -19,6 +19,21 @@ const mapTransportError = (error: unknown, context: 'json' | 'attachment'): Edit
 const timeoutOf = (options?: { timeoutMs?: number }): number => {
   const value = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return Math.max(1, Math.min(REQUEST_TIMEOUT_MS, value));
+};
+
+const defaultUploadRequester: JiraUploadRequester = async (rawUrl, headers, body, options) => {
+  try {
+    const response = await requestHttp(rawUrl, {
+      method: 'POST',
+      headers,
+      body,
+      timeoutMs: timeoutOf(options),
+      maxBytes: MAX_RESPONSE_BYTES,
+    });
+    return { status: response.status, body: response.body.toString('utf8') };
+  } catch (error) {
+    throw mapTransportError(error, 'json');
+  }
 };
 
 const defaultRequester: JiraJsonRequester = async (method, rawUrl, headers, body, options) => {
@@ -51,4 +66,4 @@ const defaultBinaryRequester: JiraBinaryRequester = async (rawUrl, headers, opti
   }
 };
 
-export { defaultRequester, defaultBinaryRequester };
+export { defaultRequester, defaultBinaryRequester, defaultUploadRequester };

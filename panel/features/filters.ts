@@ -7,6 +7,7 @@ import { mountButton, mountSelect, mountTextField } from '@openchamber/sdk/ui';
 import {
   groupSelectOptions,
   hasActivePanelFilters,
+  isFilterScope,
   isProjectScope,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
@@ -31,6 +32,7 @@ import {
 } from '../model/index.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from '../ui/select.ts';
 import type { PanelClient } from '../client/api.ts';
+import { rawJqlFromQuery } from '../../src/shared/jql.ts';
 import { el, iconButton, REFRESH_ICON } from '../ui/dom.ts';
 
 export type FiltersControllerOptions = {
@@ -56,6 +58,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   let peopleFilter = 'me';
   let projectFilter: string | null = null;
   let projectCatalog: ProjectOption[] = [];
+  let favouriteFilters: Array<{ id: string; name: string }> = [];
   let projectServiceTried = false;
   let peopleCatalog: PersonOption[] = [];
   let peopleServiceTried = false;
@@ -252,7 +255,18 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   options.parent.append(filterRow);
 
   const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
-    { id: 'defined-projects', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
+    {
+      id: 'defined-projects',
+      label: 'Defined filters',
+      options: [
+        { id: 'all', label: 'All projects' },
+        ...favouriteFilters.map((filter) => ({
+          id: `filter-${filter.id}`,
+          label: filter.name,
+          hint: 'Favourite filter',
+        })),
+      ],
+    },
     { id: 'boards', label: 'Boards', options: projectCatalog.filter((option) => option.id.startsWith('board-')) },
     { id: 'sprints', label: 'Active sprints', options: projectCatalog.filter((option) => option.id.startsWith('sprint-')) },
     { id: 'projects', label: 'Projects', options: projectCatalog.filter((option) => isProjectScope(option.id)) },
@@ -269,11 +283,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     searchPlaceholder: 'Search projects, boards, sprints',
     onChange: (id) => {
       if (id.startsWith('group:')) return;
-      projectFilter = id === 'all' ? null : id;
-      projectSelect.update({ value: projectFilter ?? 'all' });
-      peopleServiceTried = false;
-      clearQuickSelection();
-      void options.onReload();
+      applyScopeSelection(id);
     },
   });
   const stateSelect = mountSelect(filterRow, {
@@ -359,6 +369,22 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
       void options.onReload();
     },
   });
+
+
+  function applyScopeSelection(id: string): void {
+    projectFilter = id === 'all' ? null : id;
+    projectSelect.update({ value: projectFilter ?? 'all' });
+    if (isFilterScope(projectFilter)) {
+      stateFilter = 'all';
+      peopleFilter = 'any';
+      stateSelect.update({ value: stateFilter });
+      updatePeopleSelect();
+    }
+    peopleServiceTried = false;
+    clearQuickSelection();
+    options.refreshPreview();
+    void options.onReload();
+  }
 
   const saveFilterBox = el('div', 'oc-save-filter oc-hidden');
   const saveFieldWrap = el('div');
@@ -492,9 +518,12 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     const issueUrl = options.getIssueUrl();
     if (!issueUrl) return;
     projectServiceTried = true;
-    try {
-      const answer = await options.api.containers(issueUrl);
-      const incoming = scopeOptionsFrom(answer.containers);
+    const [containersResult, filtersResult] = await Promise.allSettled([
+      options.api.containers(issueUrl),
+      options.api.filters(issueUrl),
+    ]);
+    if (containersResult.status === 'fulfilled') {
+      const incoming = scopeOptionsFrom(containersResult.value.containers);
       const merged = mergeProjectOptions(projectCatalog, incoming);
       const same = merged.length === projectCatalog.length
         && merged.every((option, index) => (
@@ -506,8 +535,15 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
         projectCatalog = merged;
         updateProjectSelect();
       }
-    } catch {
-      // The editing token is optional; projects seen in loaded issues still filter.
+    }
+    if (filtersResult.status === 'fulfilled') {
+      const next = filtersResult.value.filters.map((filter) => ({ id: filter.id, name: filter.name }));
+      const same = next.length === favouriteFilters.length
+        && next.every((entry, index) => entry.id === favouriteFilters[index]?.id && entry.name === favouriteFilters[index]?.name);
+      if (!same) {
+        favouriteFilters = next;
+        updateProjectSelect();
+      }
     }
   };
 
@@ -613,6 +649,9 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   };
 
   const listRequest = (query: string | null): { query?: string; state: string; people: 'any' | 'me' | 'created'; containerId?: string } => {
+    if (query !== null && rawJqlFromQuery(query) !== null) {
+      return { query: query.trim(), state: 'all', people: 'any' };
+    }
     const personUsername = selectedPersonUsername();
     const personClause = personUsername === null ? null : `assignee = "${escapeJqlValue(personUsername)}"`;
     const requestQuery = personClause === null

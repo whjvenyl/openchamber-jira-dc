@@ -32,9 +32,19 @@ const main = async () => {
   }, {});
   console.log('containers:', counts);
 
-  const meta = await call<{ editable: Record<string, boolean>; priorityOptions: unknown[] }>(EDIT_ROUTES.meta, { identifier, issueUrl });
+  const meta = await call<{ editable: Record<string, boolean>; priorityOptions: unknown[]; customFields: unknown[] }>(EDIT_ROUTES.meta, { identifier, issueUrl });
   console.log('editable fields:', Object.entries(meta.editable).filter(([, editable]) => editable).map(([field]) => field).join(', ') || 'none');
   console.log('priority options:', meta.priorityOptions.length);
+  console.log('editable custom fields:', meta.customFields.length);
+
+  const createMeta = await call<{ projects: unknown[]; issueTypes: unknown[]; fields: unknown[] }>(EDIT_ROUTES.createMeta, { issueUrl });
+  console.log('create projects:', createMeta.projects.length, 'issue types:', createMeta.issueTypes.length, 'fields:', createMeta.fields.length);
+
+  const recentFilters = await call<{ filters: unknown[] }>(EDIT_ROUTES.filters, { issueUrl });
+  console.log('favourite filters:', recentFilters.filters.length);
+
+  const links = await call<{ links: unknown[] }>(EDIT_ROUTES.links, { identifier, issueUrl });
+  console.log('issue links:', links.links.length);
 
   const attachments = await call<{ attachments: unknown[] }>(EDIT_ROUTES.attachments, { identifier, issueUrl });
   console.log('attachments:', attachments.attachments.length);

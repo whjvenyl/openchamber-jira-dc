@@ -30,8 +30,9 @@ import {
   CHEVRON_DOWN_ICON,
 } from '../ui/dom.ts';
 import { renderMarkdown } from '../ui/markdown.ts';
-import { childrenProgress, detailMetaRows, stateLook } from '../model/index.ts';
+import { childrenProgress, customFieldValueText, detailMetaRows, stateLook } from '../model/index.ts';
 import type { TransitionsController } from './transitions.ts';
+import type { LinksController } from './links.ts';
 
 export type DetailControllerOptions = {
   selected: GuestTrackerItem | null;
@@ -40,6 +41,7 @@ export type DetailControllerOptions = {
   comments: CommentsController;
   transitions: TransitionsController;
   attachments: AttachmentController;
+  links: LinksController;
   detailPane: HTMLElement;
   listPane: HTMLElement;
   detailScroll: HTMLElement;
@@ -57,7 +59,7 @@ export type DetailControllerOptions = {
 };
 
 export const renderIssueDetail = (options: DetailControllerOptions): void => {
-  const { editing, comments, transitions, attachments, detailPane, listPane, detailScroll, detailFooter, resolveMentionPerson, openUrl } = options;
+  const { editing, comments, transitions, attachments, links, detailPane, listPane, detailScroll, detailFooter, resolveMentionPerson, openUrl } = options;
   const selected = options.selected;
   const connected = options.connected;
   comments.closeMentionMenu();
@@ -120,15 +122,18 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     detailScroll.append(el('h2', 'oc-detail-title', item.title));
   }
 
+  const currentMeta = editing.inlineMetaKey === item.identifier ? editing.inlineMeta : null;
   const editButtonFor = (field: EditableField): HTMLButtonElement => registerPencil(field, fieldPencilButton(
-    `Edit ${inlineFieldLabel(field).toLowerCase()}`,
+    `Edit ${inlineFieldLabel(field, currentMeta).toLowerCase()}`,
     (anchor) => {
       if (isPopoverField(field)) void editing.openPopoverField(item, field, anchor);
       else void editing.openInlineEdit(item, field);
     },
   ));
   const rows = el('dl', 'oc-detail-rows');
-  for (const row of detailMetaRows(item)) {
+  const baseRows = detailMetaRows(item);
+  const existingFieldIds = new Set(baseRows.flatMap((row) => (row.kind === 'text' && row.fieldId ? [row.fieldId] : [])));
+  for (const row of baseRows) {
     const dt = el('dt', undefined, row.label);
     const dd = el('dd');
     const editableField = inlineFieldForRow(row);
@@ -168,6 +173,19 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     }
     rows.append(dt, dd);
   }
+  if (currentMeta) {
+    for (const custom of currentMeta.customFields) {
+      if (existingFieldIds.has(custom.id)) continue;
+      const dt = el('dt', undefined, custom.name);
+      const dd = el('dd');
+      const valueWrap = el('span', 'oc-meta-value');
+      const display = customFieldValueText(custom);
+      valueWrap.append(el('span', display === 'None' ? 'oc-muted' : undefined, display));
+      if (custom.editable) valueWrap.append(editButtonFor(`custom:${custom.id}`));
+      dd.append(valueWrap);
+      rows.append(dt, dd);
+    }
+  }
   const branchHint = branchHintFor(item);
   rows.append(el('dt', undefined, 'Branch'));
   const branchDd = el('dd');
@@ -205,6 +223,12 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   const attachmentsBody = el('div', 'oc-attachments');
   attachmentsSection.append(attachmentsTitle, attachmentsBody);
   detailScroll.append(attachmentsSection);
+
+  const linksSection = el('section', 'oc-detail-section oc-hidden');
+  const linksTitle = el('h3', 'oc-detail-section-title', 'Issue links');
+  const linksBody = el('div', 'oc-links');
+  linksSection.append(linksTitle, linksBody);
+  detailScroll.append(linksSection);
 
   const children = item.children ?? [];
   if (children.length > 0) {
@@ -261,4 +285,5 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   editing.syncPencilVisibility();
   void editing.ensureEditMeta(item);
   void attachments.load(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq);
+  void links.load(item, linksSection, linksTitle, linksBody);
 };

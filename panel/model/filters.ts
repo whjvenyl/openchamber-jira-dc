@@ -37,6 +37,7 @@ export type ProjectOption = { id: string; label: string; hint?: string };
 export const isProjectScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^[A-Z][A-Z0-9_]+$/.test(id);
 export const isBoardScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^board-\d+$/.test(id);
 export const isSprintScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^sprint-\d+$/.test(id);
+export const isFilterScope = (id: string | null | undefined): boolean => typeof id === 'string' && /^filter-\d+$/.test(id);
 
 // Project filter options use the project key as the compact trigger label and
 // the project name as the popup hint. Only real Jira project keys are kept.
@@ -140,10 +141,11 @@ export const parseSavedQuickFilters = (value: unknown): SavedQuickFilter[] => {
     let project: ProjectOption | null = null;
     if (isRecord(entry.project)) {
       const rawId = typeof entry.project.id === 'string' ? entry.project.id.trim() : '';
-      const normalized = rawId.toLowerCase().startsWith('board-') || rawId.toLowerCase().startsWith('sprint-')
-        ? rawId.toLowerCase()
+      const lower = rawId.toLowerCase();
+      const normalized = lower.startsWith('board-') || lower.startsWith('sprint-') || lower.startsWith('filter-')
+        ? lower
         : rawId.toUpperCase();
-      const valid = isProjectScope(normalized) || isBoardScope(normalized) || isSprintScope(normalized);
+      const valid = isProjectScope(normalized) || isBoardScope(normalized) || isSprintScope(normalized) || isFilterScope(normalized);
       if (valid) {
         const hint = typeof entry.project.hint === 'string' && entry.project.hint.trim() !== ''
           ? entry.project.hint.trim().slice(0, 256)

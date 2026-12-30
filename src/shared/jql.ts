@@ -136,6 +136,14 @@ export const extractExplicitAssignee = (query: string): { conditions: string[]; 
 export const queryMentionsPriority = (query: string): boolean =>
   /\bpriority\b|\bp[1-5]\b/i.test(query);
 
+/** JQL explicitly passed through with the `jql:` prefix instead of natural language. */
+export const rawJqlFromQuery = (query: string): string | null => {
+  if (typeof query !== 'string') return null;
+  const trimmed = query.trim();
+  if (!/^jql:/i.test(trimmed)) return null;
+  return trimmed.slice(4).trim();
+};
+
 export const parseNaturalJql = (query: string, priorityNames: readonly string[] = []): NaturalJql => {
   const trimmed = query.trim();
   if (trimmed === '' || isIssueKey(trimmed)) return { conditions: [], matched: false };

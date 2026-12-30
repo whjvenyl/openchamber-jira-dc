@@ -841,6 +841,31 @@ describe('Jira Data Center tracker provider', () => {
     expect(await offline.provider.handle('not json')).toBeNull();
   });
 
+  test('passes raw jql through untouched and accepts filter-N scopes', async () => {
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/search') return json({ issues: [], total: 0 });
+      if (request.path === '/rest/api/2/field') return json([]);
+      return json({}, 404);
+    });
+    const raw = await app.ask('items.list', {
+      state: 'open', people: 'me', priority: 'high', containerId: 'ORBIT',
+      query: 'jql: project = ORBIT AND labels = "frontend" ORDER BY created DESC',
+    });
+    assertShape('items.list', raw);
+    expect(app.calls.find((call) => call.path === '/rest/api/2/search')?.query?.jql)
+      .toBe('project = ORBIT AND labels = "frontend" ORDER BY created DESC');
+    const filtered = await app.ask('items.list', {
+      state: 'all', people: 'any', priority: 'all', containerId: 'filter-10001',
+    });
+    assertShape('items.list', filtered);
+    const jql = app.calls.filter((call) => call.path === '/rest/api/2/search').at(-1)?.query?.jql ?? '';
+    expect(jql).toContain('filter = "10001"');
+    const invalid = await app.ask('items.list', {
+      state: 'all', people: 'any', priority: 'all', containerId: 'filter-abc',
+    });
+    expect(invalid).toMatchObject({ ok: false, error: { status: 400, code: 'INVALID' } });
+  });
+
   test('settles a hung outbound request at its operation deadline', async () => {
     const app = setup(() => new Promise<SourceControlOutboundResponse>(() => {}), { timeoutMs: 20 });
     const result = await app.ask('items.list', {

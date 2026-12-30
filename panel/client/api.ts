@@ -10,13 +10,18 @@ import {
   type EditAttachmentsData,
   type EditCommentData,
   type EditContainersData,
+  type EditCreateData,
+  type EditCreateMetaData,
+  type EditFiltersData,
   type EditLabelsData,
+  type EditLinksData,
   type EditMeData,
   type EditMeta,
   type EditPeopleData,
   type EditTransitionResult,
   type EditTransitionsData,
   type EditUpdateData,
+  type EditUploadData,
 } from '../../src/shared/edit-contract.ts';
 
 export type IssueRef = { identifier: string; url: string };
@@ -33,6 +38,11 @@ export type PanelClient = {
   transition: (item: IssueRef, transitionId: string) => Promise<EditTransitionResult>;
   attachments: (item: IssueRef) => Promise<EditAttachmentsData>;
   attachment: (item: IssueRef, attachmentId: string) => Promise<EditAttachmentDownload>;
+  upload: (item: IssueRef, input: { filename: string; mime: string; base64: string }) => Promise<EditUploadData>;
+  links: (item: IssueRef) => Promise<EditLinksData>;
+  filters: (issueUrl: string) => Promise<EditFiltersData>;
+  createMeta: (input: { issueUrl: string; project?: string; issueType?: string }) => Promise<EditCreateMetaData>;
+  create: (input: { issueUrl: string; project: string; issueType: string; fields: Record<string, unknown> }) => Promise<EditCreateData>;
 };
 
 type ServiceRequestHost = Pick<HostClient, 'serviceRequest'>;
@@ -72,5 +82,10 @@ export const createPanelClient = (host: ServiceRequestHost): PanelClient => {
     transition: (item, transitionId) => serviceCall<EditTransitionResult>(host, EDIT_ROUTES.transition, { ...target(item), transitionId }),
     attachments: (item) => serviceCall<EditAttachmentsData>(host, EDIT_ROUTES.attachments, target(item)),
     attachment: (item, attachmentId) => serviceCall<EditAttachmentDownload>(host, EDIT_ROUTES.attachment, { ...target(item), attachmentId }),
+    upload: (item, input) => serviceCall<EditUploadData>(host, EDIT_ROUTES.upload, { ...target(item), ...input }),
+    links: (item) => serviceCall<EditLinksData>(host, EDIT_ROUTES.links, target(item)),
+    filters: (issueUrl) => serviceCall<EditFiltersData>(host, EDIT_ROUTES.filters, { issueUrl }),
+    createMeta: (input) => serviceCall<EditCreateMetaData>(host, EDIT_ROUTES.createMeta, input),
+    create: (input) => serviceCall<EditCreateData>(host, EDIT_ROUTES.create, input),
   };
 };

@@ -19,6 +19,7 @@ export type PaletteCommandContext = {
   currentFiltersActive: () => boolean;
   currentViewIsAlreadySaved: () => boolean;
   refreshIssues: () => void;
+  openCreate: () => void;
   applyPreset: (id: string) => void;
   clearAllFilters: () => void;
   openSaveFilter: () => void;
@@ -43,6 +44,7 @@ export const buildPaletteItems = (ctx: PaletteCommandContext): PaletteItem[] => 
     currentFiltersActive,
     currentViewIsAlreadySaved,
     refreshIssues,
+    openCreate,
     applyPreset,
     clearAllFilters,
     openSaveFilter,
@@ -65,6 +67,13 @@ export const buildPaletteItems = (ctx: PaletteCommandContext): PaletteItem[] => 
       hint: 'Reload the list',
       group: 'Actions',
       run: () => refreshButton ? refreshButton.click() : refreshIssues(),
+    });
+    push({
+      id: 'create-issue',
+      label: 'Create issue',
+      hint: 'New Jira issue',
+      group: 'Actions',
+      run: () => openCreate(),
     });
   }
   for (const preset of PRESET_DEFS) {
@@ -117,6 +126,9 @@ export const buildPaletteItems = (ctx: PaletteCommandContext): PaletteItem[] => 
     { field: 'components', label: 'Edit components', hint: '' },
     { field: 'fixVersions', label: 'Edit fix versions', hint: '' },
     { field: 'storyPoints', label: 'Edit story points', hint: meta?.storyPoints?.value ?? '' },
+    ...((meta?.customFields ?? [])
+      .filter((field) => field.editable)
+      .map((field) => ({ field: `custom:${field.id}`, label: `Edit ${field.name}`, hint: field.kind }))),
   ];
   for (const entry of fieldEntries) {
     const pencil = pencilEntries.find((candidate) => candidate.field === entry.field && !candidate.button.classList.contains('oc-hidden'));

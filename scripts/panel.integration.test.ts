@@ -110,7 +110,13 @@ const runPanel = async (scenario: (ctx: {
       summary: true, description: true, assignee: true, priority: true,
       labels: true, dueDate: false, components: true, fixVersions: true, storyPoints: true,
     },
+    customFields: [{
+      id: 'customfield_10010', name: 'Customer tier', kind: 'select', required: false,
+      value: 'gold', selected: [], options: [{ id: 'gold', name: 'Gold' }, { id: 'silver', name: 'Silver' }], editable: true,
+    }],
   };
+  const createdSummaries: GuestTrackerItemSummary[] = [];
+  const createdItems = new Map<string, GuestTrackerItem>();
   const calls: Array<{ path: string; body: Message }> = [];
   const trackerCalls: Array<{ op: string; options?: Message }> = [];
   const toasts: string[] = [];
@@ -155,12 +161,12 @@ const runPanel = async (scenario: (ctx: {
         }
         if (payload.op === 'list') {
           trackerCalls.push({ op: 'list', options: payload.options ?? {} });
-          respond({ op: 'list', result: { connected: true, items: [summary()], cursor: null, hasMore: false } });
+          respond({ op: 'list', result: { connected: true, items: [summary(), ...createdSummaries], cursor: null, hasMore: false } });
           return;
         }
         if (payload.op === 'get') {
           trackerCalls.push({ op: 'get' });
-          respond({ op: 'get', result: { connected: true, item: payload.id === 'ORBIT-210' ? item : null } });
+          respond({ op: 'get', result: { connected: true, item: createdItems.get(String(payload.id)) ?? (payload.id === 'ORBIT-210' ? item : null) } });
           return;
         }
         respond(undefined, false, 'Unknown tracker call');
@@ -198,6 +204,55 @@ const runPanel = async (scenario: (ctx: {
           });
           return;
         }
+        if (request.path === '/edit/filters') {
+          ok({ filters: [{ id: '10001', name: 'My open filter', jql: 'assignee = currentUser()' }] });
+          return;
+        }
+        if (request.path === '/edit/links') {
+          ok({
+            identifier: 'ORBIT-210',
+            links: [{
+              id: '200', type: 'Blocks', relation: 'blocks', direction: 'outward',
+              issue: {
+                identifier: 'ORBIT-201', title: 'Linked blocked issue',
+                url: 'https://jira.example.com/browse/ORBIT-201',
+                state: { name: 'In Progress', category: 'in-progress' }, priority: 'High',
+              },
+            }],
+          });
+          return;
+        }
+        if (request.path === '/edit/create-meta') {
+          ok({
+            projects: [{ key: 'ORBIT', name: 'Orbit Platform' }, { key: 'ENG', name: 'Engineering' }],
+            projectKey: String(body.project ?? 'ORBIT'),
+            issueTypes: [{ id: '1', name: 'Task' }, { id: '2', name: 'Bug' }],
+            issueTypeId: String(body.issueType ?? '1'),
+            fields: [
+              { id: 'summary', name: 'Summary', kind: 'text', required: true, value: '', selected: [], options: [] },
+              { id: 'description', name: 'Description', kind: 'textarea', required: false, value: '', selected: [], options: [] },
+            ],
+          });
+          return;
+        }
+        if (request.path === '/edit/create') {
+          const fields = (body.fields ?? {}) as Message;
+          const key = 'ORBIT-300';
+          const title = String(fields.summary ?? 'Created issue');
+          const createdUrl = 'https://jira.example.com/browse/ORBIT-300';
+          const created = { ...summary(), id: key, identifier: key, title, url: createdUrl, description: String(fields.description ?? ''), comments: [] };
+          createdItems.set(key, created);
+          createdSummaries.push({ ...summary(), id: key, identifier: key, title, url: createdUrl });
+          ok({ identifier: key, key, url: createdUrl });
+          return;
+        }
+        if (request.path === '/edit/upload') {
+          ok({
+            identifier: 'ORBIT-210',
+            attachment: { id: '501', filename: String(body.filename ?? 'file.txt'), mime: 'text/plain', size: 5, url: 'https://jira.example.com/jira/secure/attachment/501/notes.txt' },
+          });
+          return;
+        }
         if (request.path === '/edit/people') {
           ok({ people: [{ username: 'arivera', name: 'Rivera Alex' }, { username: 'mchen', name: 'Chen Maya' }] });
           return;
@@ -219,6 +274,15 @@ const runPanel = async (scenario: (ctx: {
           if (typeof fields.summary === 'string') {
             item = { ...item, title: fields.summary };
             meta = { ...meta, summary: fields.summary };
+          }
+          const custom = body.customFields as Message | undefined;
+          if (custom && typeof custom.customfield_10010 === 'string') {
+            meta = {
+              ...meta,
+              customFields: meta.customFields.map((field) => (
+                field.id === 'customfield_10010' ? { ...field, value: String(custom.customfield_10010) } : field
+              )),
+            };
           }
           ok({ identifier: 'ORBIT-210', updated: true });
           return;
@@ -283,8 +347,10 @@ describe('Jira panel integration harness', () => {
     await runPanel(async ({ rootNode, serviceCalls, trackerCalls, toasts }) => {
       await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'issue row');
       await waitFor(
-        () => serviceCalls.some((call) => call.path === '/edit/containers') && serviceCalls.some((call) => call.path === '/edit/people'),
-        'scope and people catalog requests',
+        () => serviceCalls.some((call) => call.path === '/edit/containers')
+          && serviceCalls.some((call) => call.path === '/edit/people')
+          && serviceCalls.some((call) => call.path === '/edit/filters'),
+        'scope, filters and people catalog requests',
       );
       await flush();
 
@@ -299,8 +365,7 @@ describe('Jira panel integration harness', () => {
       findButton('My open').click();
       await waitFor(() => trackerCalls.at(-1)?.options?.state === 'open', 'reset to open state');
 
-      const scopeTrigger = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-sdk-trigger'))
-        .find((button) => button.textContent?.includes('All projects'));
+      const scopeTrigger = rootNode.querySelector<HTMLButtonElement>('.oc-filter-row .oc-sdk-trigger');
       expect(scopeTrigger).toBeTruthy();
       scopeTrigger!.click();
       await waitFor(
@@ -309,6 +374,16 @@ describe('Jira panel integration harness', () => {
       );
       expect(rootNode.textContent).toContain('Boards');
       expect(rootNode.textContent).toContain('Active sprints');
+      const favouriteOption = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
+        .find((button) => button.textContent?.includes('My open filter'));
+      expect(favouriteOption).toBeTruthy();
+      favouriteOption!.click();
+      await waitFor(
+        () => trackerCalls.some((call) => call.options?.containerId === 'filter-10001' && call.options?.state === 'all' && call.options?.people === 'any'),
+        'favourite filter scope request',
+      );
+      rootNode.querySelector<HTMLButtonElement>('.oc-filter-row .oc-sdk-trigger')!.click();
+      await waitFor(() => rootNode.textContent?.includes('Orbit Scrum') ?? false, 'scope picker reopened');
       const boardOption = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
         .find((button) => button.textContent?.includes('Orbit Scrum'));
       expect(boardOption).toBeTruthy();
@@ -320,6 +395,12 @@ describe('Jira panel integration harness', () => {
       row!.click();
       await waitFor(() => rootNode.textContent?.includes('Unify the frontend framework') ?? false, 'issue detail');
       await waitFor(() => rootNode.querySelector('.oc-state-pill-label')?.textContent === 'Open', 'open state pill');
+      await waitFor(() => rootNode.textContent?.includes('Linked blocked issue') ?? false, 'issue links section');
+      expect(rootNode.textContent).toContain('blocks');
+      expect(rootNode.textContent).toContain('Customer tier');
+      expect(rootNode.textContent).toContain('Gold');
+      expect(rootNode.querySelector('button[title="Edit customer tier"]')).toBeTruthy();
+      await waitFor(() => rootNode.textContent?.includes('Add attachment') ?? false, 'attachment uploader');
 
       const titlePencil = rootNode.querySelector<HTMLButtonElement>('button[title="Edit title"]');
       expect(titlePencil).toBeTruthy();
@@ -360,6 +441,22 @@ describe('Jira panel integration harness', () => {
       await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment'), 'comment request');
       await waitFor(() => rootNode.textContent?.includes('Looks good from the harness') ?? false, 'posted comment');
       expect(toasts.some((text) => text.includes('Commented on ORBIT-210'))).toBe(true);
+
+      findButton('New').click();
+      await waitFor(() => rootNode.ownerDocument.querySelector('.oc-create-dialog')?.textContent?.includes('Description') ?? false, 'create dialog metadata');
+      const createDialog = rootNode.ownerDocument.querySelector('.oc-create-dialog')!;
+      const summaryInput = createDialog.querySelector<HTMLInputElement>('.oc-create-fields input')!;
+      summaryInput.value = 'Created from the harness';
+      summaryInput.dispatchEvent(childEvent(summaryInput.ownerDocument.defaultView as unknown as Window, 'input'));
+      const createIssue = Array.from(createDialog.querySelectorAll<HTMLButtonElement>('.oc-create-actions button'))
+        .find((button) => button.textContent?.includes('Create issue'));
+      expect(createIssue).toBeTruthy();
+      createIssue!.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/create'), 'create request');
+      const createCall = serviceCalls.find((call) => call.path === '/edit/create');
+      expect(createCall?.body.fields).toMatchObject({ summary: 'Created from the harness' });
+      await waitFor(() => rootNode.textContent?.includes('Created from the harness') ?? false, 'created issue selected');
+      expect(toasts.some((text) => text.includes('Created ORBIT-300'))).toBe(true);
     });
   });
 });

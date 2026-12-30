@@ -14,6 +14,7 @@ import {
   parseProjectKeyList,
   priorityFilterNames,
   queryMentionsPriority,
+  rawJqlFromQuery,
   refusalMessage,
 } from './rules.ts';
 
@@ -143,6 +144,17 @@ describe('Jira Data Center helpers', () => {
       .toContain('filter = "777"');
     expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: null, boardFilter: 'x' }, []))
       .toThrow('board filter id is a number');
+    expect(rawJqlFromQuery('jql: project = ORBIT ORDER BY created DESC')).toBe('project = ORBIT ORDER BY created DESC');
+    expect(rawJqlFromQuery('jql:')).toBe('');
+    expect(rawJqlFromQuery('plain search')).toBeNull();
+    expect(buildJql({
+      state: 'open', people: 'me', priority: 'high', containerId: 'ORBIT',
+      query: 'jql: project = ORBIT AND labels = "frontend" ORDER BY created DESC',
+    }, []).jql).toBe('project = ORBIT AND labels = "frontend" ORDER BY created DESC');
+    expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: null, query: 'jql:   ' }, []))
+      .toThrow('Write JQL after jql:');
+    expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: null, query: `jql: ${'x'.repeat(4001)}` }, []))
+      .toThrow('Raw JQL is too long');
   });
 
   test('turns Jira refusals into readable messages', () => {

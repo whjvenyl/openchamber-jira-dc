@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import http, { type Server } from 'node:http';
 
-import { createServiceServer, MAX_BODY } from './server.ts';
+import { createServiceServer, MAX_BODY, MAX_UPLOAD_BODY } from './server.ts';
 import type { EditingHandler } from './editing.ts';
 
 const token = 'svc-tok';
@@ -73,7 +73,7 @@ describe('Jira tracker service server', () => {
       expect(comment.status).toBe(200);
       const labels = await app.request('/edit/labels', { method: 'POST', headers: auth, body: '{"query":"back"}' });
       expect(labels.status).toBe(200);
-      for (const path of ['/edit/update', '/edit/projects', '/edit/people', '/edit/me', '/edit/attachments', '/edit/attachment', '/edit/containers', '/edit/transitions', '/edit/transition']) {
+      for (const path of ['/edit/update', '/edit/projects', '/edit/people', '/edit/me', '/edit/attachments', '/edit/attachment', '/edit/containers', '/edit/transitions', '/edit/transition', '/edit/create-meta', '/edit/create', '/edit/filters', '/edit/links', '/edit/upload']) {
         const reply = await app.request(path, { method: 'POST', headers: auth, body: '{}' });
         expect(reply.status).toBe(200);
         expect(await reply.json()).toMatchObject({ ok: true, data: { path } });
@@ -98,6 +98,30 @@ describe('Jira tracker service server', () => {
       });
       expect(tooBig.status).toBe(413);
       expect(await tooBig.json()).toMatchObject({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('allows the larger edit upload body only on the upload route', async () => {
+    const app = await start(undefined, async (path, body) => ({
+      status: 200,
+      body: { ok: true, data: { path, bytes: body.length } },
+    }));
+    try {
+      const allowed = await app.request('/edit/upload', {
+        method: 'POST', headers: auth, body: 'x'.repeat(MAX_BODY + 1),
+      });
+      expect(allowed.status).toBe(200);
+      const tooBig = await app.request('/edit/upload', {
+        method: 'POST', headers: auth, body: 'x'.repeat(MAX_UPLOAD_BODY + 1),
+      });
+      expect(tooBig.status).toBe(413);
+      expect(await tooBig.json()).toMatchObject({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE' } });
+      const otherRoute = await app.request('/edit/comment', {
+        method: 'POST', headers: auth, body: 'x'.repeat(MAX_BODY + 1),
+      });
+      expect(otherRoute.status).toBe(413);
     } finally {
       await app.close();
     }

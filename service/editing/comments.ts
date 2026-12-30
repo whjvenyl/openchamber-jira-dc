@@ -9,7 +9,7 @@ export const createCommentHandlers = (ctx: EditingContext): Record<string, EditH
 
   const comment = async (input: unknown): Promise<EditCommentData> => {
     const { key, server } = parseTarget(input);
-    const token = await readToken();
+    const token = await readToken(server);
     const markdown = isRecord(input) && typeof input.body === 'string' ? input.body.trim() : '';
     if (markdown === '') throw new EditingError('A comment cannot be empty.', 400, 'INVALID');
     const body = markdownToWiki(markdown).trim() || markdown;

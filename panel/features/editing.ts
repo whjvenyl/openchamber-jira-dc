@@ -4,7 +4,7 @@
 import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk';
 import { mountButton, mountTextField } from '@openchamber/sdk/ui';
 
-import type { EditMeta } from '../../src/shared/edit-contract.ts';
+import type { EditCustomField, EditMeta } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
 import { openChoicePopover, type ChoiceOption } from '../ui/choice-popover.ts';
 import { el, svgNode, PENCIL_ICON } from '../ui/dom.ts';
@@ -12,8 +12,8 @@ import { personOptionsFrom, type PersonOption } from '../model/index.ts';
 
 export type InlineField = 'summary' | 'description' | 'priority' | 'dueDate' | 'storyPoints';
 export type PopoverField = 'assignee' | 'labels' | 'components' | 'fixVersions';
-export type EditableField = InlineField | PopoverField;
-export type InlineEdit = { field: InlineField; value: string; meta: EditMeta };
+export type EditableField = InlineField | PopoverField | `custom:${string}`;
+export type InlineEdit = { field: EditableField; value: string; selected: string[]; meta: EditMeta };
 
 export type EditingUser = { username: string; name: string };
 
@@ -38,7 +38,18 @@ export type EditingControllerOptions = {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export const inlineFieldLabel = (field: EditableField): string => {
+export const customFieldIdOf = (field: string): string | null =>
+  field.startsWith('custom:') ? field.slice('custom:'.length) : null;
+
+export const customFieldOf = (meta: EditMeta | null | undefined, field: string): EditCustomField | null => {
+  const id = customFieldIdOf(field);
+  if (!id || !meta) return null;
+  return meta.customFields.find((entry) => entry.id === id) ?? null;
+};
+
+export const inlineFieldLabel = (field: EditableField, meta?: EditMeta | null): string => {
+  const custom = customFieldOf(meta, field);
+  if (custom) return custom.name;
   switch (field) {
     case 'summary': return 'Summary';
     case 'description': return 'Description';
@@ -49,6 +60,7 @@ export const inlineFieldLabel = (field: EditableField): string => {
     case 'components': return 'Components';
     case 'fixVersions': return 'Fix versions';
     case 'storyPoints': return 'Story points';
+    default: return field;
   }
 };
 
@@ -59,6 +71,8 @@ export const inlineFieldForRow = (row: ReturnType<typeof import('../model/index.
   if (row.kind === 'assignee') return 'assignee';
   if (row.kind === 'labels') return 'labels';
   if (row.kind !== 'text') return null;
+  if (row.fieldId?.startsWith('custom:')) return row.fieldId as EditableField;
+  if (row.fieldId && /^customfield_\d+$/.test(row.fieldId)) return `custom:${row.fieldId}` as EditableField;
   if (row.fieldId === 'components') return 'components';
   if (row.fieldId === 'fix-version') return 'fixVersions';
   if (row.fieldId === 'story-points') return 'storyPoints';
@@ -90,14 +104,29 @@ export const createEditingController = (options: EditingControllerOptions) => {
   let currentUserKey: string | null = null;
   const toast = (settings: { kind: 'info' | 'success' | 'error'; message: string }): Promise<void> => Promise.resolve(options.toast(settings));
 
-  const inlineFieldValue = (meta: EditMeta, field: InlineField): string => {
+  const inlineFieldValue = (meta: EditMeta, field: EditableField): string => {
+    const custom = customFieldOf(meta, field);
+    if (custom) return custom.value;
     switch (field) {
       case 'summary': return meta.summary;
       case 'description': return meta.description;
       case 'priority': return meta.priority;
       case 'dueDate': return meta.dueDate;
       case 'storyPoints': return meta.storyPoints?.value ?? '';
+      default: return '';
     }
+  };
+
+  const inlineFieldSelected = (meta: EditMeta, field: EditableField): string[] => {
+    const custom = customFieldOf(meta, field);
+    return custom ? [...custom.selected] : [];
+  };
+
+  const isFieldEditable = (meta: EditMeta, field: EditableField): boolean => {
+    const custom = customFieldOf(meta, field);
+    if (custom) return custom.editable;
+    const key = field as keyof EditMeta['editable'];
+    return meta.editable[key] === true;
   };
 
   const loadInlineMeta = async (item: GuestTrackerItem): Promise<EditMeta | null> => {
@@ -120,16 +149,16 @@ export const createEditingController = (options: EditingControllerOptions) => {
     options.onRepaint();
   };
 
-  const openInlineEdit = async (item: GuestTrackerItem, field: InlineField): Promise<void> => {
+  const openInlineEdit = async (item: GuestTrackerItem, field: EditableField): Promise<void> => {
     if (!options.isConnected() || !options.getSelected() || inlineSaving) return;
     const meta = await loadInlineMeta(item);
     const selected = options.getSelected();
     if (!meta || !selected || selected.identifier !== item.identifier) return;
-    if (!meta.editable[field]) {
-      await toast({ kind: 'error', message: `${inlineFieldLabel(field)} is not editable for this issue.` }).catch(() => {});
+    if (!isFieldEditable(meta, field)) {
+      await toast({ kind: 'error', message: `${inlineFieldLabel(field, meta)} is not editable for this issue.` }).catch(() => {});
       return;
     }
-    inlineEdit = { field, value: inlineFieldValue(meta, field), meta };
+    inlineEdit = { field, value: inlineFieldValue(meta, field), selected: inlineFieldSelected(meta, field), meta };
     inlineError = null;
     options.onRepaint();
     setTimeout(() => {
@@ -146,7 +175,12 @@ export const createEditingController = (options: EditingControllerOptions) => {
     inlineError = null;
     options.onRepaint();
     try {
-      await options.api.update(item, { [edit.field]: edit.value });
+      const customId = customFieldIdOf(edit.field);
+      const custom = customFieldOf(edit.meta, edit.field);
+      const payload = customId
+        ? { customFields: { [customId]: custom?.kind === 'multiselect' ? edit.selected : edit.value } }
+        : { [edit.field]: edit.value };
+      await options.api.update(item, payload);
       inlineSaving = false;
       inlineEdit = null;
       inlineError = null;
@@ -154,7 +188,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
       inlineMetaKey = null;
       metaFailed.delete(item.identifier);
       options.invalidatePreview(item.identifier);
-      await toast({ kind: 'success', message: `Updated ${inlineFieldLabel(edit.field).toLowerCase()}` });
+      await toast({ kind: 'success', message: `Updated ${inlineFieldLabel(edit.field, edit.meta).toLowerCase()}` });
       await options.onUpdated(item);
     } catch (error) {
       inlineSaving = false;
@@ -208,7 +242,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
     const meta = await loadInlineMeta(item);
     if (!meta || options.getSelected()?.identifier !== item.identifier) return;
     if (!meta.editable[field]) {
-      await toast({ kind: 'error', message: `${inlineFieldLabel(field)} is not editable for this issue.` }).catch(() => {});
+      await toast({ kind: 'error', message: `${inlineFieldLabel(field, meta)} is not editable for this issue.` }).catch(() => {});
       return;
     }
     if (field === 'assignee') {
@@ -380,7 +414,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
     });
   };
 
-  const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElement => {
+  const renderInlineFieldEditor = (field: EditableField, edit: InlineEdit): HTMLElement => {
     const wrap = el('div', field === 'summary' ? 'oc-inline-field oc-inline-title' : 'oc-inline-field');
     const setValue = (value: string): void => {
       if (inlineEdit && inlineEdit.field === field) inlineEdit.value = value;
@@ -408,6 +442,108 @@ export const createEditingController = (options: EditingControllerOptions) => {
       disabled: inlineSaving,
       onClick: () => cancelInlineEdit(),
     });
+    const customField = customFieldOf(edit.meta, field);
+    if (customField) {
+      const wrap = el('div', 'oc-inline-field');
+      const setText = (value: string): void => {
+        if (inlineEdit && inlineEdit.field === field) inlineEdit.value = value;
+      };
+      const setSelected = (values: string[]): void => {
+        if (inlineEdit && inlineEdit.field === field) inlineEdit.selected = values;
+      };
+      if (customField.kind === 'textarea') {
+        const fieldWrap = el('div');
+        wrap.append(fieldWrap);
+        mountTextField(fieldWrap, {
+          label: customField.name,
+          value: edit.value,
+          multiline: true,
+          rows: 5,
+          placeholder: customField.name,
+          helper: 'Markdown-based text fields are saved as written.',
+          disabled: inlineSaving,
+          onChange: setText,
+        });
+        const area = fieldWrap.querySelector('textarea');
+        if (area) {
+          area.dataset.inlineInput = 'true';
+          area.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              cancelInlineEdit();
+            } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void saveInlineEdit();
+            }
+          });
+        }
+        if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
+        wrap.append(actions);
+        return wrap;
+      }
+      const row = el('div', 'oc-inline-row');
+      if (customField.kind === 'select') {
+        const select = el('select', 'oc-sdk-input') as HTMLSelectElement;
+        select.dataset.inlineInput = 'true';
+        select.disabled = inlineSaving;
+        if (!customField.required) {
+          const blank = document.createElement('option');
+          blank.value = '';
+          blank.textContent = 'None';
+          select.append(blank);
+        }
+        for (const option of customField.options) {
+          const node = document.createElement('option');
+          node.value = option.id;
+          node.textContent = option.name;
+          if (option.id === edit.value) node.selected = true;
+          select.append(node);
+        }
+        if (edit.value !== '' && !customField.options.some((option) => option.id === edit.value)) {
+          const node = document.createElement('option');
+          node.value = edit.value;
+          node.textContent = edit.value;
+          node.selected = true;
+          select.append(node);
+        }
+        select.addEventListener('change', () => setText(select.value));
+        select.addEventListener('keydown', onKeyDown);
+        row.append(select);
+      } else if (customField.kind === 'multiselect') {
+        const select = el('select', 'oc-sdk-input') as HTMLSelectElement;
+        select.multiple = true;
+        select.dataset.inlineInput = 'true';
+        select.disabled = inlineSaving;
+        select.size = Math.min(4, Math.max(2, customField.options.length));
+        for (const option of customField.options) {
+          const node = document.createElement('option');
+          node.value = option.id;
+          node.textContent = option.name;
+          if (edit.selected.includes(option.id)) node.selected = true;
+          select.append(node);
+        }
+        select.addEventListener('change', () => {
+          const values = Array.from(select.options).filter((option) => option.selected).map((option) => option.value);
+          setSelected(values);
+        });
+        select.addEventListener('keydown', onKeyDown);
+        row.append(select);
+      } else {
+        const input = el('input', 'oc-sdk-input') as HTMLInputElement;
+        input.type = customField.kind === 'date' ? 'date' : customField.kind === 'number' ? 'number' : 'text';
+        input.value = edit.value;
+        input.disabled = inlineSaving;
+        input.dataset.inlineInput = 'true';
+        input.placeholder = customField.kind === 'user' ? 'Username' : customField.name;
+        input.addEventListener('input', () => setText(input.value));
+        input.addEventListener('keydown', onKeyDown);
+        row.append(input);
+      }
+      row.append(actions);
+      wrap.append(row);
+      if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
+      return wrap;
+    }
     if (field === 'description') {
       const fieldWrap = el('div');
       wrap.append(fieldWrap);
@@ -477,7 +613,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
     const selected = options.getSelected();
     const meta = selected && inlineMetaKey === selected.identifier ? inlineMeta : null;
     for (const entry of pencilEntries) {
-      const editable = meta !== null && meta.editable[entry.field] === true;
+      const editable = meta !== null && isFieldEditable(meta, entry.field);
       entry.button.classList.toggle('oc-hidden', !editable);
     }
   };
@@ -500,6 +636,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
           inlineMeta = meta;
           metaFailed.delete(item.identifier);
           syncPencilVisibility();
+          if (meta.customFields.length > 0) options.onRepaint();
         }
         return meta;
       }).catch(() => {

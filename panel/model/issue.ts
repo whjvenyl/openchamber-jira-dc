@@ -1,6 +1,7 @@
 // Issue presentation helpers: state tone/glyph, age, metadata rows and progress.
 
 import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk';
+import type { EditCustomField } from '../../src/shared/edit-contract.ts';
 
 export type PanelTone = 'neutral' | 'primary' | 'info' | 'success' | 'warning' | 'error';
 
@@ -183,3 +184,16 @@ export const stateOptionsOf = (stateFilters: readonly string[]): Array<{ id: str
     .map((id) => ({ id, label: labels[id] ?? id }));
 };
 
+
+
+export const customFieldValueText = (field: EditCustomField): string => {
+  const optionName = (id: string): string => field.options.find((option) => option.id === id)?.name ?? id;
+  if (field.kind === 'multiselect') {
+    const names = field.selected.map(optionName).filter((name) => name.trim() !== '');
+    return names.length > 0 ? names.join(', ') : 'None';
+  }
+  if (field.kind === 'select') {
+    return field.value.trim() === '' ? 'None' : optionName(field.value);
+  }
+  return field.value.trim() === '' ? 'None' : field.value;
+};

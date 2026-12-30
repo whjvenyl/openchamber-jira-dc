@@ -4,6 +4,9 @@ import { createAttachmentHandlers } from './attachments.ts';
 import { createCatalogHandlers } from './catalog.ts';
 import { createCommentHandlers } from './comments.ts';
 import { createContainerHandlers } from './containers.ts';
+import { createCreateHandlers } from './create.ts';
+import { createFilterHandlers } from './filters.ts';
+import { createLinkHandlers } from './links.ts';
 import { createEditingContext, type JiraEditingOptions } from './context.ts';
 import { OPERATION_TIMEOUT_MS } from './constants.ts';
 import { createIssueFieldHandlers } from './meta.ts';
@@ -33,6 +36,9 @@ export const createJiraEditing = (options: JiraEditingOptions) => {
     ...createAttachmentHandlers(ctx),
     ...createContainerHandlers(ctx),
     ...createWorkflowHandlers(ctx),
+    ...createCreateHandlers(ctx),
+    ...createFilterHandlers(ctx),
+    ...createLinkHandlers(ctx),
   };
 
   return {

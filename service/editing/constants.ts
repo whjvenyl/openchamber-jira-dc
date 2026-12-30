@@ -1,5 +1,7 @@
 // Editing service limits and cache lifetimes.
 export const TOKEN_SETTING = 'editing-token';
+export const TOKENS_SETTING = 'editing-tokens';
+export const MAX_ATTACHMENT_UPLOAD_BYTES = 4_000_000;
 export const FIELD_CACHE_TTL_MS = 5 * 60 * 1_000;
 export const PROJECT_CACHE_TTL_MS = 5 * 60 * 1_000;
 export const MAX_RESPONSE_BYTES = 8_000_000;

@@ -20,7 +20,7 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
     if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
     const cached = containerCache.get(server);
     if (cached && cached.expiresAt > Date.now()) return { containers: cached.containers };
-    const token = await readToken();
+    const token = await readToken(server);
     const projectList = await loadProjects(server, token);
     const result: EditContainer[] = projectList.slice(0, 400).map((project) => ({
       id: project.key,

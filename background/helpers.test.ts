@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { branchHintFor, branchSlugOf, detectKeys, summarizeForChat } from './helpers.ts';
+import { branchHintFor, branchSlugOf, createIssueSummary, detectKeys, summarizeForChat } from './helpers.ts';
 
 describe('Jira chat helpers', () => {
   test('detects unique issue keys case-insensitively without matching words', () => {
@@ -49,5 +49,11 @@ describe('Jira chat helpers', () => {
     });
     expect(huge.length).toBeLessThanOrEqual(14_000);
     expect(huge).toContain('(truncated)');
+  });
+
+  test('turns selected text into a single trimmed Jira issue summary', () => {
+    expect(createIssueSummary('  Login\n\ntimeout   on mobile  ')).toBe('Login timeout on mobile');
+    expect(createIssueSummary('   ')).toBe('');
+    expect(createIssueSummary('x'.repeat(5_000)).length).toBe(4_096);
   });
 });

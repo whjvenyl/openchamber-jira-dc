@@ -855,6 +855,245 @@ var createJiraClient = (outbound) => {
 };
 var jiraTextOf = textOf;
 
+// service/http.ts
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+var CA_PATHS = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/ca-bundle.pem",
+  "/etc/ssl/cert.pem"
+];
+var cachedCa = null;
+var systemCa = () => {
+  if (cachedCa)
+    return cachedCa;
+  const list = [...tls.rootCertificates];
+  const files = [
+    process.env.NODE_EXTRA_CA_CERTS,
+    process.env.SSL_CERT_FILE,
+    `${process.env.HOME ?? ""}/.config/opencode/certs/ca-bundle.crt`,
+    `${process.env.HOME ?? ""}/.config/openchamber/certs/ca-bundle.crt`,
+    ...CA_PATHS
+  ].filter((value) => typeof value === "string" && value !== "");
+  for (const path of files) {
+    try {
+      const pem = fs.readFileSync(path, "utf8");
+      if (pem.trim() !== "")
+        list.push(pem);
+    } catch {}
+  }
+  cachedCa = list;
+  return list;
+};
+var matchesServer = (target, server) => {
+  try {
+    const base = new URL(server);
+    if (target.origin !== base.origin)
+      return false;
+    const prefix = base.pathname.replace(/\/+$/, "");
+    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
+  } catch {
+    return false;
+  }
+};
+var validateSameServerUrl = (raw, server) => {
+  if (raw.length > 4096)
+    return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password)
+    return null;
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    return null;
+  url.hash = "";
+  return matchesServer(url, server) ? url : null;
+};
+
+class HttpTransportError extends Error {
+  code;
+  constructor(message, code) {
+    super(message);
+    this.name = "HttpTransportError";
+    this.code = code;
+  }
+}
+var requestHttp = async (rawUrl, options = {}) => {
+  let url;
+  try {
+    url = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
+  } catch {
+    throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new HttpTransportError("Jira requests must use http or https.", "BAD_URL");
+  }
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const maxBytes = options.maxBytes ?? 8000000;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
+      if (settled)
+        return;
+      settled = true;
+      reject(error);
+    };
+    const client = url.protocol === "https:" ? https : http;
+    const request = client.request(url, {
+      method: options.method ?? "GET",
+      headers: options.headers ?? {},
+      timeout: timeoutMs,
+      ...url.protocol === "https:" ? { ca: systemCa() } : {}
+    }, (response) => {
+      const status = response.statusCode ?? 0;
+      const headers = response.headers;
+      const declared = Number(headers["content-length"] ?? "0");
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        response.destroy();
+        fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          response.destroy();
+          fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => {
+        if (settled)
+          return;
+        settled = true;
+        resolve({ status, headers, body: Buffer.concat(chunks) });
+      });
+      response.on("error", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
+    });
+    request.on("timeout", () => {
+      request.destroy();
+      fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
+    });
+    request.on("error", (error) => {
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+      fail(new HttpTransportError(`Jira could not be reached${detail}.`, "UNREACHABLE"));
+    });
+    if (options.body !== undefined)
+      request.write(options.body);
+    request.end();
+  });
+};
+
+// service/avatar.ts
+var MAX_IMAGE_BYTES = 2000000;
+var IMAGE_TIMEOUT_MS = 4000;
+var MAX_REDIRECTS = 3;
+var requestBinary = async (url, headers) => {
+  try {
+    const response = await requestHttp(url, { headers, timeoutMs: IMAGE_TIMEOUT_MS, maxBytes: MAX_IMAGE_BYTES });
+    return { status: response.status, headers: response.headers, body: response.body };
+  } catch (error) {
+    if (error instanceof HttpTransportError) {
+      throw new Error(error.code === "TOO_LARGE" ? "image too large" : error.code === "TIMEOUT" ? "image timeout" : "image request failed");
+    }
+    throw error;
+  }
+};
+var fetchAvatarBytes = async (rawUrl, server, options = {}) => {
+  let target = validateSameServerUrl(rawUrl, server);
+  if (!target)
+    return null;
+  const seen = new Set;
+  const ask = options.binary ?? requestBinary;
+  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (seen.has(target.href))
+      return null;
+    seen.add(target.href);
+    let answer;
+    try {
+      answer = await ask(target, {
+        accept: "image/*,*/*;q=0.8",
+        "user-agent": "Mozilla/5.0 (compatible; OpenChamber Jira Data Center)"
+      });
+    } catch {
+      return null;
+    }
+    if (answer.status >= 300 && answer.status < 400) {
+      const location = answer.headers.location;
+      if (typeof location !== "string" || location === "")
+        return null;
+      let next;
+      try {
+        next = new URL(location, target);
+      } catch {
+        return null;
+      }
+      target = validateSameServerUrl(next.href, server);
+      if (!target)
+        return null;
+      continue;
+    }
+    if (answer.status < 200 || answer.status >= 300)
+      return null;
+    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/") || answer.body.length === 0 || answer.body.length > MAX_IMAGE_BYTES)
+      return null;
+    return { bytes: answer.body, contentType: mime };
+  }
+  return null;
+};
+var MIME_BY_TYPE = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/gif": "image/gif",
+  "image/webp": "image/webp"
+};
+var avatarDataUrl = (avatar) => {
+  const mime = MIME_BY_TYPE[avatar.contentType];
+  if (!mime)
+    return null;
+  const url = `data:${mime};base64,${avatar.bytes.toString("base64")}`;
+  return url.length <= 2048 ? url : null;
+};
+var smallAvatarUrl = (url) => {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("size", "xsmall");
+    return parsed.href !== url ? parsed.href : null;
+  } catch {
+    return null;
+  }
+};
+var xmlEscape = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var initialsOf = (name) => {
+  const words = name.trim().split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0)
+    return "?";
+  if (words.length === 1)
+    return (words[0] ?? "?").slice(0, 2).toUpperCase();
+  return `${(words[0] ?? "").slice(0, 1)}${(words[1] ?? "").slice(0, 1)}`.toUpperCase() || "?";
+};
+var initialsAvatarDataUrl = (name) => {
+  const clean = name.trim();
+  const initials = initialsOf(clean);
+  const colors = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#d97706", "#dc2626", "#4f46e5", "#0d9488"];
+  let hash = 0;
+  for (let index = 0;index < clean.length; index += 1)
+    hash = hash * 31 + clean.charCodeAt(index) >>> 0;
+  const color = colors[hash % colors.length] ?? colors[0];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><text x="32" y="41" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-size="26" font-weight="600" fill="#fff">${xmlEscape(initials)}</text></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+};
+
 // service/fields.ts
 var EMPTY_SITE_FIELDS = { sprint: null, storyPoints: null, epicLink: null, epicName: null };
 var fieldDefs = (payload) => {
@@ -1448,387 +1687,7 @@ ${lines.join(`
 `).trim();
 };
 
-// service/http.ts
-import fs from "node:fs";
-import http from "node:http";
-import https from "node:https";
-import tls from "node:tls";
-var CA_PATHS = [
-  "/etc/ssl/certs/ca-certificates.crt",
-  "/etc/pki/tls/certs/ca-bundle.crt",
-  "/etc/ssl/ca-bundle.pem",
-  "/etc/ssl/cert.pem"
-];
-var cachedCa = null;
-var systemCa = () => {
-  if (cachedCa)
-    return cachedCa;
-  const list = [...tls.rootCertificates];
-  const files = [
-    process.env.NODE_EXTRA_CA_CERTS,
-    process.env.SSL_CERT_FILE,
-    `${process.env.HOME ?? ""}/.config/opencode/certs/ca-bundle.crt`,
-    `${process.env.HOME ?? ""}/.config/openchamber/certs/ca-bundle.crt`,
-    ...CA_PATHS
-  ].filter((value) => typeof value === "string" && value !== "");
-  for (const path of files) {
-    try {
-      const pem = fs.readFileSync(path, "utf8");
-      if (pem.trim() !== "")
-        list.push(pem);
-    } catch {}
-  }
-  cachedCa = list;
-  return list;
-};
-var matchesServer = (target, server) => {
-  try {
-    const base = new URL(server);
-    if (target.origin !== base.origin)
-      return false;
-    const prefix = base.pathname.replace(/\/+$/, "");
-    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
-  } catch {
-    return false;
-  }
-};
-var validateSameServerUrl = (raw, server) => {
-  if (raw.length > 4096)
-    return null;
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.username || url.password)
-    return null;
-  if (url.protocol !== "https:" && url.protocol !== "http:")
-    return null;
-  url.hash = "";
-  return matchesServer(url, server) ? url : null;
-};
-
-class HttpTransportError extends Error {
-  code;
-  constructor(message, code) {
-    super(message);
-    this.name = "HttpTransportError";
-    this.code = code;
-  }
-}
-var requestHttp = async (rawUrl, options = {}) => {
-  let url;
-  try {
-    url = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
-  } catch {
-    throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new HttpTransportError("Jira requests must use http or https.", "BAD_URL");
-  }
-  const timeoutMs = options.timeoutMs ?? 15000;
-  const maxBytes = options.maxBytes ?? 8000000;
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const fail = (error) => {
-      if (settled)
-        return;
-      settled = true;
-      reject(error);
-    };
-    const client = url.protocol === "https:" ? https : http;
-    const request = client.request(url, {
-      method: options.method ?? "GET",
-      headers: options.headers ?? {},
-      timeout: timeoutMs,
-      ...url.protocol === "https:" ? { ca: systemCa() } : {}
-    }, (response) => {
-      const status = response.statusCode ?? 0;
-      const headers = response.headers;
-      const declared = Number(headers["content-length"] ?? "0");
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        response.destroy();
-        fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
-        return;
-      }
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > maxBytes) {
-          response.destroy();
-          fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      response.on("end", () => {
-        if (settled)
-          return;
-        settled = true;
-        resolve({ status, headers, body: Buffer.concat(chunks) });
-      });
-      response.on("error", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
-    });
-    request.on("timeout", () => {
-      request.destroy();
-      fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
-    });
-    request.on("error", (error) => {
-      const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
-      fail(new HttpTransportError(`Jira could not be reached${detail}.`, "UNREACHABLE"));
-    });
-    if (options.body !== undefined)
-      request.write(options.body);
-    request.end();
-  });
-};
-
-// service/avatar.ts
-var MAX_IMAGE_BYTES = 2000000;
-var IMAGE_TIMEOUT_MS = 4000;
-var MAX_REDIRECTS = 3;
-var requestBinary = async (url, headers) => {
-  try {
-    const response = await requestHttp(url, { headers, timeoutMs: IMAGE_TIMEOUT_MS, maxBytes: MAX_IMAGE_BYTES });
-    return { status: response.status, headers: response.headers, body: response.body };
-  } catch (error) {
-    if (error instanceof HttpTransportError) {
-      throw new Error(error.code === "TOO_LARGE" ? "image too large" : error.code === "TIMEOUT" ? "image timeout" : "image request failed");
-    }
-    throw error;
-  }
-};
-var fetchAvatarBytes = async (rawUrl, server, options = {}) => {
-  let target = validateSameServerUrl(rawUrl, server);
-  if (!target)
-    return null;
-  const seen = new Set;
-  const ask = options.binary ?? requestBinary;
-  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
-    if (seen.has(target.href))
-      return null;
-    seen.add(target.href);
-    let answer;
-    try {
-      answer = await ask(target, {
-        accept: "image/*,*/*;q=0.8",
-        "user-agent": "Mozilla/5.0 (compatible; OpenChamber Jira Data Center)"
-      });
-    } catch {
-      return null;
-    }
-    if (answer.status >= 300 && answer.status < 400) {
-      const location = answer.headers.location;
-      if (typeof location !== "string" || location === "")
-        return null;
-      let next;
-      try {
-        next = new URL(location, target);
-      } catch {
-        return null;
-      }
-      target = validateSameServerUrl(next.href, server);
-      if (!target)
-        return null;
-      continue;
-    }
-    if (answer.status < 200 || answer.status >= 300)
-      return null;
-    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime.startsWith("image/") || answer.body.length === 0 || answer.body.length > MAX_IMAGE_BYTES)
-      return null;
-    return { bytes: answer.body, contentType: mime };
-  }
-  return null;
-};
-var MIME_BY_TYPE = {
-  "image/png": "image/png",
-  "image/jpeg": "image/jpeg",
-  "image/jpg": "image/jpeg",
-  "image/gif": "image/gif",
-  "image/webp": "image/webp"
-};
-var avatarDataUrl = (avatar) => {
-  const mime = MIME_BY_TYPE[avatar.contentType];
-  if (!mime)
-    return null;
-  const url = `data:${mime};base64,${avatar.bytes.toString("base64")}`;
-  return url.length <= 2048 ? url : null;
-};
-var smallAvatarUrl = (url) => {
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.set("size", "xsmall");
-    return parsed.href !== url ? parsed.href : null;
-  } catch {
-    return null;
-  }
-};
-var xmlEscape = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-var initialsOf = (name) => {
-  const words = name.trim().split(/\s+/).filter((word) => word !== "");
-  if (words.length === 0)
-    return "?";
-  if (words.length === 1)
-    return (words[0] ?? "?").slice(0, 2).toUpperCase();
-  return `${(words[0] ?? "").slice(0, 1)}${(words[1] ?? "").slice(0, 1)}`.toUpperCase() || "?";
-};
-var initialsAvatarDataUrl = (name) => {
-  const clean = name.trim();
-  const initials = initialsOf(clean);
-  const colors = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#d97706", "#dc2626", "#4f46e5", "#0d9488"];
-  let hash = 0;
-  for (let index = 0;index < clean.length; index += 1)
-    hash = hash * 31 + clean.charCodeAt(index) >>> 0;
-  const color = colors[hash % colors.length] ?? colors[0];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><text x="32" y="41" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-size="26" font-weight="600" fill="#fff">${xmlEscape(initials)}</text></svg>`;
-  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
-};
-
-// service/agile.ts
-var AGILE_PAGE_MAX = 50;
-var CACHE_TTL_MS = 5 * 60 * 1000;
-var seg = encodeURIComponent;
-var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var boardOf = (value) => {
-  if (!isRecord2(value))
-    return null;
-  const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
-  const id = rawId === null ? null : rawId.trim();
-  const name = textOf(value.name)?.trim() ?? null;
-  if (!id || !name)
-    return null;
-  const location = isRecord2(value.location) ? value.location : null;
-  return {
-    id,
-    name,
-    type: textOf(value.type)?.trim() ?? "",
-    projectKey: location ? textOf(location.projectKey)?.trim() ?? null : null,
-    projectName: location ? textOf(location.projectName)?.trim() ?? null : null
-  };
-};
-var isSprintless = (board) => board.type === "simple" || board.type === "kanban";
-var soft = (error, statuses) => error instanceof CallError && statuses.includes(error.status);
-var isBoardContainer = (id) => /^board-\d+$/.test(id);
-var isSprintContainer = (id) => /^sprint-\d+$/.test(id);
-var boardContainerOf = (boardId) => `board-${boardId}`;
-var sprintContainerOf = (sprintId) => `sprint-${sprintId}`;
-var boardIdOf = (containerId) => containerId.slice("board-".length);
-var sprintIdOf = (containerId) => containerId.slice("sprint-".length);
-var createJiraAgile = (client) => {
-  const boardFilterCache = new Map;
-  const boardProjectCache = new Map;
-  const siteBoards = async (call, budget) => {
-    const boards = [];
-    let startAt = 0;
-    while (boards.length < budget) {
-      let answer;
-      try {
-        answer = await client.request(call, "GET", "/rest/agile/1.0/board", {
-          query: { startAt: String(startAt), maxResults: String(AGILE_PAGE_MAX) }
-        });
-      } catch (error) {
-        if (soft(error, [400, 401, 403, 404]))
-          return boards;
-        throw error;
-      }
-      if (!isRecord2(answer))
-        throw new CallError("Jira answered an invalid board list.", 502, { code: "JIRA_MALFORMED" });
-      const values = Array.isArray(answer.values) ? answer.values : [];
-      for (const value of values) {
-        const board = boardOf(value);
-        if (board)
-          boards.push(board);
-        if (boards.length >= budget)
-          break;
-      }
-      if (values.length === 0 || answer.isLast === true || values.length < AGILE_PAGE_MAX)
-        break;
-      startAt += values.length;
-    }
-    return boards;
-  };
-  const boardSprints = async (call, board) => {
-    if (isSprintless(board))
-      return [];
-    let answer;
-    try {
-      answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(board.id)}/sprint`, {
-        query: { state: "active", maxResults: String(AGILE_PAGE_MAX) }
-      });
-    } catch (error) {
-      if (soft(error, [400, 403, 404]))
-        return [];
-      throw error;
-    }
-    if (!isRecord2(answer))
-      return [];
-    const values = Array.isArray(answer.values) ? answer.values : [];
-    const sprints = [];
-    for (const value of values.slice(0, AGILE_PAGE_MAX)) {
-      if (!isRecord2(value))
-        continue;
-      const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
-      const id = rawId === null ? null : rawId.trim();
-      const name = textOf(value.name)?.trim() ?? null;
-      if (!id || !name)
-        continue;
-      sprints.push({ id, name });
-    }
-    return sprints;
-  };
-  const boardFilterId = async (call, boardId) => {
-    const cacheKey = `${call.instance}\x00${boardId}`;
-    const cached = boardFilterCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now())
-      return cached.id;
-    let id = null;
-    try {
-      const config = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}/configuration`);
-      if (isRecord2(config) && isRecord2(config.filter)) {
-        const raw = typeof config.filter.id === "number" ? String(config.filter.id) : textOf(config.filter.id);
-        id = raw === null ? null : raw.trim() || null;
-      }
-    } catch {
-      id = null;
-    }
-    boardFilterCache.set(cacheKey, { id, expiresAt: Date.now() + CACHE_TTL_MS });
-    return id;
-  };
-  const boardProjectKey = async (call, boardId) => {
-    const cacheKey = `${call.instance}\x00${boardId}`;
-    const cached = boardProjectCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now())
-      return cached.key;
-    let key = null;
-    try {
-      const answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}`);
-      const board = boardOf(answer);
-      key = board?.projectKey ?? null;
-    } catch {
-      key = null;
-    }
-    boardProjectCache.set(cacheKey, { key, expiresAt: Date.now() + CACHE_TTL_MS });
-    return key;
-  };
-  const sprintBoardId = async (call, sprintId) => {
-    try {
-      const sprint = await client.request(call, "GET", `/rest/agile/1.0/sprint/${seg(sprintId)}`);
-      if (!isRecord2(sprint))
-        return null;
-      const raw = typeof sprint.originBoardId === "number" ? String(sprint.originBoardId) : textOf(sprint.originBoardId);
-      const id = raw === null ? null : raw.trim();
-      return id && id !== "" ? id : null;
-    } catch {
-      return null;
-    }
-  };
-  return { siteBoards, boardSprints, boardFilterId, boardProjectKey, sprintBoardId };
-};
-
-// service/provider.ts
+// service/provider/mappers.ts
 var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment";
 var LIST_FIELDS = "summary,status,priority,labels,assignee,reporter,issuetype,project,created,updated";
 var PAGE_SIZE = 50;
@@ -1887,7 +1746,6 @@ var fitItemBase = (item) => {
   }
 };
 var itemUrl = (instance, key) => `${instance.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`;
-var seg2 = encodeURIComponent;
 var absoluteJiraUrl = (instance, raw) => {
   if (raw === null)
     return null;
@@ -2052,7 +1910,228 @@ var issueListOf = (payload) => {
   }
   return payload.issues.filter(isRecord);
 };
-var createHandlers = (client, avatarFetch, readSettings) => {
+
+// service/provider/auth.ts
+var createAuthHandlers = (ctx) => {
+  const { client, avatarFetch, hasBrowseableProject } = ctx;
+  return {
+    "auth.probe": async (call) => {
+      let response;
+      try {
+        response = await client.raw(call, { method: "GET", path: "/rest/api/2/serverInfo", headers: { accept: "application/json" } });
+      } catch (error) {
+        return {
+          supported: false,
+          message: `${call.instance} could not be reached: ${error instanceof Error ? error.message : "unknown error"}`
+        };
+      }
+      if (response.status === 401 || response.status === 403 || response.status >= 300 && response.status < 400) {
+        return { supported: true, message: "Jira is reachable; connect the account." };
+      }
+      if (response.status !== 200) {
+        return { supported: false, message: `${call.instance} answered ${response.status} to /rest/api/2/serverInfo.` };
+      }
+      let info;
+      try {
+        info = JSON.parse(response.body);
+      } catch {
+        return { supported: false, message: `${call.instance} answered something other than JSON from /rest/api/2/serverInfo.` };
+      }
+      if (!isRecord(info))
+        return { supported: false, message: `${call.instance} is not a Jira server.` };
+      const deploymentType = textOf(info.deploymentType);
+      if (deploymentType && deploymentType.toLowerCase() === "cloud") {
+        return { supported: false, message: "This is a Jira Cloud site; connect a Jira Data Center or Server URL instead." };
+      }
+      const version = textOf(info.version);
+      return { supported: true, ...version ? { version } : {} };
+    },
+    "auth.verify": async (call) => {
+      const info = await client.request(call, "GET", "/rest/api/2/serverInfo");
+      if (isRecord(info) && typeof info.deploymentType === "string" && info.deploymentType.toLowerCase() === "cloud") {
+        throw new CallError("Only Jira Data Center and Server are supported; this is a Jira Cloud site.", 400, { code: "UNSUPPORTED_SITE" });
+      }
+      const me = await client.request(call, "GET", "/rest/api/2/myself");
+      if (!isRecord(me))
+        throw new CallError("Jira answered an invalid user record.", 502, { code: "JIRA_MALFORMED" });
+      const id = textOf(me.key) ?? textOf(me.accountId) ?? textOf(me.name);
+      if (!id)
+        throw new CallError("Jira answered no account id for this credential.", 502, { code: "JIRA_MALFORMED" });
+      if (!await hasBrowseableProject(call)) {
+        throw new CallError("This Jira account cannot browse any project. Add it to a project, then connect again.", 403, { code: "NO_PROJECT_ACCESS" });
+      }
+      const login = textOf(me.name) ?? textOf(me.emailAddress) ?? textOf(me.displayName) ?? id;
+      const account = { id, login };
+      const name = textOf(me.displayName);
+      if (name)
+        account.name = truncate(name, 256);
+      const sourceUrl = avatarUrlOf(call.instance, me);
+      let avatarUrl = null;
+      if (sourceUrl) {
+        const fetched = await avatarFetch(sourceUrl, call.instance);
+        if (fetched) {
+          avatarUrl = avatarDataUrl(fetched);
+          if (avatarUrl === null) {
+            const smaller = smallAvatarUrl(sourceUrl);
+            if (smaller) {
+              const small = await avatarFetch(smaller, call.instance);
+              if (small)
+                avatarUrl = avatarDataUrl(small);
+            }
+          }
+        }
+      }
+      account.avatarUrl = avatarUrl ?? initialsAvatarDataUrl(name ?? login ?? id);
+      return { account };
+    },
+    "auth.status": async () => ({ account: null })
+  };
+};
+
+// service/agile.ts
+var AGILE_PAGE_MAX = 50;
+var CACHE_TTL_MS = 5 * 60 * 1000;
+var seg = encodeURIComponent;
+var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var boardOf = (value) => {
+  if (!isRecord2(value))
+    return null;
+  const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+  const id = rawId === null ? null : rawId.trim();
+  const name = textOf(value.name)?.trim() ?? null;
+  if (!id || !name)
+    return null;
+  const location = isRecord2(value.location) ? value.location : null;
+  return {
+    id,
+    name,
+    type: textOf(value.type)?.trim() ?? "",
+    projectKey: location ? textOf(location.projectKey)?.trim() ?? null : null,
+    projectName: location ? textOf(location.projectName)?.trim() ?? null : null
+  };
+};
+var isSprintless = (board) => board.type === "simple" || board.type === "kanban";
+var soft = (error, statuses) => error instanceof CallError && statuses.includes(error.status);
+var isBoardContainer = (id) => /^board-\d+$/.test(id);
+var isSprintContainer = (id) => /^sprint-\d+$/.test(id);
+var boardContainerOf = (boardId) => `board-${boardId}`;
+var sprintContainerOf = (sprintId) => `sprint-${sprintId}`;
+var boardIdOf = (containerId) => containerId.slice("board-".length);
+var sprintIdOf = (containerId) => containerId.slice("sprint-".length);
+var createJiraAgile = (client) => {
+  const boardFilterCache = new Map;
+  const boardProjectCache = new Map;
+  const siteBoards = async (call, budget) => {
+    const boards = [];
+    let startAt = 0;
+    while (boards.length < budget) {
+      let answer;
+      try {
+        answer = await client.request(call, "GET", "/rest/agile/1.0/board", {
+          query: { startAt: String(startAt), maxResults: String(AGILE_PAGE_MAX) }
+        });
+      } catch (error) {
+        if (soft(error, [400, 401, 403, 404]))
+          return boards;
+        throw error;
+      }
+      if (!isRecord2(answer))
+        throw new CallError("Jira answered an invalid board list.", 502, { code: "JIRA_MALFORMED" });
+      const values = Array.isArray(answer.values) ? answer.values : [];
+      for (const value of values) {
+        const board = boardOf(value);
+        if (board)
+          boards.push(board);
+        if (boards.length >= budget)
+          break;
+      }
+      if (values.length === 0 || answer.isLast === true || values.length < AGILE_PAGE_MAX)
+        break;
+      startAt += values.length;
+    }
+    return boards;
+  };
+  const boardSprints = async (call, board) => {
+    if (isSprintless(board))
+      return [];
+    let answer;
+    try {
+      answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(board.id)}/sprint`, {
+        query: { state: "active", maxResults: String(AGILE_PAGE_MAX) }
+      });
+    } catch (error) {
+      if (soft(error, [400, 403, 404]))
+        return [];
+      throw error;
+    }
+    if (!isRecord2(answer))
+      return [];
+    const values = Array.isArray(answer.values) ? answer.values : [];
+    const sprints = [];
+    for (const value of values.slice(0, AGILE_PAGE_MAX)) {
+      if (!isRecord2(value))
+        continue;
+      const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+      const id = rawId === null ? null : rawId.trim();
+      const name = textOf(value.name)?.trim() ?? null;
+      if (!id || !name)
+        continue;
+      sprints.push({ id, name });
+    }
+    return sprints;
+  };
+  const boardFilterId = async (call, boardId) => {
+    const cacheKey = `${call.instance}\x00${boardId}`;
+    const cached = boardFilterCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.id;
+    let id = null;
+    try {
+      const config = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}/configuration`);
+      if (isRecord2(config) && isRecord2(config.filter)) {
+        const raw = typeof config.filter.id === "number" ? String(config.filter.id) : textOf(config.filter.id);
+        id = raw === null ? null : raw.trim() || null;
+      }
+    } catch {
+      id = null;
+    }
+    boardFilterCache.set(cacheKey, { id, expiresAt: Date.now() + CACHE_TTL_MS });
+    return id;
+  };
+  const boardProjectKey = async (call, boardId) => {
+    const cacheKey = `${call.instance}\x00${boardId}`;
+    const cached = boardProjectCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.key;
+    let key = null;
+    try {
+      const answer = await client.request(call, "GET", `/rest/agile/1.0/board/${seg(boardId)}`);
+      const board = boardOf(answer);
+      key = board?.projectKey ?? null;
+    } catch {
+      key = null;
+    }
+    boardProjectCache.set(cacheKey, { key, expiresAt: Date.now() + CACHE_TTL_MS });
+    return key;
+  };
+  const sprintBoardId = async (call, sprintId) => {
+    try {
+      const sprint = await client.request(call, "GET", `/rest/agile/1.0/sprint/${seg(sprintId)}`);
+      if (!isRecord2(sprint))
+        return null;
+      const raw = typeof sprint.originBoardId === "number" ? String(sprint.originBoardId) : textOf(sprint.originBoardId);
+      const id = raw === null ? null : raw.trim();
+      return id && id !== "" ? id : null;
+    } catch {
+      return null;
+    }
+  };
+  return { siteBoards, boardSprints, boardFilterId, boardProjectKey, sprintBoardId };
+};
+
+// service/provider/context.ts
+var seg2 = encodeURIComponent;
+var createProviderContext = (client, avatarFetch, readSettings) => {
   const priorityCache = new Map;
   const issueProjectCache = new Map;
   const fieldCache = new Map;
@@ -2399,76 +2478,34 @@ var createHandlers = (client, avatarFetch, readSettings) => {
     return item;
   };
   return {
-    "auth.probe": async (call) => {
-      let response;
-      try {
-        response = await client.raw(call, { method: "GET", path: "/rest/api/2/serverInfo", headers: { accept: "application/json" } });
-      } catch (error) {
-        return {
-          supported: false,
-          message: `${call.instance} could not be reached: ${error instanceof Error ? error.message : "unknown error"}`
-        };
-      }
-      if (response.status === 401 || response.status === 403 || response.status >= 300 && response.status < 400) {
-        return { supported: true, message: "Jira is reachable; connect the account." };
-      }
-      if (response.status !== 200) {
-        return { supported: false, message: `${call.instance} answered ${response.status} to /rest/api/2/serverInfo.` };
-      }
-      let info;
-      try {
-        info = JSON.parse(response.body);
-      } catch {
-        return { supported: false, message: `${call.instance} answered something other than JSON from /rest/api/2/serverInfo.` };
-      }
-      if (!isRecord(info))
-        return { supported: false, message: `${call.instance} is not a Jira server.` };
-      const deploymentType = textOf(info.deploymentType);
-      if (deploymentType && deploymentType.toLowerCase() === "cloud") {
-        return { supported: false, message: "This is a Jira Cloud site; connect a Jira Data Center or Server URL instead." };
-      }
-      const version = textOf(info.version);
-      return { supported: true, ...version ? { version } : {} };
-    },
-    "auth.verify": async (call) => {
-      const info = await client.request(call, "GET", "/rest/api/2/serverInfo");
-      if (isRecord(info) && typeof info.deploymentType === "string" && info.deploymentType.toLowerCase() === "cloud") {
-        throw new CallError("Only Jira Data Center and Server are supported; this is a Jira Cloud site.", 400, { code: "UNSUPPORTED_SITE" });
-      }
-      const me = await client.request(call, "GET", "/rest/api/2/myself");
-      if (!isRecord(me))
-        throw new CallError("Jira answered an invalid user record.", 502, { code: "JIRA_MALFORMED" });
-      const id = textOf(me.key) ?? textOf(me.accountId) ?? textOf(me.name);
-      if (!id)
-        throw new CallError("Jira answered no account id for this credential.", 502, { code: "JIRA_MALFORMED" });
-      if (!await hasBrowseableProject(call)) {
-        throw new CallError("This Jira account cannot browse any project. Add it to a project, then connect again.", 403, { code: "NO_PROJECT_ACCESS" });
-      }
-      const login = textOf(me.name) ?? textOf(me.emailAddress) ?? textOf(me.displayName) ?? id;
-      const account = { id, login };
-      const name = textOf(me.displayName);
-      if (name)
-        account.name = truncate(name, 256);
-      const sourceUrl = avatarUrlOf(call.instance, me);
-      let avatarUrl = null;
-      if (sourceUrl) {
-        const fetched = await avatarFetch(sourceUrl, call.instance);
-        if (fetched) {
-          avatarUrl = avatarDataUrl(fetched);
-          if (avatarUrl === null) {
-            const smaller = smallAvatarUrl(sourceUrl);
-            if (smaller) {
-              const small = await avatarFetch(smaller, call.instance);
-              if (small)
-                avatarUrl = avatarDataUrl(small);
-            }
-          }
-        }
-      }
-      account.avatarUrl = avatarUrl ?? initialsAvatarDataUrl(name ?? login ?? id);
-      return { account };
-    },
-    "auth.status": async () => ({ account: null }),
+    client,
+    agile,
+    avatarFetch,
+    readSettings,
+    pinnedProjects,
+    loadAgileContainers,
+    containerProjectKey,
+    priorityNames,
+    fieldCatalog,
+    siteFields,
+    searchedFieldNames,
+    explainFailureFields,
+    listProjects,
+    issueProjects,
+    viewedProjects,
+    activityProjects,
+    recentProjects,
+    projectOwnedBy,
+    hasBrowseableProject,
+    loadItem
+  };
+};
+
+// service/provider/items.ts
+var createItemHandlers = (ctx) => {
+  const { client, agile, loadItem, siteFields, priorityNames, explainFailureFields } = ctx;
+  const seg = encodeURIComponent;
+  return {
     "items.list": async (call, input) => {
       const state = typeof input.state === "string" ? input.state : "open";
       const people = input.people === "me" || input.people === "created" ? input.people : "any";
@@ -2566,7 +2603,7 @@ var createHandlers = (client, avatarFetch, readSettings) => {
       const stateId = typeof input.stateId === "string" ? input.stateId.trim() : "";
       if (!key || !stateId)
         throw new CallError("A valid issue key and state are required.", 400, { code: "INVALID" });
-      const current = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}`, {
+      const current = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}`, {
         query: { fields: "status" }
       }));
       if (!current || !isRecord(current))
@@ -2575,14 +2612,14 @@ var createHandlers = (client, avatarFetch, readSettings) => {
       const currentId = isRecord(fields.status) ? textOf(fields.status.id) : null;
       if (currentId === stateId)
         return { item: await loadItem(call, key, true) };
-      const transitions = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/transitions`));
+      const transitions = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}/transitions`));
       const options = transitions && Array.isArray(transitions.transitions) ? transitions.transitions.filter(isRecord) : [];
       const transition = options.find((entry) => isRecord(entry.to) && textOf(entry.to.id) === stateId);
       if (!transition || transition.id === undefined || transition.id === null) {
         throw new CallError("No workflow transition from the current status to that state.", 409, { code: "TRANSITION_NOT_FOUND" });
       }
       try {
-        await client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/transitions`, {
+        await client.request(call, "POST", `/rest/api/2/issue/${seg(key)}/transitions`, {
           body: { transition: { id: String(transition.id) } }
         });
       } catch (error) {
@@ -2593,7 +2630,8 @@ var createHandlers = (client, avatarFetch, readSettings) => {
       return { item: await loadItem(call, key, true) };
     },
     "items.liveSummaries": async (call, input) => {
-      const keys = Array.isArray(input.identifiers) ? [...new Set(input.identifiers.filter((value) => typeof value === "string").map(normalizeIssueKey).filter((value) => value !== null))].slice(0, TRACKER_PROVIDER_LIVE_SUMMARIES_MAX) : [];
+      const rawIdentifiers = Array.isArray(input.identifiers) ? input.identifiers : [];
+      const keys = [...new Set(rawIdentifiers.filter((value) => typeof value === "string").map((value) => normalizeIssueKey(value)).filter((value) => value !== null))].slice(0, TRACKER_PROVIDER_LIVE_SUMMARIES_MAX);
       if (keys.length === 0)
         return { items: [] };
       const jql = `key in (${keys.map((key) => `"${key}"`).join(", ")})`;
@@ -2621,6 +2659,42 @@ var createHandlers = (client, avatarFetch, readSettings) => {
       });
       return { items };
     },
+    "comments.create": async (call, input) => {
+      const key = normalizeIssueKey(input.identifier);
+      const markdown = typeof input.body === "string" ? input.body.trim() : "";
+      if (!key || markdown === "")
+        throw new CallError("A valid issue key and comment body are required.", 400, { code: "INVALID" });
+      const body = markdownToWiki(markdown).trim() || markdown;
+      const comment = await client.orNull(client.request(call, "POST", `/rest/api/2/issue/${seg(key)}/comment`, {
+        body: { body }
+      }));
+      if (!comment)
+        return { comment: null };
+      if (!isRecord(comment))
+        throw new CallError("Jira answered an invalid comment record.", 502, { code: "JIRA_MALFORMED" });
+      const id = comment.id === undefined || comment.id === null ? "" : String(comment.id);
+      if (!id)
+        throw new CallError("Jira created the comment but answered no id.", 502, { code: "JIRA_MALFORMED" });
+      return { comment: { id: truncate(id, 1024) } };
+    }
+  };
+};
+
+// service/provider/workspace.ts
+var createWorkspaceHandlers = (ctx) => {
+  const seg = encodeURIComponent;
+  const {
+    client,
+    pinnedProjects,
+    loadAgileContainers,
+    containerProjectKey,
+    listProjects,
+    recentProjects,
+    viewedProjects,
+    activityProjects,
+    projectOwnedBy
+  } = ctx;
+  return {
     "states.list": async (call, input) => {
       const rawContainer = typeof input.containerId === "string" ? input.containerId.trim() : "";
       let statuses = [];
@@ -2628,7 +2702,7 @@ var createHandlers = (client, avatarFetch, readSettings) => {
         const projectKey = await containerProjectKey(call, rawContainer);
         if (!projectKey)
           throw new CallError(`"${rawContainer}" is not a Jira project key, sprint, or board.`, 400, { code: "INVALID" });
-        const groups = await client.request(call, "GET", `/rest/api/2/project/${seg2(projectKey)}/statuses`);
+        const groups = await client.request(call, "GET", `/rest/api/2/project/${seg(projectKey)}/statuses`);
         if (!Array.isArray(groups))
           throw new CallError("Jira answered invalid project statuses.", 502, { code: "JIRA_MALFORMED" });
         for (const group of groups.filter(isRecord)) {
@@ -2769,27 +2843,11 @@ var createHandlers = (client, avatarFetch, readSettings) => {
           break;
       }
       return { filters };
-    },
-    "comments.create": async (call, input) => {
-      const key = normalizeIssueKey(input.identifier);
-      const markdown = typeof input.body === "string" ? input.body.trim() : "";
-      if (!key || markdown === "")
-        throw new CallError("A valid issue key and comment body are required.", 400, { code: "INVALID" });
-      const body = markdownToWiki(markdown).trim() || markdown;
-      const comment = await client.orNull(client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/comment`, {
-        body: { body }
-      }));
-      if (!comment)
-        return { comment: null };
-      if (!isRecord(comment))
-        throw new CallError("Jira answered an invalid comment record.", 502, { code: "JIRA_MALFORMED" });
-      const id = comment.id === undefined || comment.id === null ? "" : String(comment.id);
-      if (!id)
-        throw new CallError("Jira created the comment but answered no id.", 502, { code: "JIRA_MALFORMED" });
-      return { comment: { id: truncate(id, 1024) } };
     }
   };
 };
+
+// service/provider/index.ts
 var failureOf = (error) => {
   const failure = {
     message: truncate(error instanceof Error ? error.message : String(error), TRACKER_PROVIDER_ERROR_MESSAGE_MAX) || "Unexpected failure"
@@ -2818,7 +2876,12 @@ var HEALTH_METHODS = new Set([
 ]);
 var createJiraTrackerProvider = (options) => {
   const client = createJiraClient(options.outbound);
-  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes, options.readSettings);
+  const ctx = createProviderContext(client, options.avatarFetch ?? fetchAvatarBytes, options.readSettings);
+  const handlers = {
+    ...createAuthHandlers(ctx),
+    ...createItemHandlers(ctx),
+    ...createWorkspaceHandlers(ctx)
+  };
   const healthNotes = new Map;
   const answer = async (request) => {
     const call = {
@@ -2861,7 +2924,6 @@ var createJiraTrackerProvider = (options) => {
     }
   };
 };
-
 // service/server.ts
 import { createServer } from "node:http";
 

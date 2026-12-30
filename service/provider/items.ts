@@ -152,7 +152,13 @@ export const createItemHandlers = (ctx: ProviderContext): ProviderHandlerMap => 
       const options = transitions && Array.isArray(transitions.transitions) ? transitions.transitions.filter(isRecord) as JiraTransition[] : [];
       const transition = options.find((entry) => isRecord(entry.to) && textOf(entry.to.id) === stateId);
       if (!transition || transition.id === undefined || transition.id === null) {
-        throw new CallError('No workflow transition from the current status to that state.', 409, { code: 'TRANSITION_NOT_FOUND' });
+        const allowed = options.flatMap((entry) => {
+          const to = isRecord(entry.to) ? entry.to : null;
+          const label = (to ? textOf(to.name) : null) ?? textOf(entry.name);
+          return label ? [label] : [];
+        });
+        const suffix = allowed.length > 0 ? ` Allowed from the current status: ${allowed.join(', ')}.` : '';
+        throw new CallError(`No workflow transition from the current status to that state.${suffix}`, 409, { code: 'TRANSITION_NOT_FOUND' });
       }
       try {
         await client.request<unknown>(call, 'POST', `/rest/api/2/issue/${seg(key)}/transitions`, {

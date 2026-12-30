@@ -323,6 +323,7 @@ describe('Jira Data Center tracker provider', () => {
 
     const unavailable = await app.ask('items.updateState', { id: 'PROJ-1', stateId: '99' });
     expect(unavailable).toMatchObject({ ok: false, error: { status: 409, code: 'TRANSITION_NOT_FOUND' } });
+    expect((unavailable as { error: { message: string } }).error.message).toContain('Allowed from the current status: In Progress.');
   });
 
   test('lists containers, states and live summaries, and creates comments', async () => {

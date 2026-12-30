@@ -29,6 +29,9 @@ import {
   commentsCountLabel,
   detailMetaRows,
   issueKeyFromInput,
+  mergeProjectOptions,
+  projectOptionsFrom,
+  type ProjectOption,
   stateLook,
   PEOPLE_OPTIONS,
   PRESET_DEFS,
@@ -64,6 +67,10 @@ let recent: string[] = [];
 let recentTimer: ReturnType<typeof setTimeout> | null = null;
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 let latestPreview: { jql: string; warning?: string } = { jql: '' };
+let projectFilter: string | null = null;
+let projectCatalog: ProjectOption[] = [];
+let projectServiceTried = false;
+let activePreset: string | null = PRESET_DEFS[0]?.id ?? null;
 
 type EditOption = { id: string; name: string };
 type EditMeta = {
@@ -287,13 +294,19 @@ style.textContent = `
   .oc-status-card { padding: 12px; }
   .oc-list-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; }
-  .oc-filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; }
-  .oc-filter-row .oc-sdk-select { flex: 0 0 auto; }
-  .oc-filter-row .oc-sdk-select .oc-sdk-trigger { min-width: 0; }
-  .oc-preset-row { display: flex; align-items: center; gap: 4px; margin-inline: -8px; }
-  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-width: 0; flex: 1 1 auto; }
-  .oc-preset-row .oc-icon-btn { flex: none; margin-inline-end: -2px; }
-  .oc-recents { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-inline: -8px; margin-top: -2px; }
+  .oc-filter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+  .oc-filter-row .oc-sdk-select { flex: 1 1 0; min-width: 0; position: relative; }
+  .oc-filter-row .oc-sdk-select:first-child { flex: 1.3 1 0; }
+  .oc-filter-row .oc-sdk-field-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .oc-filter-row .oc-sdk-select .oc-sdk-trigger { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; font-size: 12px; }
+  .oc-preset-row { display: flex; align-items: center; gap: 4px; }
+  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-width: 0; flex: 1 1 auto; padding: 2px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); }
+  .oc-presets .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px; border-radius: calc(var(--oc-radius) - 4px); }
+  .oc-presets .oc-sdk-btn[data-variant="secondary"] { background: var(--oc-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  .oc-preset-row .oc-icon-btn { flex: none; }
+  .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -2px; }
+  .oc-recents .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 8px; border-radius: 999px; background: var(--oc-muted-surface); color: var(--oc-muted); }
+  .oc-recents .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
   .oc-chip-label { font-size: 11px; color: var(--oc-muted); margin-inline-end: 2px; }
   .oc-suggest { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px; background: var(--oc-elevated); font-size: 12px; }
   .oc-suggest-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 4px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -407,8 +420,8 @@ style.textContent = `
   @media (max-width: 520px) {
     .oc-state-pill { max-width: 96px; }
     .oc-filters { padding-inline: 10px; }
-    .oc-filter-row { gap: 8px 12px; }
-    .oc-filter-row .oc-sdk-select { flex: 1 1 140px; }
+    .oc-filter-row { gap: 6px; }
+    .oc-filter-row .oc-sdk-select { flex: 1 1 0; }
     .oc-list-scroll { padding-inline: 4px; }
     .oc-detail-scroll { padding-inline: 10px; }
     .oc-detail-footer { padding-inline: 10px; }
@@ -439,16 +452,24 @@ const presetRow = el('div', 'oc-preset-row');
 filters.append(presetRow);
 const presetBox = el('div', 'oc-presets');
 presetRow.append(presetBox);
+const presetButtons: Array<{ id: string; handle: ReturnType<typeof mountButton> }> = [];
+const syncPresetButtons = (): void => {
+  for (const button of presetButtons) {
+    button.handle.update({ variant: button.id === activePreset ? 'secondary' : 'ghost' });
+  }
+};
 for (const preset of PRESET_DEFS) {
-  mountButton(presetBox, {
+  const handle = mountButton(presetBox, {
     label: preset.label,
-    variant: 'ghost',
+    variant: preset.id === activePreset ? 'secondary' : 'ghost',
     size: 'xs',
     onClick: () => void applyPreset(preset.id),
   });
+  presetButtons.push({ id: preset.id, handle });
 }
 iconButton(presetRow, 'Refresh issues', REFRESH_ICON, () => {
   previewCache.clear();
+  projectServiceTried = false;
   if (selected) {
     void selectItem(selected.identifier);
     return;
@@ -458,13 +479,26 @@ iconButton(presetRow, 'Refresh issues', REFRESH_ICON, () => {
 
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);
-const peopleSelect = mountSelect(filterRow, {
-  label: 'People',
-  value: peopleFilter,
-  options: [...PEOPLE_OPTIONS],
+
+const projectSelectOptions = (): Array<{ id: string; label: string; hint?: string }> => [
+  { id: 'all', label: 'All projects' },
+  ...projectCatalog,
+];
+const updateProjectSelect = (): void => {
+  projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });
+};
+
+const projectSelect = mountSelect(filterRow, {
+  label: 'Project',
+  value: projectFilter ?? 'all',
+  options: projectSelectOptions(),
+  searchable: true,
+  searchPlaceholder: 'Search projects',
   onChange: (id) => {
-    peopleFilter = id === 'created' || id === 'any' ? id : 'me';
-    peopleSelect.update({ value: peopleFilter });
+    projectFilter = id === 'all' ? null : id;
+    projectSelect.update({ value: projectFilter ?? 'all' });
+    activePreset = null;
+    syncPresetButtons();
     void reload();
   },
 });
@@ -475,9 +509,54 @@ const stateSelect = mountSelect(filterRow, {
   onChange: (id) => {
     stateFilter = id;
     stateSelect.update({ value: stateFilter });
+    activePreset = null;
+    syncPresetButtons();
     void reload();
   },
 });
+const peopleSelect = mountSelect(filterRow, {
+  label: 'People',
+  value: peopleFilter,
+  options: [...PEOPLE_OPTIONS],
+  onChange: (id) => {
+    peopleFilter = id === 'created' || id === 'any' ? id : 'me';
+    peopleSelect.update({ value: peopleFilter });
+    activePreset = null;
+    syncPresetButtons();
+    void reload();
+  },
+});
+
+const absorbProjectsFromItems = (): void => {
+  const containers = items.flatMap((item) => (item.container ? [item.container] : []));
+  if (containers.length === 0) return;
+  const merged = mergeProjectOptions(projectCatalog, projectOptionsFrom(containers));
+  const same = merged.length === projectCatalog.length
+    && merged.every((option, index) => option.id === projectCatalog[index]?.id && option.hint === projectCatalog[index]?.hint);
+  if (same) return;
+  projectCatalog = merged;
+  updateProjectSelect();
+};
+
+const loadProjectCatalog = async (): Promise<void> => {
+  if (projectServiceTried) return;
+  const issueUrl = selected?.url ?? items[0]?.url;
+  if (!issueUrl) return;
+  projectServiceTried = true;
+  try {
+    const answer = await serviceCall<{ projects: Array<{ key: string; name: string }> }>('/edit/projects', { issueUrl });
+    const incoming = projectOptionsFrom(answer.projects.map((project) => ({ id: project.key, key: project.key, name: project.name })));
+    const merged = mergeProjectOptions(projectCatalog, incoming);
+    const same = merged.length === projectCatalog.length
+      && merged.every((option, index) => option.id === projectCatalog[index]?.id && option.hint === projectCatalog[index]?.hint);
+    if (!same) {
+      projectCatalog = merged;
+      updateProjectSelect();
+    }
+  } catch {
+    // The editing token is optional; projects seen in loaded issues still filter.
+  }
+};
 
 const searchWrap = el('div');
 filters.append(searchWrap);
@@ -506,6 +585,15 @@ const applyPreviewFilters = (jql: string) => {
   const nextState = jql.includes('statusCategory != Done') ? 'open' : 'all';
   stateFilter = nextState;
   stateSelect.update({ value: stateFilter });
+  const projectMatch = /project\s*=\s*"([A-Za-z][A-Za-z0-9_]*)"/.exec(jql);
+  if (projectMatch?.[1]) {
+    const key = projectMatch[1].toUpperCase();
+    projectFilter = key;
+    projectCatalog = mergeProjectOptions(projectCatalog, projectOptionsFrom([{ id: key, key, name: key }]));
+    updateProjectSelect();
+  }
+  activePreset = null;
+  syncPresetButtons();
   void reload();
 };
 
@@ -528,6 +616,8 @@ searchField = mountSearchField(searchWrap, {
     search = value;
     const key = issueKeyFromInput(value);
     query = value.trim() === '' ? null : (key ?? value.trim());
+    activePreset = null;
+    syncPresetButtons();
     scheduleSuggest(value);
     updatePreview(value);
     scheduleRecentPersist(value);
@@ -709,6 +799,8 @@ const scheduleRecentPersist = (value: string): void => {
 
 const applyPreset = async (id: string): Promise<void> => {
   const preset = presetToFilters(id);
+  activePreset = id;
+  syncPresetButtons();
   peopleFilter = preset.people === 'created' || preset.people === 'any' ? preset.people : 'me';
   stateFilter = preset.state;
   search = preset.query;
@@ -1417,6 +1509,7 @@ const read = async (append: boolean): Promise<void> => {
       state: stateFilter,
       people: peopleFilter,
       priority: 'all',
+      ...(projectFilter !== null ? { containerId: projectFilter } : {}),
     });
     if (seq !== requestSeq) return;
     if (!answer.connected) {
@@ -1433,6 +1526,8 @@ const read = async (append: boolean): Promise<void> => {
     items = [...items, ...answer.items.filter((item) => !known.has(item.id))];
     cursor = answer.cursor;
     hasMore = answer.hasMore;
+    absorbProjectsFromItems();
+    void loadProjectCatalog();
   } catch (error) {
     if (seq !== requestSeq) return;
     if (!append) items = [];

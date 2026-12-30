@@ -134,6 +134,37 @@ export const childrenProgress = (item: GuestTrackerItem): { done: number; total:
   };
 };
 
+export type ProjectOption = { id: string; label: string; hint?: string };
+
+// Project filter options use the project key as the compact trigger label and
+// the project name as the popup hint. Only real Jira project keys are kept.
+export const projectOptionsFrom = (
+  containers: ReadonlyArray<{ id?: string | null; key?: string | null; name?: string | null }>,
+): ProjectOption[] => {
+  const options = new Map<string, ProjectOption>();
+  for (const container of containers) {
+    const key = typeof container.key === 'string' ? container.key.trim().toUpperCase() : '';
+    const id = key !== '' ? key : (typeof container.id === 'string' ? container.id.trim().toUpperCase() : '');
+    if (!/^[A-Z][A-Z0-9_]+$/.test(id)) continue;
+    const name = typeof container.name === 'string' ? container.name.trim() : '';
+    options.set(id, { id, label: id, ...(name !== '' && name !== id ? { hint: name } : {}) });
+  }
+  return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
+};
+
+export const mergeProjectOptions = (
+  current: readonly ProjectOption[],
+  incoming: readonly ProjectOption[],
+): ProjectOption[] => {
+  const options = new Map<string, ProjectOption>();
+  for (const option of current) options.set(option.id, option);
+  for (const option of incoming) {
+    const previous = options.get(option.id);
+    options.set(option.id, { ...previous, ...option });
+  }
+  return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
+};
+
 export const PEOPLE_OPTIONS = [
   { id: 'me', label: 'Assigned to me' },
   { id: 'created', label: 'Created by me' },

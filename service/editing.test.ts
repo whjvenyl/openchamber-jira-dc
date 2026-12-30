@@ -44,6 +44,9 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {})
     calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
     const path = new URL(url).pathname;
     if (method === 'GET' && path.endsWith('/rest/api/2/field')) return json(fieldCatalog);
+    if (method === 'GET' && path.endsWith('/rest/api/2/project')) {
+      return json([{ id: '10001', key: 'PROJ', name: 'Project One' }, { id: '10002', key: 'ENG', name: 'Engineering' }, { key: '' }]);
+    }
     if (method === 'GET' && path.endsWith('/editmeta')) return json(editmeta);
     if (method === 'GET' && path.endsWith('/issue/PROJ-1')) return json(issue);
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
@@ -165,6 +168,21 @@ describe('Jira panel editing service', () => {
     const empty = await editing.handle('/edit/comment', JSON.stringify({ identifier: 'PROJ-1', issueUrl, body: '   ' }));
     expect(empty.status).toBe(400);
     expect(empty.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+  });
+
+  test('lists project filter options from Jira and caches them', async () => {
+    const { calls, editing } = fakeJira();
+    const first = await editing.handle('/edit/projects', JSON.stringify({ issueUrl }));
+    expect(first).toEqual({
+      status: 200,
+      body: { ok: true, data: { projects: [
+        { key: 'ENG', name: 'Engineering' },
+        { key: 'PROJ', name: 'Project One' },
+      ] } },
+    });
+    const second = await editing.handle('/edit/projects', JSON.stringify({ issueUrl }));
+    expect(second.status).toBe(200);
+    expect(calls.filter((call) => call.url.endsWith('/rest/api/2/project')).length).toBe(1);
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

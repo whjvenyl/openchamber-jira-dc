@@ -6,6 +6,8 @@ import {
   dedupeRecent,
   detailMetaRows,
   issueKeyFromInput,
+  mergeProjectOptions,
+  projectOptionsFrom,
   stateLook,
   commentsCountLabel,
   childrenProgress,
@@ -71,6 +73,23 @@ describe('Jira rail panel helpers', () => {
         { provider: 'ext-jira-datacenter', id: 'PROJ-3', identifier: 'PROJ-3', title: 'Child open', url: 'https://jira.example.com/browse/PROJ-3', state: { id: '1', name: 'Open', category: 'todo' } },
       ],
     })).toEqual({ done: 1, total: 2, more: false });
+  });
+
+  test('builds and merges project filter options with key labels and name hints', () => {
+    const fromItems = projectOptionsFrom([
+      { id: 'SBIM', key: 'SBIM', name: 'SUPERB Immobilien / PPM' },
+      { id: 'JEAP', key: 'JEAP', name: 'jEAP' },
+      { id: 'not a project', key: null, name: 'Board' },
+    ]);
+    expect(fromItems).toEqual([
+      { id: 'JEAP', label: 'JEAP', hint: 'jEAP' },
+      { id: 'SBIM', label: 'SBIM', hint: 'SUPERB Immobilien / PPM' },
+    ]);
+    const merged = mergeProjectOptions(fromItems, projectOptionsFrom([
+      { id: 'ENG', key: 'eng', name: 'Engineering' },
+      { id: 'JEAP', key: 'JEAP', name: 'jEAP' },
+    ]));
+    expect(merged.map((option) => option.id)).toEqual(['ENG', 'JEAP', 'SBIM']);
   });
 
   test('maps state options, presets and recent searches', () => {

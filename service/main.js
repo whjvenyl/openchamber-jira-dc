@@ -2880,7 +2880,7 @@ var createServiceServer = ({ token, tracker, editing }) => {
       }
       return;
     }
-    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment")) {
+    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects")) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);
@@ -2918,6 +2918,7 @@ import http2 from "node:http";
 import https2 from "node:https";
 var TOKEN_SETTING = "editing-token";
 var FIELD_CACHE_TTL_MS = 5 * 60 * 1000;
+var PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
 var MAX_RESPONSE_BYTES = 8000000;
 var REQUEST_TIMEOUT_MS = 15000;
 
@@ -3102,6 +3103,7 @@ var parseLabels = (value) => {
 };
 var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
   const fieldCache = new Map;
+  const projectCache = new Map;
   const readToken = async () => {
     let settings = {};
     try {
@@ -3360,6 +3362,37 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
     }
     return { identifier: key, updated: true };
   };
+  const projects = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const cached = projectCache.get(server);
+    if (cached && cached.expiresAt > Date.now())
+      return { projects: cached.projects };
+    const token = await readToken();
+    const payload = await api(server, token, "GET", "/rest/api/2/project");
+    const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : null;
+    if (!values)
+      throw new EditingError("Jira answered an invalid project list.", 502, "JIRA_MALFORMED");
+    const seen = new Set;
+    const list = [];
+    for (const entry of values) {
+      if (!isRecord(entry))
+        continue;
+      const key = normalizeProjectKey(entry.key);
+      const name = textOf(entry.name)?.trim() ?? "";
+      if (!key || name === "" || seen.has(key))
+        continue;
+      seen.add(key);
+      list.push({ key, name: truncate(name, 256) });
+      if (list.length >= 500)
+        break;
+    }
+    list.sort((left, right) => left.key.localeCompare(right.key));
+    projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { projects: list };
+  };
   const comment = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -3398,6 +3431,10 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
         if (path === "/edit/comment") {
           const input = JSON.parse(rawBody);
           return { status: 200, body: { ok: true, data: await comment(input) } };
+        }
+        if (path === "/edit/projects") {
+          const input = JSON.parse(rawBody);
+          return { status: 200, body: { ok: true, data: await projects(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: "Unknown Jira edit route.", code: "NOT_FOUND" } } };
       } catch (error) {

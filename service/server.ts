@@ -2,6 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { TRACKER_PROVIDER_PATH, type TrackerProviderResult } from '@openchamber/sdk';
 
+import type { EditingHandler } from './editing.ts';
+
 // Loopback HTTP server for the Jira tracker service. OpenChamber posts each
 // tracker call to `/tracker` with the service bearer token.
 
@@ -11,6 +13,7 @@ const MAX_ERROR = 400;
 export type ServiceServerOptions = {
   token: string;
   tracker: (body: string) => Promise<TrackerProviderResult | null>;
+  editing?: EditingHandler;
 };
 
 const answer = (response: ServerResponse, status: number, body: unknown) => {
@@ -49,7 +52,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, tracker }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, tracker, editing }: ServiceServerOptions): Server => {
   const authorized = (request: IncomingMessage) => token !== '' && request.headers.authorization === `Bearer ${token}`;
 
   return createServer(async (request, response) => {
@@ -76,6 +79,17 @@ export const createServiceServer = ({ token, tracker }: ServiceServerOptions): S
       }
       return;
     }
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health and POST /tracker exist.' } });
+    if (request.method === 'POST' && editing && (request.url === '/edit/meta' || request.url === '/edit/update')) {
+      try {
+        const reply = await editing(request.url, await readBody(request));
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        const status = error instanceof Error && 'status' in error && error.status === 413 ? 413 : 500;
+        if (status === 413) answer(response, 413, failure(413, 'PAYLOAD_TOO_LARGE', 'The edit request is too large.'));
+        else answer(response, 500, failure(500, 'EDIT_FAILED', 'The Jira edit handler failed.'));
+      }
+      return;
+    }
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Unknown service route.' } });
   });
 };

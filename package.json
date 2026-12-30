@@ -133,6 +133,13 @@
               "label": "Pinned projects",
               "default": "",
               "description": "Comma-separated Jira project keys shown first in the board and picker group menu (for example PISA, ENG)."
+            },
+            {
+              "id": "editing-token",
+              "type": "text",
+              "label": "Personal access token for editing",
+              "secret": true,
+              "description": "OpenChamber stores this token and only the Jira extension service reads it to edit issue fields from the Jira panel. You can paste the same Jira personal access token you use to connect."
             }
           ]
         }
@@ -141,7 +148,8 @@
         "id": "jira-datacenter",
         "name": "Jira Data Center",
         "icon": "icon.svg",
-        "entry": "panel/index.html"
+        "entry": "panel/index.html",
+        "mobile": true
       }
     }
   },

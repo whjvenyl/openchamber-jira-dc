@@ -3,6 +3,7 @@ import { createServiceHost, createTrackerOutbound } from '@openchamber/sdk';
 import { createJiraTrackerProvider } from './provider.ts';
 import { createServiceServer } from './server.ts';
 import { installInstructions } from './instructions.ts';
+import { createJiraEditing } from './editing.ts';
 
 // Host-side service entrypoint for the Jira Data Center tracker. Tests build
 // the request handler through createServiceServer() without starting this file.
@@ -24,7 +25,12 @@ try {
 }
 const host = createServiceHost({ env: process.env });
 const provider = createJiraTrackerProvider({ outbound, readSettings: () => host.readSettings() });
-const server = createServiceServer({ token, tracker: (body) => provider.handle(body) });
+const editing = createJiraEditing({ readSettings: () => host.readSettings() });
+const server = createServiceServer({
+  token,
+  tracker: (body) => provider.handle(body),
+  editing: editing.handle,
+});
 void installInstructions(host).catch(() => {});
 server.listen(port, '127.0.0.1');
 

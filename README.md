@@ -77,13 +77,22 @@ Multiple account/server pairs can be connected and switched.
 - **Account health**: a refused write (403) marks the account card as needing
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
-- **Jira rail panel**: a native-styled panel beside the chat with quick filters
-  (My open, In progress, My bugs), recent searches per account, people/state
-  filters, search with issue-key autocomplete and hover previews, read-only
+- **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
+  with quick filters (My open, In progress, My bugs), recent searches per
+  account, people/state filters, search with issue-key autocomplete, read-only
   natural-language JQL preview with Apply, a paged issue list, issue peek with
   metadata rows and branch hint, Copy branch, Link to chat, Open issue, Start
-  work (new worktree/branch and session) and Summarize to chat. It reads
-  through `host.tracker`, so the credential never reaches the page.
+  work (new worktree/branch and session), Summarize to chat and Edit issue.
+  Reads use `host.tracker`, so the read credential never reaches the page.
+- **Issue field editing from the panel**: Edit issue supports summary,
+  description (Markdown ↔ Jira wiki markup), assignee, priority, labels, due
+  date, components, fix versions and story points. Because the native tracker
+  contract has no update-item method yet, editing uses a dedicated secret
+  **Personal access token for editing** stored under Settings → Extensions →
+  Jira Data Center and read only by the extension service; the panel calls the
+  service's `/edit/meta` and `/edit/update` routes through `host.serviceRequest`.
+  The native board issue detail remains read-only for fields until upstream
+  `items.update` lands (openchamber#7647).
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and
   **Link Jira issues in message** message action attach keys found in chat; the
@@ -94,9 +103,10 @@ Multiple account/server pairs can be connected and switched.
   attached; the **Work Status** section shows Jira issues linked to the current
   session and the count of open issues assigned to you; and agent instructions
   describe the Jira surfaces and Data Center limits.
-- **Pinned projects**: Settings → Extensions → Jira Data Center accepts
-  comma-separated project keys that always appear first in the board/picker
-  group menu, even when a site has more than the 500-container cap.
+- **Pinned projects and editing token**: Settings → Extensions → Jira Data
+  Center accepts comma-separated pinned project keys (always first in the
+  board/picker group menu, even past the 500-container cap) and the secret
+  Personal access token used by panel issue editing.
 - **Account setup**: the connect card links directly to Jira's Personal Access
   Tokens page.
 

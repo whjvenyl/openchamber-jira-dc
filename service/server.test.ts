@@ -2,11 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import type { Server } from 'node:http';
 
 import { createServiceServer, MAX_BODY } from './server.ts';
+import type { EditingHandler } from './editing.ts';
 
 const token = 'svc-tok';
 const auth = { authorization: `Bearer ${token}` };
 
-const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} })) => {
+const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} }), editing?: EditingHandler) => {
   const bodies: string[] = [];
   const server: Server = createServiceServer({
     token,
@@ -14,6 +15,7 @@ const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok
       bodies.push(body);
       return tracker(body);
     },
+    ...(editing ? { editing } : {}),
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -47,6 +49,21 @@ describe('Jira tracker service server', () => {
       expect(await invalid.json()).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
       expect((await app.request('/missing', { headers: auth })).status).toBe(404);
       expect(app.bodies).toEqual(['{"v":1}', 'bad']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('proxies Jira edit routes to the editing handler', async () => {
+    const app = await start(undefined, async (path, body) => ({
+      status: 200,
+      body: { ok: true, data: { path, body } },
+    }));
+    try {
+      const meta = await app.request('/edit/meta', { method: 'POST', headers: auth, body: '{"identifier":"PROJ-1"}' });
+      expect(meta.status).toBe(200);
+      expect(await meta.json()).toEqual({ ok: true, data: { path: '/edit/meta', body: '{"identifier":"PROJ-1"}' } });
+      expect((await app.request('/edit/meta', { method: 'POST', body: '{}' })).status).toBe(401);
     } finally {
       await app.close();
     }

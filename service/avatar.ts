@@ -27,7 +27,7 @@ const CA_PATHS = [
 ];
 
 let cachedCa: string[] | null = null;
-const systemCa = (): string[] => {
+export const systemCa = (): string[] => {
   if (cachedCa) return cachedCa;
   const list = [...tls.rootCertificates];
   const files = [

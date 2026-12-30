@@ -13,11 +13,13 @@ import {
   applyHostReady,
   mountBadge,
   mountButton,
+  mountCheckbox,
   mountEmpty,
   mountList,
   mountSearchField,
   mountSelect,
   mountSpinner,
+  mountTextField,
 } from '@openchamber/sdk/ui';
 
 import { branchHintFor, detectKeys, summarizeForChat } from '../background/helpers.ts';
@@ -39,7 +41,6 @@ const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('Missing #root');
 
-const KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
 
 let ready = false;
@@ -61,6 +62,50 @@ let recentTimer: ReturnType<typeof setTimeout> | null = null;
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 let latestPreview: { jql: string; warning?: string } = { jql: '' };
 
+type EditOption = { id: string; name: string };
+type EditMeta = {
+  identifier: string;
+  summary: string;
+  description: string;
+  assignee: string;
+  assigneeLabel: string | null;
+  priority: string;
+  priorityOptions: EditOption[];
+  labels: string;
+  dueDate: string;
+  components: { selected: string[]; options: EditOption[] };
+  fixVersions: { selected: string[]; options: EditOption[] };
+  storyPoints: { label: string; value: string } | null;
+  editable: {
+    summary: boolean;
+    description: boolean;
+    assignee: boolean;
+    priority: boolean;
+    labels: boolean;
+    dueDate: boolean;
+    components: boolean;
+    fixVersions: boolean;
+    storyPoints: boolean;
+  };
+};
+type EditDraft = {
+  summary: string;
+  description: string;
+  assignee: string;
+  priority: string;
+  labels: string;
+  dueDate: string;
+  components: Set<string>;
+  fixVersions: Set<string>;
+  storyPoints: string;
+};
+let editMode = false;
+let editLoading = false;
+let editSaving = false;
+let editError: string | null = null;
+let editMeta: EditMeta | null = null;
+let editDraft: EditDraft | null = null;
+
 const el = (tag: string, className?: string, text?: string): HTMLElement => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -75,6 +120,27 @@ const chipOf = (item: GuestTrackerItemSummary) => ({
   url: item.url,
   kind: 'issue' as const,
 });
+
+const serviceCall = async <T,>(path: string, payload: unknown): Promise<T> => {
+  const response = await host.serviceRequest({
+    method: 'POST',
+    path,
+    body: JSON.stringify(payload),
+  });
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(response.body) as unknown;
+  } catch {
+    throw new Error('The Jira service answered something invalid.');
+  }
+  if (response.status >= 200 && response.status < 300 && parsed && typeof parsed === 'object' && 'ok' in parsed && (parsed as { ok: unknown }).ok === true) {
+    return (parsed as unknown as { data: T }).data;
+  }
+  const message = parsed && typeof parsed === 'object' && 'error' in parsed
+    ? (parsed as { error?: { message?: unknown } }).error?.message
+    : null;
+  throw new Error(typeof message === 'string' && message !== '' ? message : `Jira edit failed (HTTP ${response.status}).`);
+};
 
 const style = document.createElement('style');
 style.textContent = `
@@ -104,8 +170,6 @@ style.textContent = `
   .oc-suggest-key { flex: none; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-primary-text); }
   .oc-suggest-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .oc-suggest-state { flex: none; font-size: 11px; color: var(--oc-muted); }
-  .oc-hover-tip { position: fixed; z-index: 100; max-width: 280px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 6px 8px; background: var(--oc-elevated); color: var(--oc-fg); font-size: 12px; line-height: 1.35; box-shadow: 0 4px 16px rgba(0,0,0,0.25); pointer-events: none; }
-  .oc-hover-tip .oc-suggest-key { display: inline; margin-inline-end: 4px; }
   .oc-jql-preview { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 6px 8px; background: var(--oc-muted-surface); font-size: 12px; }
   .oc-jql-preview.oc-hidden { display: none !important; }
   .oc-jql-label { font-size: 11px; font-weight: 600; color: var(--oc-muted); }
@@ -130,7 +194,28 @@ style.textContent = `
   .oc-branch code { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; }
   .oc-description { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--oc-fg); }
   .oc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .oc-edit-form { display: flex; flex-direction: column; gap: 10px; }
+  .oc-edit-form .oc-sdk-field { gap: 4px; }
+  .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
+  .oc-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+  .oc-multi-field { display: flex; flex-direction: column; gap: 4px; }
+  .oc-multi-label { font-size: 0.8125rem; font-weight: 500; }
+  .oc-multi { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px 6px; background: var(--oc-muted-surface); }
+  .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
+  @media (max-width: 520px) {
+    .oc-header { padding: 8px 10px 4px; }
+    .oc-header-status .oc-sdk-badge { max-width: 120px; }
+    .oc-filters { padding-inline: 10px; }
+    .oc-filter-row { gap: 8px 12px; }
+    .oc-filter-row .oc-sdk-select { flex: 1 1 140px; }
+    .oc-list-scroll { padding-inline: 4px; }
+    .oc-detail-scroll { padding-inline: 10px; }
+    .oc-status-card { padding-inline: 10px; }
+    .oc-suggest { font-size: 13px; }
+    .oc-suggest-row { min-height: 34px; }
+    .oc-actions .oc-sdk-btn { flex: 1 1 auto; }
+  }
 `;
 document.head.append(style);
 
@@ -182,6 +267,7 @@ const peopleSelect = mountSelect(filterRow, {
   options: [...PEOPLE_OPTIONS],
   onChange: (id) => {
     peopleFilter = id === 'created' || id === 'any' ? id : 'me';
+    peopleSelect.update({ value: peopleFilter });
     void reload();
   },
 });
@@ -191,6 +277,7 @@ const stateSelect = mountSelect(filterRow, {
   options: stateOptionsOf([]),
   onChange: (id) => {
     stateFilter = id;
+    stateSelect.update({ value: stateFilter });
     void reload();
   },
 });
@@ -283,13 +370,6 @@ const detailPane = el('div', 'oc-detail-pane oc-hidden');
 shell.append(detailPane);
 const detailScroll = el('div', 'oc-detail-scroll');
 detailPane.append(detailScroll);
-
-const hoverTip = el('div', 'oc-hover-tip');
-hoverTip.style.display = 'none';
-document.body.append(hoverTip);
-
-let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-let currentHoverKey: string | null = null;
 
 const paintRecent = (): void => {
   recentBox.replaceChildren();
@@ -409,10 +489,6 @@ updatePreview = (value: string): void => {
 };
 
 const scheduleSuggest = (value: string): void => {
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
-    hoverTimer = null;
-  }
   const seq = ++suggestSeq;
   const keys = detectKeys(value).slice(0, 5);
   if (keys.length === 0) {
@@ -453,36 +529,6 @@ const scheduleSuggest = (value: string): void => {
   }, 200);
 };
 
-listScroll.addEventListener('mouseover', (event) => {
-  const target = (event.target as HTMLElement).closest('.oc-sdk-row') as HTMLElement | null;
-  if (!target) return;
-  const key = target.querySelector('.oc-sdk-row-lead')?.textContent?.trim() ?? null;
-  if (!key || !KEY_RE.test(key)) return;
-  if (currentHoverKey === key) return;
-  currentHoverKey = key;
-  if (hoverTimer) clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(async () => {
-    const item = await previewCache.fetch(key).catch(() => null);
-    if (!item || currentHoverKey !== key) return;
-    hoverTip.replaceChildren(
-      el('span', 'oc-suggest-key', item.identifier),
-      document.createTextNode(`${item.title}${item.state?.name ? ` · ${item.state.name}` : ''}`),
-    );
-    hoverTip.style.display = '';
-    const rect = target.getBoundingClientRect();
-    hoverTip.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 292))}px`;
-    hoverTip.style.top = `${Math.min(window.innerHeight - 56, rect.bottom + 4)}px`;
-  }, 120);
-});
-
-listScroll.addEventListener('mouseout', (event) => {
-  const target = (event.target as HTMLElement).closest('.oc-sdk-row');
-  if (!target) return;
-  currentHoverKey = null;
-  if (hoverTimer) clearTimeout(hoverTimer);
-  hoverTip.style.display = 'none';
-});
-
 const paintStatus = (): void => {
   if (connected) {
     statusBadge.update({ label: accountName?.trim() || 'Connected', tone: 'success' });
@@ -511,6 +557,229 @@ const paintList = (): void => {
   moreButton.update({ disabled: !hasMore || loading, loading });
 };
 
+const openEdit = async (): Promise<void> => {
+  if (!selected || !connected) return;
+  editMode = true;
+  editLoading = true;
+  editSaving = false;
+  editError = null;
+  editMeta = null;
+  editDraft = null;
+  paintDetail();
+  try {
+    const meta = await serviceCall<EditMeta>('/edit/meta', {
+      identifier: selected.identifier,
+      issueUrl: selected.url,
+    });
+    if (!selected) return;
+    editMeta = meta;
+    editDraft = {
+      summary: meta.summary,
+      description: meta.description,
+      assignee: meta.assignee,
+      priority: meta.priority,
+      labels: meta.labels,
+      dueDate: meta.dueDate,
+      components: new Set(meta.components.selected),
+      fixVersions: new Set(meta.fixVersions.selected),
+      storyPoints: meta.storyPoints?.value ?? '',
+    };
+  } catch (error) {
+    editError = errorText(error);
+  } finally {
+    editLoading = false;
+    paintDetail();
+  }
+};
+
+const saveEdit = async (): Promise<void> => {
+  if (!selected || !editMeta || !editDraft || editSaving) return;
+  const item = selected;
+  const meta = editMeta;
+  const draft = editDraft;
+  editSaving = true;
+  editError = null;
+  paintDetail();
+  const fields: Record<string, unknown> = {};
+  if (meta.editable.summary) fields.summary = draft.summary;
+  if (meta.editable.description) fields.description = draft.description;
+  if (meta.editable.assignee) fields.assignee = draft.assignee;
+  if (meta.editable.priority) fields.priority = draft.priority;
+  if (meta.editable.labels) fields.labels = draft.labels;
+  if (meta.editable.dueDate) fields.dueDate = draft.dueDate;
+  if (meta.editable.components) fields.components = [...draft.components];
+  if (meta.editable.fixVersions) fields.fixVersions = [...draft.fixVersions];
+  if (meta.storyPoints && meta.editable.storyPoints) fields.storyPoints = draft.storyPoints;
+  try {
+    await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+      fields,
+    });
+    editMode = false;
+    editSaving = false;
+    editMeta = null;
+    editDraft = null;
+    editError = null;
+    await host.toast({ kind: 'success', message: `Updated ${item.identifier}` });
+    await read(false);
+    await selectItem(item.identifier);
+  } catch (error) {
+    editSaving = false;
+    editError = errorText(error);
+    paintDetail();
+  }
+};
+
+const mountMulti = (
+  root: HTMLElement,
+  label: string,
+  options: EditOption[],
+  selectedIds: Set<string>,
+): void => {
+  const wrap = el('div', 'oc-multi-field');
+  wrap.append(el('span', 'oc-multi-label', label));
+  const box = el('div', 'oc-multi');
+  wrap.append(box);
+  root.append(wrap);
+  if (options.length === 0) {
+    box.append(el('span', 'oc-muted', 'No options available.'));
+    return;
+  }
+  for (const option of options) {
+    let handle: ReturnType<typeof mountCheckbox>;
+    handle = mountCheckbox(box, {
+      label: option.name,
+      checked: selectedIds.has(option.id),
+      onChange: (checked) => {
+        if (checked) selectedIds.add(option.id);
+        else selectedIds.delete(option.id);
+        handle.update({ checked });
+      },
+    });
+  }
+};
+
+const paintEdit = (): void => {
+  const top = el('div', 'oc-detail-top');
+  mountButton(top, {
+    label: 'Back to issue',
+    variant: 'ghost',
+    size: 'xs',
+    disabled: editSaving,
+    onClick: () => {
+      editMode = false;
+      editError = null;
+      paintDetail();
+    },
+  });
+  detailScroll.append(top);
+  detailScroll.append(el('h2', undefined, `Edit ${selected?.identifier ?? ''}`));
+  if (editLoading) {
+    detailScroll.append(el('p', 'oc-muted', 'Loading editable fields…'));
+    return;
+  }
+  if (editError) {
+    detailScroll.append(el('p', 'oc-edit-error', editError));
+  }
+  if (!editMeta || !editDraft) {
+    if (!editError) detailScroll.append(el('p', 'oc-muted', 'No editable fields.'));
+    return;
+  }
+  const meta = editMeta;
+  const draft = editDraft;
+  const form = el('div', 'oc-edit-form');
+  detailScroll.append(form);
+  if (meta.editable.summary) {
+    mountTextField(form, {
+      label: 'Summary',
+      value: draft.summary,
+      onChange: (value) => { draft.summary = value; },
+    });
+  }
+  if (meta.editable.description) {
+    mountTextField(form, {
+      label: 'Description',
+      value: draft.description,
+      multiline: true,
+      rows: 8,
+      placeholder: 'Markdown',
+      helper: 'Markdown is converted to Jira wiki markup on save.',
+      onChange: (value) => { draft.description = value; },
+    });
+  }
+  if (meta.editable.assignee) {
+    mountTextField(form, {
+      label: 'Assignee',
+      value: draft.assignee,
+      placeholder: 'Jira username',
+      helper: meta.assigneeLabel ? `Currently ${meta.assigneeLabel}. Leave blank to unassign.` : 'Jira username; leave blank to unassign.',
+      onChange: (value) => { draft.assignee = value; },
+    });
+  }
+  if (meta.editable.priority) {
+    let priorityHandle: ReturnType<typeof mountSelect>;
+    priorityHandle = mountSelect(form, {
+      label: 'Priority',
+      value: draft.priority,
+      options: meta.priorityOptions.map((option) => ({ id: option.id, label: option.name })),
+      onChange: (id) => {
+        draft.priority = id;
+        priorityHandle.update({ value: id });
+      },
+    });
+  }
+  if (meta.editable.labels) {
+    mountTextField(form, {
+      label: 'Labels',
+      value: draft.labels,
+      placeholder: 'label1, label2',
+      helper: 'Comma-separated.',
+      onChange: (value) => { draft.labels = value; },
+    });
+  }
+  if (meta.editable.dueDate) {
+    mountTextField(form, {
+      label: 'Due date',
+      value: draft.dueDate,
+      placeholder: 'YYYY-MM-DD',
+      onChange: (value) => { draft.dueDate = value; },
+    });
+  }
+  if (meta.editable.components && meta.components.options.length > 0) {
+    mountMulti(form, 'Components', meta.components.options, draft.components);
+  }
+  if (meta.editable.fixVersions && meta.fixVersions.options.length > 0) {
+    mountMulti(form, 'Fix versions', meta.fixVersions.options, draft.fixVersions);
+  }
+  if (meta.editable.storyPoints && meta.storyPoints) {
+    mountTextField(form, {
+      label: meta.storyPoints.label,
+      value: draft.storyPoints,
+      placeholder: 'Number',
+      helper: 'Leave blank to clear.',
+      onChange: (value) => { draft.storyPoints = value; },
+    });
+  }
+  const actions = el('div', 'oc-edit-actions');
+  detailScroll.append(actions);
+  mountButton(actions, {
+    label: 'Save',
+    loading: editSaving,
+    onClick: () => void saveEdit(),
+  });
+  mountButton(actions, {
+    label: 'Cancel',
+    variant: 'ghost',
+    disabled: editSaving,
+    onClick: () => {
+      editMode = false;
+      editError = null;
+      paintDetail();
+    },
+  });
+};
+
 const paintDetail = (): void => {
   detailScroll.replaceChildren();
   if (!selected) {
@@ -520,6 +789,10 @@ const paintDetail = (): void => {
   }
   detailPane.classList.remove('oc-hidden');
   listPane.classList.add('oc-hidden');
+  if (editMode) {
+    paintEdit();
+    return;
+  }
 
   const top = el('div', 'oc-detail-top');
   mountButton(top, {
@@ -528,6 +801,8 @@ const paintDetail = (): void => {
     size: 'xs',
     onClick: () => {
       selected = null;
+      editMode = false;
+      editError = null;
       paintDetail();
       paintList();
       if (connected) listPane.classList.remove('oc-hidden');
@@ -588,6 +863,12 @@ const paintDetail = (): void => {
     variant: 'secondary',
     disabled: !selected,
     onClick: () => void summarizeToChat(),
+  });
+  mountButton(actions, {
+    label: 'Edit issue',
+    variant: 'outline',
+    disabled: !connected || !selected,
+    onClick: () => void openEdit(),
   });
 };
 
@@ -698,11 +979,15 @@ const reload = async (): Promise<void> => {
     reloadTimer = null;
   }
   selected = null;
+  editMode = false;
+  editError = null;
   paintDetail();
   await read(false);
 };
 
 const selectItem = async (identifier: string): Promise<void> => {
+  editMode = false;
+  editError = null;
   paintList();
   try {
     const answer = await host.tracker.get(identifier);

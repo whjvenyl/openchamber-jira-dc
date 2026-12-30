@@ -6,11 +6,11 @@
 // data URL. The tracker service has no credential of its own, so the fetch is
 // anonymous; when Jira requires a login we fall back to initials instead.
 
-import fs from 'node:fs';
-import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
-import http from 'node:http';
-import https from 'node:https';
-import tls from 'node:tls';
+import type { IncomingHttpHeaders } from 'node:http';
+
+import { HttpTransportError, requestHttp, validateSameServerUrl } from './http.ts';
+
+export { systemCa } from './http.ts';
 
 export type AvatarBytes = { bytes: Buffer; contentType: string };
 export type AvatarFetcher = (url: string, server: string) => Promise<AvatarBytes | null>;
@@ -19,134 +19,27 @@ const MAX_IMAGE_BYTES = 2_000_000;
 const IMAGE_TIMEOUT_MS = 4_000;
 const MAX_REDIRECTS = 3;
 
-const CA_PATHS = [
-  '/etc/ssl/certs/ca-certificates.crt',
-  '/etc/pki/tls/certs/ca-bundle.crt',
-  '/etc/ssl/ca-bundle.pem',
-  '/etc/ssl/cert.pem',
-];
-
-let cachedCa: string[] | null = null;
-export const systemCa = (): string[] => {
-  if (cachedCa) return cachedCa;
-  const list = [...tls.rootCertificates];
-  const files = [
-    process.env.NODE_EXTRA_CA_CERTS,
-    process.env.SSL_CERT_FILE,
-    `${process.env.HOME ?? ''}/.config/opencode/certs/ca-bundle.crt`,
-    `${process.env.HOME ?? ''}/.config/openchamber/certs/ca-bundle.crt`,
-    ...CA_PATHS,
-  ].filter((value): value is string => typeof value === 'string' && value !== '');
-  for (const path of files) {
-    try {
-      const pem = fs.readFileSync(path, 'utf8');
-      if (pem.trim() !== '') list.push(pem);
-    } catch {
-      // Missing optional bundle: keep Node's built-in roots.
-    }
-  }
-  cachedCa = list;
-  return list;
-};
-
-const matchesServer = (target: URL, server: string): boolean => {
-  try {
-    const base = new URL(server);
-    if (target.origin !== base.origin) return false;
-    const prefix = base.pathname.replace(/\/+$/, '');
-    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
-  } catch {
-    return false;
-  }
-};
-
-const validateUrl = (raw: string, server: string): URL | null => {
-  if (raw.length > 4_096) return null;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.username || url.password) return null;
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  url.hash = '';
-  return matchesServer(url, server) ? url : null;
-};
-
 export type AvatarBinaryAnswer = { status: number; headers: IncomingHttpHeaders; body: Buffer };
 export type AvatarBinaryRequester = (url: URL, headers: Record<string, string>) => Promise<AvatarBinaryAnswer>;
 
-const requestBinary = (url: URL, headers: Record<string, string>): Promise<AvatarBinaryAnswer> => new Promise((resolve, reject) => {
-  let settled = false;
-  const fail = (error: Error) => {
-    if (settled) return;
-    settled = true;
-    reject(error);
-  };
-  const client = url.protocol === 'https:' ? https : http;
-  const request = client.get(url, {
-    headers,
-    timeout: IMAGE_TIMEOUT_MS,
-    ...(url.protocol === 'https:' ? { ca: systemCa() } : {}),
-  }, (response: IncomingMessage) => {
-    const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400) {
-      response.resume();
-      if (!settled) {
-        settled = true;
-        resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
-      }
-      return;
+const requestBinary = async (url: URL, headers: Record<string, string>): Promise<AvatarBinaryAnswer> => {
+  try {
+    const response = await requestHttp(url, { headers, timeoutMs: IMAGE_TIMEOUT_MS, maxBytes: MAX_IMAGE_BYTES });
+    return { status: response.status, headers: response.headers, body: response.body };
+  } catch (error) {
+    if (error instanceof HttpTransportError) {
+      throw new Error(error.code === 'TOO_LARGE' ? 'image too large' : error.code === 'TIMEOUT' ? 'image timeout' : 'image request failed');
     }
-    if (status < 200 || status >= 300) {
-      response.resume();
-      fail(new Error(`image host answered ${status}`));
-      return;
-    }
-    const mime = String(response.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-    if (!mime.startsWith('image/')) {
-      response.resume();
-      fail(new Error('not an image'));
-      return;
-    }
-    const declared = Number(response.headers['content-length'] ?? '0');
-    if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
-      response.destroy();
-      fail(new Error('image too large'));
-      return;
-    }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    response.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_IMAGE_BYTES) {
-        response.destroy();
-        fail(new Error('image too large'));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    response.on('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
-    });
-    response.on('error', () => fail(new Error('image read failed')));
-  });
-  request.on('timeout', () => {
-    request.destroy();
-    fail(new Error('image timeout'));
-  });
-  request.on('error', () => fail(new Error('image request failed')));
-});
+    throw error;
+  }
+};
 
 export const fetchAvatarBytes = async (
   rawUrl: string,
   server: string,
   options: { binary?: AvatarBinaryRequester } = {},
 ): Promise<AvatarBytes | null> => {
-  let target = validateUrl(rawUrl, server);
+  let target = validateSameServerUrl(rawUrl, server);
   if (!target) return null;
   const seen = new Set<string>();
   const ask = options.binary ?? requestBinary;
@@ -171,7 +64,7 @@ export const fetchAvatarBytes = async (
       } catch {
         return null;
       }
-      target = validateUrl(next.href, server);
+      target = validateSameServerUrl(next.href, server);
       if (!target) return null;
       continue;
     }

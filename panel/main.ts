@@ -19,6 +19,11 @@ import {
   mountTextField,
 } from '@openchamber/sdk/ui';
 
+import {
+  type EditAttachment,
+  type EditMeta,
+} from '../src/shared/edit-contract.ts';
+
 import { branchHintFor, detectKeys, summarizeForChat } from '../background/helpers.ts';
 import {
   createPreviewCache,
@@ -116,33 +121,7 @@ let attachmentSeq = 0;
 let attachmentObjectUrls: string[] = [];
 let lightboxCleanup: (() => void) | null = null;
 
-type AttachmentInfo = { id: string; filename: string; mime: string; size: number; url: string };
-type EditOption = { id: string; name: string };
-type EditMeta = {
-  identifier: string;
-  summary: string;
-  description: string;
-  assignee: string;
-  assigneeLabel: string | null;
-  priority: string;
-  priorityOptions: EditOption[];
-  labels: string;
-  dueDate: string;
-  components: { selected: string[]; options: EditOption[] };
-  fixVersions: { selected: string[]; options: EditOption[] };
-  storyPoints: { label: string; value: string } | null;
-  editable: {
-    summary: boolean;
-    description: boolean;
-    assignee: boolean;
-    priority: boolean;
-    labels: boolean;
-    dueDate: boolean;
-    components: boolean;
-    fixVersions: boolean;
-    storyPoints: boolean;
-  };
-};
+type AttachmentInfo = EditAttachment;
 type InlineField = 'summary' | 'description' | 'priority' | 'dueDate' | 'storyPoints';
 type PopoverField = 'assignee' | 'labels' | 'components' | 'fixVersions';
 type EditableField = InlineField | PopoverField;

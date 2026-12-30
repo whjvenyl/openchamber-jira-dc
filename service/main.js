@@ -1448,14 +1448,11 @@ ${lines.join(`
 `).trim();
 };
 
-// service/avatar.ts
+// service/http.ts
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
-var MAX_IMAGE_BYTES = 2000000;
-var IMAGE_TIMEOUT_MS = 4000;
-var MAX_REDIRECTS = 3;
 var CA_PATHS = [
   "/etc/ssl/certs/ca-certificates.crt",
   "/etc/pki/tls/certs/ca-bundle.crt",
@@ -1495,7 +1492,7 @@ var matchesServer = (target, server) => {
     return false;
   }
 };
-var validateUrl = (raw, server) => {
+var validateSameServerUrl = (raw, server) => {
   if (raw.length > 4096)
     return null;
   let url;
@@ -1511,73 +1508,100 @@ var validateUrl = (raw, server) => {
   url.hash = "";
   return matchesServer(url, server) ? url : null;
 };
-var requestBinary = (url, headers) => new Promise((resolve, reject) => {
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
-  };
-  const client = url.protocol === "https:" ? https : http;
-  const request = client.get(url, {
-    headers,
-    timeout: IMAGE_TIMEOUT_MS,
-    ...url.protocol === "https:" ? { ca: systemCa() } : {}
-  }, (response) => {
-    const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400) {
-      response.resume();
-      if (!settled) {
-        settled = true;
-        resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
-      }
-      return;
-    }
-    if (status < 200 || status >= 300) {
-      response.resume();
-      fail(new Error(`image host answered ${status}`));
-      return;
-    }
-    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime.startsWith("image/")) {
-      response.resume();
-      fail(new Error("not an image"));
-      return;
-    }
-    const declared = Number(response.headers["content-length"] ?? "0");
-    if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
-      response.destroy();
-      fail(new Error("image too large"));
-      return;
-    }
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_IMAGE_BYTES) {
-        response.destroy();
-        fail(new Error("image too large"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    response.on("end", () => {
+
+class HttpTransportError extends Error {
+  code;
+  constructor(message, code) {
+    super(message);
+    this.name = "HttpTransportError";
+    this.code = code;
+  }
+}
+var requestHttp = async (rawUrl, options = {}) => {
+  let url;
+  try {
+    url = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
+  } catch {
+    throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new HttpTransportError("Jira requests must use http or https.", "BAD_URL");
+  }
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const maxBytes = options.maxBytes ?? 8000000;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
       if (settled)
         return;
       settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+      reject(error);
+    };
+    const client = url.protocol === "https:" ? https : http;
+    const request = client.request(url, {
+      method: options.method ?? "GET",
+      headers: options.headers ?? {},
+      timeout: timeoutMs,
+      ...url.protocol === "https:" ? { ca: systemCa() } : {}
+    }, (response) => {
+      const status = response.statusCode ?? 0;
+      const headers = response.headers;
+      const declared = Number(headers["content-length"] ?? "0");
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        response.destroy();
+        fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          response.destroy();
+          fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => {
+        if (settled)
+          return;
+        settled = true;
+        resolve({ status, headers, body: Buffer.concat(chunks) });
+      });
+      response.on("error", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
     });
-    response.on("error", () => fail(new Error("image read failed")));
+    request.on("timeout", () => {
+      request.destroy();
+      fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
+    });
+    request.on("error", (error) => {
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+      fail(new HttpTransportError(`Jira could not be reached${detail}.`, "UNREACHABLE"));
+    });
+    if (options.body !== undefined)
+      request.write(options.body);
+    request.end();
   });
-  request.on("timeout", () => {
-    request.destroy();
-    fail(new Error("image timeout"));
-  });
-  request.on("error", () => fail(new Error("image request failed")));
-});
+};
+
+// service/avatar.ts
+var MAX_IMAGE_BYTES = 2000000;
+var IMAGE_TIMEOUT_MS = 4000;
+var MAX_REDIRECTS = 3;
+var requestBinary = async (url, headers) => {
+  try {
+    const response = await requestHttp(url, { headers, timeoutMs: IMAGE_TIMEOUT_MS, maxBytes: MAX_IMAGE_BYTES });
+    return { status: response.status, headers: response.headers, body: response.body };
+  } catch (error) {
+    if (error instanceof HttpTransportError) {
+      throw new Error(error.code === "TOO_LARGE" ? "image too large" : error.code === "TIMEOUT" ? "image timeout" : "image request failed");
+    }
+    throw error;
+  }
+};
 var fetchAvatarBytes = async (rawUrl, server, options = {}) => {
-  let target = validateUrl(rawUrl, server);
+  let target = validateSameServerUrl(rawUrl, server);
   if (!target)
     return null;
   const seen = new Set;
@@ -1605,7 +1629,7 @@ var fetchAvatarBytes = async (rawUrl, server, options = {}) => {
       } catch {
         return null;
       }
-      target = validateUrl(next.href, server);
+      target = validateSameServerUrl(next.href, server);
       if (!target)
         return null;
       continue;
@@ -2840,6 +2864,25 @@ var createJiraTrackerProvider = (options) => {
 
 // service/server.ts
 import { createServer } from "node:http";
+
+// src/shared/edit-contract.ts
+var EDIT_ROUTES = {
+  meta: "/edit/meta",
+  update: "/edit/update",
+  comment: "/edit/comment",
+  projects: "/edit/projects",
+  people: "/edit/people",
+  labels: "/edit/labels",
+  me: "/edit/me",
+  attachments: "/edit/attachments",
+  attachment: "/edit/attachment",
+  containers: "/edit/containers",
+  transitions: "/edit/transitions",
+  transition: "/edit/transition"
+};
+var EDIT_PATHS = new Set(Object.values(EDIT_ROUTES));
+
+// service/server.ts
 var MAX_BODY = 512 * 1024;
 var MAX_ERROR = 400;
 var answer = (response, status, body) => {
@@ -2905,7 +2948,7 @@ var createServiceServer = ({ token, tracker, editing }) => {
       }
       return;
     }
-    if (request.method === "POST" && editing && (request.url === "/edit/meta" || request.url === "/edit/update" || request.url === "/edit/comment" || request.url === "/edit/projects" || request.url === "/edit/people" || request.url === "/edit/labels" || request.url === "/edit/me" || request.url === "/edit/attachments" || request.url === "/edit/attachment" || request.url === "/edit/containers" || request.url === "/edit/transitions" || request.url === "/edit/transition")) {
+    if (request.method === "POST" && editing && typeof request.url === "string" && EDIT_PATHS.has(request.url)) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);
@@ -2938,16 +2981,16 @@ var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
 };
 
-// service/editing.ts
-import http2 from "node:http";
-import https2 from "node:https";
+// service/editing/constants.ts
 var TOKEN_SETTING = "editing-token";
 var FIELD_CACHE_TTL_MS = 5 * 60 * 1000;
 var PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
 var MAX_RESPONSE_BYTES = 8000000;
 var REQUEST_TIMEOUT_MS = 15000;
 var MAX_ATTACHMENT_BYTES = 4000000;
+var ATTACHMENT_META_TTL_MS = 60000;
 
+// service/editing/types.ts
 class EditingError extends Error {
   status;
   code;
@@ -2960,121 +3003,100 @@ class EditingError extends Error {
     this.fields = fields;
   }
 }
-var defaultRequester = (method, rawUrl, headers, body) => new Promise((resolve, reject) => {
-  let url;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    reject(new EditingError("The Jira URL is invalid.", 400, "BAD_JIRA_URL"));
-    return;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    reject(new EditingError("Jira requests must use http or https.", 400, "BAD_JIRA_URL"));
-    return;
-  }
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
-  };
-  const client = url.protocol === "https:" ? https2 : http2;
-  const request = client.request(url, {
-    method,
-    headers,
-    timeout: REQUEST_TIMEOUT_MS,
-    ...url.protocol === "https:" ? { ca: systemCa() } : {}
-  }, (response) => {
-    const status = response.statusCode ?? 0;
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_RESPONSE_BYTES) {
-        response.destroy();
-        fail(new EditingError("Jira answered with too much data.", 502, "JIRA_TOO_LARGE"));
-        return;
+
+// service/editing/attachments.ts
+var createAttachmentHandlers = (ctx) => {
+  const { api, binaryRequest, parseTarget, readToken } = ctx;
+  const attachmentCache = new Map;
+  const loadAttachments = async (input) => {
+    const { key, server } = parseTarget(input);
+    const cacheKey = `${server}\x00${key}`;
+    const cached = attachmentCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return { identifier: key, attachments: cached.attachments };
+    const token = await readToken();
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
+      query: { fields: "attachment" }
+    });
+    const fields = isRecord(payload) && isRecord(payload.fields) ? payload.fields : {};
+    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
+    const base = new URL(server.endsWith("/") ? server : `${server}/`);
+    const list = [];
+    for (const raw of rawList) {
+      if (!isRecord(raw))
+        continue;
+      const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+      const id = rawId?.trim() ?? "";
+      const filename = textOf(raw.filename)?.trim() ?? "";
+      const content = textOf(raw.content);
+      if (!/^\d+$/.test(id) || filename === "" || !content)
+        continue;
+      let url;
+      try {
+        url = new URL(content, base);
+      } catch {
+        continue;
       }
-      chunks.push(chunk);
-    });
-    response.on("end", () => {
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status, body: Buffer.concat(chunks).toString("utf8") });
-    });
-    response.on("error", () => fail(new EditingError("Jira closed the connection.", 502, "JIRA_UNREACHABLE")));
-  });
-  request.on("timeout", () => {
-    request.destroy();
-    fail(new EditingError("Jira did not answer in time.", 504, "JIRA_TIMEOUT"));
-  });
-  request.on("error", (error) => {
-    const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
-    fail(new EditingError(`Jira could not be reached${detail}.`, 502, "JIRA_UNREACHABLE"));
-  });
-  if (body !== undefined)
-    request.write(body);
-  request.end();
-});
-var defaultBinaryRequester = (rawUrl, headers) => new Promise((resolve, reject) => {
-  let url;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    reject(new EditingError("The Jira attachment URL is invalid.", 400, "BAD_JIRA_URL"));
-    return;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    reject(new EditingError("Jira requests must use http or https.", 400, "BAD_JIRA_URL"));
-    return;
-  }
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
+      if (url.protocol !== "https:" && url.protocol !== "http:" || url.origin !== base.origin)
+        continue;
+      const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
+      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
+      list.push({
+        id: truncate(id, 64),
+        filename: truncate(filename, 256),
+        mime: truncate(textOf(raw.mimeType)?.trim() || "application/octet-stream", 128),
+        size,
+        url: truncate(url.href, 2048)
+      });
+      if (list.length >= 100)
+        break;
+    }
+    attachmentCache.set(cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
+    return { identifier: key, attachments: list };
   };
-  const client = url.protocol === "https:" ? https2 : http2;
-  const request = client.request(url, {
-    method: "GET",
-    headers,
-    timeout: REQUEST_TIMEOUT_MS,
-    ...url.protocol === "https:" ? { ca: systemCa() } : {}
-  }, (response) => {
-    const status = response.statusCode ?? 0;
-    const contentType = typeof response.headers["content-type"] === "string" ? response.headers["content-type"] : null;
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_ATTACHMENT_BYTES) {
-        response.destroy();
-        fail(new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE"));
-        return;
-      }
-      chunks.push(chunk);
+  const attachment = async (input) => {
+    parseTarget(input);
+    const rawId = isRecord(input) ? input.attachmentId ?? input.id : null;
+    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
+    if (!/^\d+$/.test(id))
+      throw new EditingError("A valid attachment id is required.", 400, "INVALID");
+    const token = await readToken();
+    const listed = await loadAttachments(input);
+    const found = listed.attachments.find((entry) => entry.id === id);
+    if (!found)
+      throw new EditingError("That attachment is not on this issue.", 404, "NOT_FOUND");
+    if (found.size > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    const downloaded = await binaryRequest(found.url, {
+      accept: found.mime,
+      authorization: `Bearer ${token}`
     });
-    response.on("end", () => {
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status, body: Buffer.concat(chunks), contentType });
-    });
-    response.on("error", () => fail(new EditingError("Jira closed the connection.", 502, "JIRA_UNREACHABLE")));
-  });
-  request.on("timeout", () => {
-    request.destroy();
-    fail(new EditingError("Jira did not answer in time.", 504, "JIRA_TIMEOUT"));
-  });
-  request.on("error", (error) => {
-    const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
-    fail(new EditingError(`Jira could not be reached${detail}.`, 502, "JIRA_UNREACHABLE"));
-  });
-  request.end();
-});
+    if (downloaded.status === 401 || downloaded.status === 403) {
+      throw new EditingError("Jira refused the editing token while loading the attachment. Check the Personal access token for editing.", downloaded.status, "EDIT_AUTH_FAILED");
+    }
+    if (downloaded.status === 404)
+      throw new EditingError("The attachment is no longer available in Jira.", 404, "NOT_FOUND");
+    if (downloaded.status < 200 || downloaded.status >= 300) {
+      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, "JIRA_REJECTED");
+    }
+    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
+      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
+    }
+    return {
+      id,
+      mime: found.mime,
+      size: found.size || downloaded.body.length,
+      base64: downloaded.body.toString("base64")
+    };
+  };
+  return {
+    [EDIT_ROUTES.attachments]: loadAttachments,
+    [EDIT_ROUTES.attachment]: attachment
+  };
+};
+
+// service/editing/parsing.ts
 var instanceFromIssueUrl = (issueUrl) => {
   if (typeof issueUrl !== "string" || issueUrl.length > 2048 || issueUrl.trim() === "")
     return null;
@@ -3184,13 +3206,394 @@ var parseLabels = (value) => {
   }
   return labels;
 };
-var createJiraEditing = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }) => {
-  const fieldCache = new Map;
-  const projectCache = new Map;
+
+// service/editing/catalog.ts
+var createCatalogHandlers = (ctx) => {
+  const { api, readToken, loadProjects } = ctx;
   const peopleCache = new Map;
   const labelCache = new Map;
   const meCache = new Map;
+  const projects = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const token = await readToken();
+    return { projects: await loadProjects(server, token) };
+  };
+  const people = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
+    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
+    const cacheKey = `${server}\x00${projectKey ?? "*"}\x00${query.toLowerCase()}`;
+    const cached = peopleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return { people: cached.people };
+    const token = await readToken();
+    const limit = query === "" ? 100 : 25;
+    const maxResults = String(limit);
+    const attempts = [];
+    if (query !== "") {
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, username: query, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/search", query: { username: query, maxResults } });
+      if (!projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: query, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/picker", query: { query, maxResults } });
+    } else {
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/search", query: { username: ".", maxResults } });
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: ".", project: projectKey, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/picker", query: { query: ".", maxResults } });
+    }
+    let values = null;
+    let foundAny = false;
+    let lastError = null;
+    for (const attempt of attempts) {
+      try {
+        const payload = await api(server, token, "GET", attempt.path, { query: attempt.query });
+        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.users) ? payload.users : null;
+        if (found) {
+          foundAny = true;
+          values = found;
+          if (found.length > 0)
+            break;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!values && !foundAny) {
+      throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return people for filtering.", 502, "JIRA_MALFORMED");
+    }
+    const seen = new Set;
+    const list = [];
+    for (const entry of values ?? []) {
+      if (!isRecord(entry) || entry.active === false)
+        continue;
+      const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? "";
+      const name = textOf(entry.displayName)?.trim() ?? textOf(entry.emailAddress)?.trim() ?? username;
+      if (username.trim() === "")
+        continue;
+      const dedupe = username.trim().toLowerCase();
+      if (seen.has(dedupe))
+        continue;
+      seen.add(dedupe);
+      list.push({ username: truncate(username.trim(), 128), name: truncate(name || username.trim(), 256) });
+      if (list.length >= limit)
+        break;
+    }
+    list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
+    if (peopleCache.size >= 120) {
+      const oldest = peopleCache.keys().next().value;
+      if (oldest !== undefined)
+        peopleCache.delete(oldest);
+    }
+    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
+    return { people: list };
+  };
+  const labels = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
+    const key = isRecord(input) ? normalizeIssueKey(input.identifier) : null;
+    const cacheKey = `${server}\x00${query.toLowerCase()}`;
+    const cached = labelCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return { labels: cached.labels };
+    const token = await readToken();
+    const attempts = [];
+    if (key) {
+      try {
+        const meta = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`);
+        const fields = isRecord(meta) && isRecord(meta.fields) ? meta.fields : {};
+        const field = isRecord(fields.labels) ? fields.labels : null;
+        const auto = field ? textOf(field.autoCompleteUrl) : null;
+        if (auto) {
+          const filled = auto.replace("{query}", encodeURIComponent(query));
+          const withQuery = filled.includes("?") ? filled : query === "" ? filled : `${filled}${filled.endsWith("?") ? "" : "?"}query=${encodeURIComponent(query)}`;
+          const resolved = new URL(withQuery, server.endsWith("/") ? server : `${server}/`);
+          const serverUrl = new URL(server);
+          if (resolved.origin === serverUrl.origin) {
+            const basePath = serverUrl.pathname.replace(/\/+$/, "");
+            let path = resolved.pathname + resolved.search;
+            if (basePath !== "" && path.startsWith(`${basePath}/`))
+              path = path.slice(basePath.length);
+            attempts.push({ path });
+          }
+        }
+      } catch {}
+    }
+    attempts.push({ path: "/rest/api/2/label", query: query === "" ? {} : { query } });
+    attempts.push({ path: "/rest/api/2/label" });
+    let values = null;
+    let foundAny = false;
+    let lastError = null;
+    for (const attempt of attempts) {
+      try {
+        const payload = await api(server, token, "GET", attempt.path, attempt.query ? { query: attempt.query } : {});
+        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : isRecord(payload) && Array.isArray(payload.labels) ? payload.labels : null;
+        if (found) {
+          foundAny = true;
+          values = found;
+          if (found.length > 0)
+            break;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!values && !foundAny) {
+      throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return label suggestions.", 502, "JIRA_MALFORMED");
+    }
+    const seen = new Set;
+    const list = [];
+    for (const entry of values ?? []) {
+      const raw = typeof entry === "string" ? entry : isRecord(entry) ? textOf(entry.label) ?? textOf(entry.name) ?? textOf(entry.value) ?? "" : "";
+      const label = raw.trim();
+      if (label === "")
+        continue;
+      const dedupe = label.toLowerCase();
+      if (seen.has(dedupe))
+        continue;
+      seen.add(dedupe);
+      list.push(truncate(label, 255));
+      if (list.length >= 200)
+        break;
+    }
+    list.sort((left, right) => left.localeCompare(right));
+    if (labelCache.size >= 120) {
+      const oldest = labelCache.keys().next().value;
+      if (oldest !== undefined)
+        labelCache.delete(oldest);
+    }
+    labelCache.set(cacheKey, { labels: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
+    return { labels: list };
+  };
+  const me = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const cached = meCache.get(server);
+    if (cached && cached.expiresAt > Date.now())
+      return { user: cached.user };
+    const token = await readToken();
+    const payload = await api(server, token, "GET", "/rest/api/2/myself");
+    if (!isRecord(payload))
+      throw new EditingError("Jira answered an invalid user record.", 502, "JIRA_MALFORMED");
+    const username = (textOf(payload.name) ?? textOf(payload.key) ?? textOf(payload.accountId) ?? "").trim();
+    if (username === "")
+      throw new EditingError("Jira answered a user without a username.", 502, "JIRA_MALFORMED");
+    const name = (textOf(payload.displayName)?.trim() ?? textOf(payload.emailAddress)?.trim() ?? username) || username;
+    const user = { username: truncate(username, 128), name: truncate(name, 256) };
+    meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { user };
+  };
+  return {
+    [EDIT_ROUTES.projects]: projects,
+    [EDIT_ROUTES.people]: people,
+    [EDIT_ROUTES.labels]: labels,
+    [EDIT_ROUTES.me]: me
+  };
+};
+
+// service/editing/comments.ts
+var createCommentHandlers = (ctx) => {
+  const { api, parseTarget, readToken } = ctx;
+  const comment = async (input) => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const markdown = isRecord(input) && typeof input.body === "string" ? input.body.trim() : "";
+    if (markdown === "")
+      throw new EditingError("A comment cannot be empty.", 400, "INVALID");
+    const body = markdownToWiki(markdown).trim() || markdown;
+    const created = await api(server, token, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
+      body: { body }
+    });
+    const commentId = isRecord(created) && created.id !== undefined && created.id !== null ? String(created.id) : "";
+    if (commentId === "")
+      throw new EditingError("Jira created the comment but answered no id.", 502, "JIRA_MALFORMED");
+    return { identifier: key, commentId };
+  };
+  return { [EDIT_ROUTES.comment]: comment };
+};
+
+// service/editing/containers.ts
+var createContainerHandlers = (ctx) => {
+  const { api, readToken, loadProjects } = ctx;
   const containerCache = new Map;
+  const containers = async (input) => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const cached = containerCache.get(server);
+    if (cached && cached.expiresAt > Date.now())
+      return { containers: cached.containers };
+    const token = await readToken();
+    const projectList = await loadProjects(server, token);
+    const result = projectList.slice(0, 400).map((project) => ({
+      id: project.key,
+      key: project.key,
+      name: project.name,
+      kind: "project"
+    }));
+    const boards = [];
+    for (let startAt = 0;startAt < 100 && boards.length < 100; startAt += 50) {
+      let payload;
+      try {
+        payload = await api(server, token, "GET", "/rest/agile/1.0/board", {
+          query: { startAt: String(startAt), maxResults: "50" }
+        });
+      } catch {
+        break;
+      }
+      if (!isRecord(payload) || !Array.isArray(payload.values))
+        break;
+      for (const raw of payload.values) {
+        if (!isRecord(raw))
+          continue;
+        const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+        const id = rawId?.trim() ?? "";
+        const name = textOf(raw.name)?.trim() ?? "";
+        if (!/^\d+$/.test(id) || name === "")
+          continue;
+        const location = isRecord(raw.location) ? raw.location : null;
+        boards.push({
+          id,
+          name: truncate(name, 256),
+          type: textOf(raw.type)?.trim() ?? "",
+          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
+          projectName: location ? textOf(location.projectName)?.trim() ?? null : null
+        });
+        if (boards.length >= 100)
+          break;
+      }
+      if (payload.values.length < 50 || payload.isLast === true)
+        break;
+    }
+    for (const board of boards) {
+      const parent = board.projectKey !== null || board.projectName !== null ? {
+        id: board.projectKey ?? board.name,
+        key: board.projectKey,
+        name: board.projectName ?? board.projectKey ?? board.name
+      } : null;
+      result.push({
+        id: `board-${board.id}`,
+        key: null,
+        name: board.name,
+        kind: "board",
+        ...parent ? { parent } : {}
+      });
+    }
+    const scrumBoards = boards.filter((board) => board.type !== "simple" && board.type !== "kanban").slice(0, 25);
+    const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
+      try {
+        const payload = await api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
+          query: { state: "active", maxResults: "50" }
+        });
+        if (!isRecord(payload) || !Array.isArray(payload.values))
+          return [];
+        const sprints = [];
+        for (const raw of payload.values) {
+          if (!isRecord(raw))
+            continue;
+          const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
+          const id = rawId?.trim() ?? "";
+          const name = textOf(raw.name)?.trim() ?? "";
+          if (!/^\d+$/.test(id) || name === "")
+            continue;
+          sprints.push({ id, name: truncate(name, 256) });
+          if (sprints.length >= 50)
+            break;
+        }
+        return sprints;
+      } catch {
+        return [];
+      }
+    }));
+    for (let index = 0;index < scrumBoards.length; index += 1) {
+      const board = scrumBoards[index];
+      if (!board)
+        continue;
+      for (const sprint of sprintLists[index] ?? []) {
+        result.push({
+          id: `sprint-${sprint.id}`,
+          key: null,
+          name: sprint.name,
+          kind: "sprint",
+          parent: { id: `board-${board.id}`, key: null, name: board.name }
+        });
+      }
+    }
+    const agile = result.filter((container) => container.kind !== "project");
+    const projectsOnly = result.filter((container) => container.kind === "project").slice(0, 400);
+    const containers = [...agile, ...projectsOnly];
+    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { containers };
+  };
+  return { [EDIT_ROUTES.containers]: containers };
+};
+
+// service/editing/transport.ts
+var mapTransportError = (error, context) => {
+  if (error instanceof HttpTransportError) {
+    if (error.code === "BAD_URL")
+      return new EditingError(context === "attachment" ? "The Jira attachment URL is invalid." : "The Jira URL is invalid.", 400, "BAD_JIRA_URL");
+    if (error.code === "TOO_LARGE") {
+      return context === "attachment" ? new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE") : new EditingError("Jira answered with too much data.", 502, "JIRA_TOO_LARGE");
+    }
+    if (error.code === "TIMEOUT")
+      return new EditingError("Jira did not answer in time.", 504, "JIRA_TIMEOUT");
+    return new EditingError(error.message, 502, "JIRA_UNREACHABLE");
+  }
+  return new EditingError(error instanceof Error ? error.message : "Jira request failed.", 502, "JIRA_UNREACHABLE");
+};
+var defaultRequester = async (method, rawUrl, headers, body) => {
+  try {
+    const response = await requestHttp(rawUrl, {
+      method,
+      headers,
+      ...body !== undefined ? { body } : {},
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      maxBytes: MAX_RESPONSE_BYTES
+    });
+    return { status: response.status, body: response.body.toString("utf8") };
+  } catch (error) {
+    throw mapTransportError(error, "json");
+  }
+};
+var defaultBinaryRequester = async (rawUrl, headers) => {
+  try {
+    const response = await requestHttp(rawUrl, {
+      method: "GET",
+      headers,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      maxBytes: MAX_ATTACHMENT_BYTES
+    });
+    const contentType = typeof response.headers["content-type"] === "string" ? response.headers["content-type"] : null;
+    return { status: response.status, body: response.body, contentType };
+  } catch (error) {
+    throw mapTransportError(error, "attachment");
+  }
+};
+
+// service/editing/context.ts
+var createEditingContext = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }) => {
+  const fieldCache = new Map;
+  const projectCache = new Map;
   const readToken = async () => {
     let settings = {};
     try {
@@ -3262,6 +3665,38 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
     return { key, server };
   };
+  const loadProjects = async (server, token) => {
+    const cached = projectCache.get(server);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.projects;
+    const payload = await api(server, token, "GET", "/rest/api/2/project");
+    const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : null;
+    if (!values)
+      throw new EditingError("Jira answered an invalid project list.", 502, "JIRA_MALFORMED");
+    const seen = new Set;
+    const list = [];
+    for (const entry of values) {
+      if (!isRecord(entry))
+        continue;
+      const key = normalizeProjectKey(entry.key);
+      const name = textOf(entry.name)?.trim() ?? "";
+      if (!key || name === "" || seen.has(key))
+        continue;
+      seen.add(key);
+      list.push({ key, name: truncate(name, 256) });
+      if (list.length >= 500)
+        break;
+    }
+    list.sort((left, right) => left.key.localeCompare(right.key));
+    projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return list;
+  };
+  return { request, binaryRequest, readToken, loadFieldCatalog, api, parseTarget, loadProjects };
+};
+
+// service/editing/meta.ts
+var createIssueFieldHandlers = (ctx) => {
+  const { api, parseTarget, readToken, loadFieldCatalog } = ctx;
   const meta = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -3449,404 +3884,15 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
     }
     return { identifier: key, updated: true };
   };
-  const projects = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
-    const server = instanceFromIssueUrl(issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const cached = projectCache.get(server);
-    if (cached && cached.expiresAt > Date.now())
-      return { projects: cached.projects };
-    const token = await readToken();
-    const payload = await api(server, token, "GET", "/rest/api/2/project");
-    const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : null;
-    if (!values)
-      throw new EditingError("Jira answered an invalid project list.", 502, "JIRA_MALFORMED");
-    const seen = new Set;
-    const list = [];
-    for (const entry of values) {
-      if (!isRecord(entry))
-        continue;
-      const key = normalizeProjectKey(entry.key);
-      const name = textOf(entry.name)?.trim() ?? "";
-      if (!key || name === "" || seen.has(key))
-        continue;
-      seen.add(key);
-      list.push({ key, name: truncate(name, 256) });
-      if (list.length >= 500)
-        break;
-    }
-    list.sort((left, right) => left.key.localeCompare(right.key));
-    projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
-    return { projects: list };
+  return {
+    [EDIT_ROUTES.meta]: meta,
+    [EDIT_ROUTES.update]: update
   };
-  const people = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
-    const server = instanceFromIssueUrl(issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
-    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
-    const cacheKey = `${server}\x00${projectKey ?? "*"}\x00${query.toLowerCase()}`;
-    const cached = peopleCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now())
-      return { people: cached.people };
-    const token = await readToken();
-    const limit = query === "" ? 100 : 25;
-    const maxResults = String(limit);
-    const attempts = [];
-    if (query !== "") {
-      if (projectKey) {
-        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, username: query, maxResults } });
-      }
-      attempts.push({ path: "/rest/api/2/user/search", query: { username: query, maxResults } });
-      if (!projectKey) {
-        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: query, maxResults } });
-      }
-      attempts.push({ path: "/rest/api/2/user/picker", query: { query, maxResults } });
-    } else {
-      if (projectKey) {
-        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, maxResults } });
-      }
-      attempts.push({ path: "/rest/api/2/user/search", query: { username: ".", maxResults } });
-      if (projectKey) {
-        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: ".", project: projectKey, maxResults } });
-      }
-      attempts.push({ path: "/rest/api/2/user/picker", query: { query: ".", maxResults } });
-    }
-    let values = null;
-    let foundAny = false;
-    let lastError = null;
-    for (const attempt of attempts) {
-      try {
-        const payload = await api(server, token, "GET", attempt.path, { query: attempt.query });
-        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.users) ? payload.users : null;
-        if (found) {
-          foundAny = true;
-          values = found;
-          if (found.length > 0)
-            break;
-        }
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    if (!values && !foundAny) {
-      throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return people for filtering.", 502, "JIRA_MALFORMED");
-    }
-    const seen = new Set;
-    const list = [];
-    for (const entry of values ?? []) {
-      if (!isRecord(entry) || entry.active === false)
-        continue;
-      const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? "";
-      const name = textOf(entry.displayName)?.trim() ?? textOf(entry.emailAddress)?.trim() ?? username;
-      if (username.trim() === "")
-        continue;
-      const dedupe = username.trim().toLowerCase();
-      if (seen.has(dedupe))
-        continue;
-      seen.add(dedupe);
-      list.push({ username: truncate(username.trim(), 128), name: truncate(name || username.trim(), 256) });
-      if (list.length >= limit)
-        break;
-    }
-    list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
-    if (peopleCache.size >= 120) {
-      const oldest = peopleCache.keys().next().value;
-      if (oldest !== undefined)
-        peopleCache.delete(oldest);
-    }
-    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
-    return { people: list };
-  };
-  const labels = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
-    const server = instanceFromIssueUrl(issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
-    const key = isRecord(input) ? normalizeIssueKey(input.identifier) : null;
-    const cacheKey = `${server}\x00${query.toLowerCase()}`;
-    const cached = labelCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now())
-      return { labels: cached.labels };
-    const token = await readToken();
-    const attempts = [];
-    if (key) {
-      try {
-        const meta = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`);
-        const fields = isRecord(meta) && isRecord(meta.fields) ? meta.fields : {};
-        const field = isRecord(fields.labels) ? fields.labels : null;
-        const auto = field ? textOf(field.autoCompleteUrl) : null;
-        if (auto) {
-          const filled = auto.replace("{query}", encodeURIComponent(query));
-          const withQuery = filled.includes("?") ? filled : query === "" ? filled : `${filled}${filled.endsWith("?") ? "" : "?"}query=${encodeURIComponent(query)}`;
-          const resolved = new URL(withQuery, server.endsWith("/") ? server : `${server}/`);
-          const serverUrl = new URL(server);
-          if (resolved.origin === serverUrl.origin) {
-            const basePath = serverUrl.pathname.replace(/\/+$/, "");
-            let path = resolved.pathname + resolved.search;
-            if (basePath !== "" && path.startsWith(`${basePath}/`))
-              path = path.slice(basePath.length);
-            attempts.push({ path });
-          }
-        }
-      } catch {}
-    }
-    attempts.push({ path: "/rest/api/2/label", query: query === "" ? {} : { query } });
-    attempts.push({ path: "/rest/api/2/label" });
-    let values = null;
-    let foundAny = false;
-    let lastError = null;
-    for (const attempt of attempts) {
-      try {
-        const payload = await api(server, token, "GET", attempt.path, attempt.query ? { query: attempt.query } : {});
-        const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : isRecord(payload) && Array.isArray(payload.labels) ? payload.labels : null;
-        if (found) {
-          foundAny = true;
-          values = found;
-          if (found.length > 0)
-            break;
-        }
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    if (!values && !foundAny) {
-      throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return label suggestions.", 502, "JIRA_MALFORMED");
-    }
-    const seen = new Set;
-    const list = [];
-    for (const entry of values ?? []) {
-      const raw = typeof entry === "string" ? entry : isRecord(entry) ? textOf(entry.label) ?? textOf(entry.name) ?? textOf(entry.value) ?? "" : "";
-      const label = raw.trim();
-      if (label === "")
-        continue;
-      const dedupe = label.toLowerCase();
-      if (seen.has(dedupe))
-        continue;
-      seen.add(dedupe);
-      list.push(truncate(label, 255));
-      if (list.length >= 200)
-        break;
-    }
-    list.sort((left, right) => left.localeCompare(right));
-    if (labelCache.size >= 120) {
-      const oldest = labelCache.keys().next().value;
-      if (oldest !== undefined)
-        labelCache.delete(oldest);
-    }
-    labelCache.set(cacheKey, { labels: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
-    return { labels: list };
-  };
-  const me = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
-    const server = instanceFromIssueUrl(issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const cached = meCache.get(server);
-    if (cached && cached.expiresAt > Date.now())
-      return { user: cached.user };
-    const token = await readToken();
-    const payload = await api(server, token, "GET", "/rest/api/2/myself");
-    if (!isRecord(payload))
-      throw new EditingError("Jira answered an invalid user record.", 502, "JIRA_MALFORMED");
-    const username = (textOf(payload.name) ?? textOf(payload.key) ?? textOf(payload.accountId) ?? "").trim();
-    if (username === "")
-      throw new EditingError("Jira answered a user without a username.", 502, "JIRA_MALFORMED");
-    const name = (textOf(payload.displayName)?.trim() ?? textOf(payload.emailAddress)?.trim() ?? username) || username;
-    const user = { username: truncate(username, 128), name: truncate(name, 256) };
-    meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
-    return { user };
-  };
-  const attachments = async (input) => {
-    const { key, server } = parseTarget(input);
-    const token = await readToken();
-    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`, {
-      query: { fields: "attachment" }
-    });
-    const fields = isRecord(payload) && isRecord(payload.fields) ? payload.fields : {};
-    const rawList = Array.isArray(fields.attachment) ? fields.attachment : [];
-    const base = new URL(server.endsWith("/") ? server : `${server}/`);
-    const list = [];
-    for (const raw of rawList) {
-      if (!isRecord(raw))
-        continue;
-      const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
-      const id = rawId?.trim() ?? "";
-      const filename = textOf(raw.filename)?.trim() ?? "";
-      const content = textOf(raw.content);
-      if (!/^\d+$/.test(id) || filename === "" || !content)
-        continue;
-      let url;
-      try {
-        url = new URL(content, base);
-      } catch {
-        continue;
-      }
-      if (url.protocol !== "https:" && url.protocol !== "http:" || url.origin !== base.origin)
-        continue;
-      const sizeRaw = typeof raw.size === "number" ? raw.size : Number(textOf(raw.size) ?? "NaN");
-      const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.floor(sizeRaw) : 0;
-      list.push({
-        id: truncate(id, 64),
-        filename: truncate(filename, 256),
-        mime: truncate(textOf(raw.mimeType)?.trim() || "application/octet-stream", 128),
-        size,
-        url: truncate(url.href, 2048)
-      });
-      if (list.length >= 100)
-        break;
-    }
-    return { identifier: key, attachments: list };
-  };
-  const attachment = async (input) => {
-    parseTarget(input);
-    const rawId = isRecord(input) ? input.attachmentId ?? input.id : null;
-    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
-    if (!/^\d+$/.test(id))
-      throw new EditingError("A valid attachment id is required.", 400, "INVALID");
-    const token = await readToken();
-    const listed = await attachments(input);
-    const found = listed.attachments.find((entry) => entry.id === id);
-    if (!found)
-      throw new EditingError("That attachment is not on this issue.", 404, "NOT_FOUND");
-    if (found.size > MAX_ATTACHMENT_BYTES) {
-      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
-    }
-    const downloaded = await binaryRequest(found.url, {
-      accept: found.mime,
-      authorization: `Bearer ${token}`
-    });
-    if (downloaded.status === 401 || downloaded.status === 403) {
-      throw new EditingError("Jira refused the editing token while loading the attachment. Check the Personal access token for editing.", downloaded.status, "EDIT_AUTH_FAILED");
-    }
-    if (downloaded.status === 404)
-      throw new EditingError("The attachment is no longer available in Jira.", 404, "NOT_FOUND");
-    if (downloaded.status < 200 || downloaded.status >= 300) {
-      throw new EditingError(`Jira answered ${downloaded.status} while loading the attachment.`, downloaded.status, "JIRA_REJECTED");
-    }
-    if (downloaded.body.length > MAX_ATTACHMENT_BYTES) {
-      throw new EditingError("The attachment is too large to preview. Open it in Jira instead.", 413, "ATTACHMENT_TOO_LARGE");
-    }
-    return {
-      id,
-      mime: found.mime,
-      size: found.size || downloaded.body.length,
-      base64: downloaded.body.toString("base64")
-    };
-  };
-  const containers = async (input) => {
-    const issueUrl = isRecord(input) ? input.issueUrl : null;
-    const server = instanceFromIssueUrl(issueUrl);
-    if (!server)
-      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
-    const cached = containerCache.get(server);
-    if (cached && cached.expiresAt > Date.now())
-      return { containers: cached.containers };
-    const token = await readToken();
-    const projectList = (await projects({ issueUrl })).projects;
-    const result = projectList.slice(0, 400).map((project) => ({
-      id: project.key,
-      key: project.key,
-      name: project.name,
-      kind: "project"
-    }));
-    const boards = [];
-    for (let startAt = 0;startAt < 100 && boards.length < 100; startAt += 50) {
-      let payload;
-      try {
-        payload = await api(server, token, "GET", "/rest/agile/1.0/board", {
-          query: { startAt: String(startAt), maxResults: "50" }
-        });
-      } catch {
-        break;
-      }
-      if (!isRecord(payload) || !Array.isArray(payload.values))
-        break;
-      for (const raw of payload.values) {
-        if (!isRecord(raw))
-          continue;
-        const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
-        const id = rawId?.trim() ?? "";
-        const name = textOf(raw.name)?.trim() ?? "";
-        if (!/^\d+$/.test(id) || name === "")
-          continue;
-        const location = isRecord(raw.location) ? raw.location : null;
-        boards.push({
-          id,
-          name: truncate(name, 256),
-          type: textOf(raw.type)?.trim() ?? "",
-          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
-          projectName: location ? textOf(location.projectName)?.trim() ?? null : null
-        });
-        if (boards.length >= 100)
-          break;
-      }
-      if (payload.values.length < 50 || payload.isLast === true)
-        break;
-    }
-    for (const board of boards) {
-      const parent = board.projectKey !== null || board.projectName !== null ? {
-        id: board.projectKey ?? board.name,
-        key: board.projectKey,
-        name: board.projectName ?? board.projectKey ?? board.name
-      } : null;
-      result.push({
-        id: `board-${board.id}`,
-        key: null,
-        name: board.name,
-        kind: "board",
-        ...parent ? { parent } : {}
-      });
-    }
-    const scrumBoards = boards.filter((board) => board.type !== "simple" && board.type !== "kanban").slice(0, 25);
-    const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
-      try {
-        const payload = await api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {
-          query: { state: "active", maxResults: "50" }
-        });
-        if (!isRecord(payload) || !Array.isArray(payload.values))
-          return [];
-        const sprints = [];
-        for (const raw of payload.values) {
-          if (!isRecord(raw))
-            continue;
-          const rawId = typeof raw.id === "number" ? String(raw.id) : textOf(raw.id);
-          const id = rawId?.trim() ?? "";
-          const name = textOf(raw.name)?.trim() ?? "";
-          if (!/^\d+$/.test(id) || name === "")
-            continue;
-          sprints.push({ id, name: truncate(name, 256) });
-          if (sprints.length >= 50)
-            break;
-        }
-        return sprints;
-      } catch {
-        return [];
-      }
-    }));
-    for (let index = 0;index < scrumBoards.length; index += 1) {
-      const board = scrumBoards[index];
-      if (!board)
-        continue;
-      for (const sprint of sprintLists[index] ?? []) {
-        result.push({
-          id: `sprint-${sprint.id}`,
-          key: null,
-          name: sprint.name,
-          kind: "sprint",
-          parent: { id: `board-${board.id}`, key: null, name: board.name }
-        });
-      }
-    }
-    const agile = result.filter((container) => container.kind !== "project");
-    const projectsOnly = result.filter((container) => container.kind === "project").slice(0, 400);
-    const containers = [...agile, ...projectsOnly];
-    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
-    return { containers };
-  };
+};
+
+// service/editing/workflow.ts
+var createWorkflowHandlers = (ctx) => {
+  const { api, parseTarget, readToken, loadFieldCatalog } = ctx;
   const transitions = async (input) => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -3902,82 +3948,41 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
     }
     return { identifier: key, transitioned: true };
   };
-  const comment = async (input) => {
-    const { key, server } = parseTarget(input);
-    const token = await readToken();
-    const markdown = isRecord(input) && typeof input.body === "string" ? input.body.trim() : "";
-    if (markdown === "")
-      throw new EditingError("A comment cannot be empty.", 400, "INVALID");
-    const body = markdownToWiki(markdown).trim() || markdown;
-    const created = await api(server, token, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
-      body: { body }
-    });
-    const commentId = isRecord(created) && created.id !== undefined && created.id !== null ? String(created.id) : "";
-    if (commentId === "")
-      throw new EditingError("Jira created the comment but answered no id.", 502, "JIRA_MALFORMED");
-    return { identifier: key, commentId };
+  return {
+    [EDIT_ROUTES.transitions]: transitions,
+    [EDIT_ROUTES.transition]: transition
   };
-  const errorReply = (error) => {
-    if (error instanceof EditingError) {
-      return { status: error.status, body: { ok: false, error: { message: error.message, code: error.code } } };
-    }
-    return {
-      status: 500,
-      body: { ok: false, error: { message: error instanceof Error ? error.message : "The edit failed.", code: "EDIT_FAILED" } }
-    };
+};
+
+// service/editing/index.ts
+var errorReply = (error) => {
+  if (error instanceof EditingError) {
+    return { status: error.status, body: { ok: false, error: { message: error.message, code: error.code } } };
+  }
+  return {
+    status: 500,
+    body: { ok: false, error: { message: error instanceof Error ? error.message : "The edit failed.", code: "EDIT_FAILED" } }
+  };
+};
+var createJiraEditing = (options) => {
+  const ctx = createEditingContext(options);
+  const handlers = {
+    ...createIssueFieldHandlers(ctx),
+    ...createCommentHandlers(ctx),
+    ...createCatalogHandlers(ctx),
+    ...createAttachmentHandlers(ctx),
+    ...createContainerHandlers(ctx),
+    ...createWorkflowHandlers(ctx)
   };
   return {
     handle: async (path, rawBody) => {
-      try {
-        if (path === "/edit/meta") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await meta(input) } };
-        }
-        if (path === "/edit/update") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await update(input) } };
-        }
-        if (path === "/edit/comment") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await comment(input) } };
-        }
-        if (path === "/edit/projects") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await projects(input) } };
-        }
-        if (path === "/edit/people") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await people(input) } };
-        }
-        if (path === "/edit/labels") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await labels(input) } };
-        }
-        if (path === "/edit/me") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await me(input) } };
-        }
-        if (path === "/edit/attachments") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await attachments(input) } };
-        }
-        if (path === "/edit/attachment") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await attachment(input) } };
-        }
-        if (path === "/edit/containers") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await containers(input) } };
-        }
-        if (path === "/edit/transitions") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await transitions(input) } };
-        }
-        if (path === "/edit/transition") {
-          const input = JSON.parse(rawBody);
-          return { status: 200, body: { ok: true, data: await transition(input) } };
-        }
+      const handler = handlers[path];
+      if (!handler) {
         return { status: 404, body: { ok: false, error: { message: "Unknown Jira edit route.", code: "NOT_FOUND" } } };
+      }
+      try {
+        const input = JSON.parse(rawBody);
+        return { status: 200, body: { ok: true, data: await handler(input) } };
       } catch (error) {
         if (error instanceof SyntaxError) {
           return { status: 400, body: { ok: false, error: { message: "The edit request is not valid JSON.", code: "BAD_REQUEST" } } };
@@ -3987,7 +3992,6 @@ var createJiraEditing = ({ readSettings, request = defaultRequester, binaryReque
     }
   };
 };
-
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";

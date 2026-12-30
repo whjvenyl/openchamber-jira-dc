@@ -1,0 +1,30 @@
+export type JiraJsonResult = { status: number; body: string };
+export type JiraJsonRequester = (
+  method: 'GET' | 'POST' | 'PUT',
+  url: string,
+  headers: Record<string, string>,
+  body?: string,
+) => Promise<JiraJsonResult>;
+
+export type JiraBinaryResult = { status: number; body: Buffer; contentType: string | null };
+export type JiraBinaryRequester = (url: string, headers: Record<string, string>) => Promise<JiraBinaryResult>;
+
+export type EditingReply = { status: number; body: unknown };
+export type EditingHandler = (path: string, body: string) => Promise<EditingReply>;
+
+
+export class EditingError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly fields: readonly string[];
+
+  constructor(message: string, status = 400, code = 'EDIT_FAILED', fields: readonly string[] = []) {
+    super(message);
+    this.name = 'EditingError';
+    this.status = status;
+    this.code = code;
+    this.fields = fields;
+  }
+}
+
+export type EditHandler = (input: unknown) => Promise<unknown>;

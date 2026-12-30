@@ -26,7 +26,7 @@
     "noPropertyAccessFromIndexSignature": false
   },
   "include": [
-    "service/**/*.ts",
+    "src/shared/**/*.ts",
     "background/**/*.ts",
     "status/**/*.ts",
     "panel/**/*.ts"

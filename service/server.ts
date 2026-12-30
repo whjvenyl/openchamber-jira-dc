@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { TRACKER_PROVIDER_PATH, type TrackerProviderResult } from '@openchamber/sdk';
 
+import { EDIT_PATHS } from '../src/shared/edit-contract.ts';
 import type { EditingHandler } from './editing.ts';
 
 // Loopback HTTP server for the Jira tracker service. OpenChamber posts each
@@ -79,7 +80,7 @@ export const createServiceServer = ({ token, tracker, editing }: ServiceServerOp
       }
       return;
     }
-    if (request.method === 'POST' && editing && (request.url === '/edit/meta' || request.url === '/edit/update' || request.url === '/edit/comment' || request.url === '/edit/projects' || request.url === '/edit/people' || request.url === '/edit/labels' || request.url === '/edit/me' || request.url === '/edit/attachments' || request.url === '/edit/attachment' || request.url === '/edit/containers' || request.url === '/edit/transitions' || request.url === '/edit/transition')) {
+    if (request.method === 'POST' && editing && typeof request.url === 'string' && EDIT_PATHS.has(request.url)) {
       try {
         const reply = await editing(request.url, await readBody(request));
         answer(response, reply.status, reply.body);

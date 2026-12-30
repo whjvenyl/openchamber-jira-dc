@@ -4,7 +4,10 @@ import {
   ageOf,
   createPreviewCache,
   dedupeRecent,
-  detailRows,
+  detailMetaRows,
+  stateLook,
+  commentsCountLabel,
+  childrenProgress,
   presetToFilters,
   recentKey,
   rowOf,
@@ -44,17 +47,29 @@ describe('Jira rail panel helpers', () => {
     expect(ageOf(new Date().toISOString())).toBe('now');
   });
 
-  test('builds metadata rows for the issue peek', () => {
-    expect(detailRows(item)).toEqual([
-      { label: 'State', value: 'Open' },
-      { label: 'Priority', value: 'high' },
-      { label: 'Project', value: 'Project One' },
-      { label: 'Assignee', value: 'Mona Lisa' },
-      { label: 'Parent', value: 'PROJ-0 · Parent task' },
-      { label: 'Labels', value: 'backend' },
-      { label: 'Comments', value: '1' },
-      { label: 'Sprint', value: 'Sprint 4' },
+  test('builds metadata rows for the issue peek without repeating state or comments', () => {
+    expect(detailMetaRows(item)).toEqual([
+      { kind: 'parent', label: 'Parent', item: item.parent! },
+      { kind: 'assignee', label: 'Assignee', name: 'Mona Lisa', avatarUrl: null },
+      { kind: 'text', label: 'Project', value: 'Project One' },
+      { kind: 'text', label: 'Priority', value: 'high' },
+      { kind: 'text', label: 'Sprint', value: 'Sprint 4' },
+      { kind: 'text', label: 'Updated', value: '2 h ago' },
+      { kind: 'labels', label: 'Labels', labels: ['backend'] },
     ]);
+    expect(stateLook('in-progress')).toEqual({ icon: 'progress', color: 'var(--oc-info)' });
+    expect(stateLook('done').icon).toBe('check');
+    expect(stateLook('canceled').icon).toBe('cross');
+    expect(stateLook(null).icon).toBe('circle');
+    expect(commentsCountLabel(3)).toBe('3');
+    expect(childrenProgress(item)).toBeNull();
+    expect(childrenProgress({
+      ...item,
+      children: [
+        { provider: 'ext-jira-datacenter', id: 'PROJ-2', identifier: 'PROJ-2', title: 'Child done', url: 'https://jira.example.com/browse/PROJ-2', state: { id: '3', name: 'Done', category: 'done' } },
+        { provider: 'ext-jira-datacenter', id: 'PROJ-3', identifier: 'PROJ-3', title: 'Child open', url: 'https://jira.example.com/browse/PROJ-3', state: { id: '1', name: 'Open', category: 'todo' } },
+      ],
+    })).toEqual({ done: 1, total: 2, more: false });
   });
 
   test('maps state options, presets and recent searches', () => {

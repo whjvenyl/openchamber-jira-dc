@@ -59,19 +59,54 @@ export const rowOf = (item: GuestTrackerItemSummary, now: number = Date.now()): 
   },
 });
 
-export const detailRows = (item: GuestTrackerItem): Array<{ label: string; value: string }> => {
-  const rows: Array<{ label: string; value: string }> = [];
-  rows.push({ label: 'State', value: item.state?.name ?? '—' });
-  rows.push({ label: 'Priority', value: item.priority && item.priority !== 'none' ? item.priority : 'none' });
-  rows.push({ label: 'Project', value: item.container?.name ?? '—' });
-  if (item.assignee?.name) rows.push({ label: 'Assignee', value: item.assignee.name });
-  if (item.parent) rows.push({ label: 'Parent', value: `${item.parent.identifier} · ${item.parent.title}` });
+export type DetailMetaRow =
+  | { kind: 'parent'; label: string; item: GuestTrackerItemSummary }
+  | { kind: 'assignee'; label: string; name: string; avatarUrl: string | null }
+  | { kind: 'labels'; label: string; labels: string[] }
+  | { kind: 'text'; label: string; value: string };
+
+// Metadata rows mirror OpenChamber's native tracker preview: state is a pill
+// in the header and comments are their own section, so neither is repeated.
+export const detailMetaRows = (item: GuestTrackerItem): DetailMetaRow[] => {
+  const rows: DetailMetaRow[] = [];
+  if (item.parent) rows.push({ kind: 'parent', label: 'Parent', item: item.parent });
+  if (item.assignee?.name) {
+    rows.push({ kind: 'assignee', label: 'Assignee', name: item.assignee.name, avatarUrl: item.assignee.avatarUrl });
+  }
+  if (item.container?.name) rows.push({ kind: 'text', label: 'Project', value: item.container.name });
+  if (item.priority && item.priority !== 'none') rows.push({ kind: 'text', label: 'Priority', value: item.priority });
+  for (const field of item.fields ?? []) rows.push({ kind: 'text', label: field.label, value: field.value });
+  const updated = ageOf(item.updatedAt);
+  if (updated !== '') rows.push({ kind: 'text', label: 'Updated', value: updated });
   const labels = (item.labels ?? []).map((label) => label.name).filter((name) => name !== '');
-  if (labels.length > 0) rows.push({ label: 'Labels', value: labels.join(', ') });
-  const count = item.comments?.length ?? 0;
-  rows.push({ label: 'Comments', value: count === 0 ? 'none' : String(count) });
-  for (const field of item.fields ?? []) rows.push({ label: field.label, value: field.value });
+  if (labels.length > 0) rows.push({ kind: 'labels', label: 'Labels', labels });
   return rows;
+};
+
+export const stateLook = (category: string | null | undefined): { icon: 'circle' | 'progress' | 'check' | 'cross'; color: string } => {
+  switch (category) {
+    case 'in-progress':
+      return { icon: 'progress', color: 'var(--oc-info)' };
+    case 'done':
+      return { icon: 'check', color: 'var(--oc-success)' };
+    case 'canceled':
+      return { icon: 'cross', color: 'var(--oc-error)' };
+    default:
+      return { icon: 'circle', color: 'var(--oc-muted)' };
+  }
+};
+
+export const commentsCountLabel = (count: number): string => String(count);
+
+export const childrenProgress = (item: GuestTrackerItem): { done: number; total: number; more: boolean } | null => {
+  const children = item.children ?? [];
+  if (item.progress) return item.progress;
+  if (children.length === 0) return null;
+  return {
+    done: children.filter((child) => child.state?.category === 'done' || child.state?.category === 'canceled').length,
+    total: children.length,
+    more: item.childrenMore === true,
+  };
 };
 
 export const PEOPLE_OPTIONS = [

@@ -26,7 +26,11 @@ import { branchHintFor, detectKeys, summarizeForChat } from '../background/helpe
 import {
   createPreviewCache,
   dedupeRecent,
-  detailRows,
+  ageOf,
+  childrenProgress,
+  commentsCountLabel,
+  detailMetaRows,
+  stateLook,
   PEOPLE_OPTIONS,
   PRESET_DEFS,
   presetToFilters,
@@ -36,6 +40,7 @@ import {
   stateOptionsOf,
 } from './view.ts';
 import { previewJql } from './jql-assist.ts';
+import { renderMarkdown } from './markdown.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -184,20 +189,74 @@ style.textContent = `
   .oc-list-scroll .oc-sdk-row-meta, .oc-list-scroll .oc-sdk-row-sub { color: var(--oc-muted); }
   .oc-more { padding: 4px 12px 10px; }
   .oc-detail-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .oc-detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
-  .oc-detail-top { display: flex; align-items: center; gap: 6px; }
-  .oc-detail h2 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-  .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 5px 12px; margin: 0; align-items: start; }
-  .oc-detail-rows dt { min-width: 0; font-size: 12px; color: var(--oc-muted); overflow-wrap: anywhere; }
-  .oc-detail-rows dd { margin: 0; min-width: 0; font-size: 12px; color: var(--oc-fg); text-align: start; overflow-wrap: anywhere; }
-  .oc-branch { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .oc-branch code { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; }
-  .oc-description { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .oc-detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .oc-detail-top { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+  .oc-detail-top > .oc-sdk-btn { margin-inline-start: -4px; }
+  .oc-detail-key { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline-start: 2px; overflow: hidden; }
+  .oc-detail-key-code { font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .oc-detail-head-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; flex: none; }
+  .oc-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; padding: 0; }
+  .oc-icon-btn:hover, .oc-icon-btn:focus-visible { background: var(--oc-hover); color: var(--oc-fg); outline: none; }
+  .oc-icon-btn svg { width: 14px; height: 14px; }
+  .oc-state-pill { display: inline-flex; height: 22px; align-items: center; gap: 4px; padding: 0 7px; border-radius: calc(var(--oc-radius) - 2px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); font-size: 11px; font-weight: 500; color: var(--oc-fg); max-width: 150px; min-width: 0; }
+  .oc-state-pill svg { width: 13px; height: 13px; flex: none; color: var(--oc-state-color, var(--oc-muted)); }
+  .oc-state-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--oc-fg); }
+  .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--oc-border); align-items: center; }
+  .oc-detail-rows dt { min-width: 0; font-size: 11px; color: var(--oc-muted); overflow-wrap: anywhere; }
+  .oc-detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; color: var(--oc-muted); text-align: start; overflow-wrap: anywhere; }
+  .oc-person { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .oc-avatar { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; background: var(--oc-muted-surface); }
+  .oc-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; flex: none; background: var(--oc-muted-surface); font-size: 9px; line-height: 1; color: var(--oc-muted); }
+  .oc-labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
+  .oc-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--oc-muted); flex: none; }
+  .oc-related-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; border-radius: 4px; padding: 2px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .oc-related-btn:hover .oc-related-title, .oc-related-btn:focus-visible .oc-related-title { color: var(--oc-fg); }
+  .oc-related-btn:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
+  .oc-related-btn svg { width: 13px; height: 13px; flex: none; }
+  .oc-related-key { flex: none; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
+  .oc-related-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--oc-muted); }
+  .oc-related-assignee { margin-inline-start: auto; padding-inline-start: 6px; flex: none; font-size: 11px; color: var(--oc-muted); }
+  .oc-children { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
+  .oc-detail-section { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--oc-border); padding-top: 10px; }
+  .oc-detail-section-title { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--oc-fg); }
+  .oc-section-count { font-size: 11px; font-weight: 400; color: var(--oc-muted); font-variant-numeric: tabular-nums; }
+  .oc-link-btn { align-self: flex-start; border: 0; padding: 0; background: none; color: var(--oc-primary-text); font: inherit; font-size: 11px; cursor: pointer; }
+  .oc-link-btn:hover { text-decoration: underline; }
+  .oc-branch { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+  .oc-branch code { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; color: var(--oc-fg); }
+  .oc-description { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
+  .oc-md > :first-child { margin-top: 0; }
+  .oc-md > :last-child { margin-bottom: 0; }
+  .oc-md p { margin: 0 0 6px; }
+  .oc-md h3, .oc-md h4, .oc-md h5, .oc-md h6 { margin: 10px 0 4px; font-weight: 600; line-height: 1.3; color: var(--oc-fg); }
+  .oc-md h3 { font-size: 14px; }
+  .oc-md h4 { font-size: 13px; }
+  .oc-md h5, .oc-md h6 { font-size: 12px; }
+  .oc-md ul, .oc-md ol { margin: 0 0 6px; padding-inline-start: 18px; }
+  .oc-md li { margin: 2px 0; }
+  .oc-md a { color: var(--oc-primary-text); text-decoration: underline; text-underline-offset: 2px; }
+  .oc-md code { font-family: var(--oc-mono); font-size: 11px; padding: 1px 4px; border-radius: 3px; background: var(--oc-muted-surface); }
+  .oc-md pre { margin: 0 0 6px; padding: 8px; border-radius: var(--oc-radius); background: var(--oc-muted-surface); overflow-x: auto; }
+  .oc-md pre code { padding: 0; background: none; white-space: pre; }
+  .oc-md blockquote { margin: 0 0 6px; padding-inline-start: 8px; border-inline-start: 2px solid var(--oc-border); color: var(--oc-muted); }
+  .oc-md hr { border: 0; border-top: 1px solid var(--oc-border); margin: 8px 0; }
+  .oc-md table { border-collapse: collapse; margin: 0 0 6px; font-size: 11px; display: block; max-width: 100%; overflow-x: auto; }
+  .oc-md th, .oc-md td { border: 1px solid var(--oc-border); padding: 3px 6px; text-align: start; vertical-align: top; }
+  .oc-md th { font-weight: 600; background: var(--oc-muted-surface); }
+  .oc-md img { max-width: 100%; height: auto; border-radius: var(--oc-radius); }
+  .oc-comments { display: flex; flex-direction: column; gap: 10px; }
+  .oc-comment { display: flex; flex-direction: column; gap: 4px; }
+  .oc-comment-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--oc-muted); }
+  .oc-comment-head .oc-person-name { font-weight: 600; color: var(--oc-fg); }
+  .oc-comment-time { flex: none; }
+  .oc-comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
+  .oc-detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--oc-border); padding: 8px 12px; background: var(--oc-bg); }
+  .oc-detail-footer .oc-sdk-btn { flex: 1 1 auto; }
   .oc-edit-form { display: flex; flex-direction: column; gap: 10px; }
   .oc-edit-form .oc-sdk-field { gap: 4px; }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
-  .oc-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
   .oc-multi-field { display: flex; flex-direction: column; gap: 4px; }
   .oc-multi-label { font-size: 0.8125rem; font-weight: 500; }
   .oc-multi { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px 6px; background: var(--oc-muted-surface); }
@@ -206,11 +265,15 @@ style.textContent = `
   @media (max-width: 520px) {
     .oc-header { padding: 8px 10px 4px; }
     .oc-header-status .oc-sdk-badge { max-width: 120px; }
+    .oc-state-pill { max-width: 96px; }
     .oc-filters { padding-inline: 10px; }
     .oc-filter-row { gap: 8px 12px; }
     .oc-filter-row .oc-sdk-select { flex: 1 1 140px; }
     .oc-list-scroll { padding-inline: 4px; }
     .oc-detail-scroll { padding-inline: 10px; }
+    .oc-detail-footer { padding-inline: 10px; }
+    .oc-detail-footer .oc-sdk-btn { flex: 1 1 40%; }
+    .oc-comment-body { padding-inline-start: 0; }
     .oc-status-card { padding-inline: 10px; }
     .oc-suggest { font-size: 13px; }
     .oc-suggest-row { min-height: 34px; }
@@ -235,6 +298,10 @@ mountButton(headerActions, {
   size: 'xs',
   onClick: () => {
     previewCache.clear();
+    if (selected) {
+      void selectItem(selected.identifier);
+      return;
+    }
     void reload();
   },
 });
@@ -370,6 +437,8 @@ const detailPane = el('div', 'oc-detail-pane oc-hidden');
 shell.append(detailPane);
 const detailScroll = el('div', 'oc-detail-scroll');
 detailPane.append(detailScroll);
+const detailFooter = el('div', 'oc-detail-footer oc-hidden');
+detailPane.append(detailFooter);
 
 const paintRecent = (): void => {
   recentBox.replaceChildren();
@@ -529,6 +598,140 @@ const scheduleSuggest = (value: string): void => {
   }, 200);
 };
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+type SvgShape = { tag: string; attrs: Record<string, string> };
+
+const svgNode = (shapes: SvgShape[], className?: string): SVGSVGElement => {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  if (className) svg.setAttribute('class', className);
+  for (const shape of shapes) {
+    const node = document.createElementNS(SVG_NS, shape.tag);
+    for (const [name, value] of Object.entries(shape.attrs)) node.setAttribute(name, value);
+    svg.append(node);
+  }
+  return svg;
+};
+
+const stateGlyphSvg = (category: string | null | undefined, className?: string): SVGSVGElement => {
+  const look = stateLook(category);
+  const shapes: SvgShape[] = [];
+  if (look.icon === 'circle') {
+    shapes.push({ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } });
+  } else if (look.icon === 'progress') {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'path', attrs: { d: 'M12 3a9 9 0 0 1 0 18z', fill: 'currentColor', stroke: 'none' } },
+    );
+  } else if (look.icon === 'check') {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'polyline', attrs: { points: '8 12.5 11 15.5 16 9' } },
+    );
+  } else {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'line', attrs: { x1: '9', y1: '9', x2: '15', y2: '15' } },
+      { tag: 'line', attrs: { x1: '15', y1: '9', x2: '9', y2: '15' } },
+    );
+  }
+  const svg = svgNode(shapes, className);
+  svg.style.color = look.color;
+  return svg;
+};
+
+const statePill = (category: string | null | undefined, name: string): HTMLElement => {
+  const look = stateLook(category);
+  const pill = el('span', 'oc-state-pill');
+  pill.style.setProperty('--oc-state-color', look.color);
+  pill.append(stateGlyphSvg(category), el('span', 'oc-state-pill-label', name));
+  return pill;
+};
+
+const avatarFallback = (name: string): HTMLElement => el('span', 'oc-avatar-fallback', name.trim().slice(0, 1).toUpperCase() || '?');
+
+const personNode = (name: string, avatarUrl: string | null): HTMLElement => {
+  const wrap = el('span', 'oc-person');
+  if (avatarUrl) {
+    const image = document.createElement('img');
+    image.className = 'oc-avatar';
+    image.src = avatarUrl;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.addEventListener('error', () => image.replaceWith(avatarFallback(name)), { once: true });
+    wrap.append(image);
+  } else {
+    wrap.append(avatarFallback(name));
+  }
+  wrap.append(el('span', 'oc-person-name', name));
+  return wrap;
+};
+
+const relatedButton = (issue: GuestTrackerItemSummary, onOpen: (identifier: string) => void): HTMLButtonElement => {
+  const button = el('button', 'oc-related-btn') as HTMLButtonElement;
+  button.type = 'button';
+  button.title = issue.title;
+  button.append(
+    stateGlyphSvg(issue.state?.category),
+    el('span', 'oc-related-key', issue.identifier),
+    el('span', 'oc-related-title', issue.title),
+  );
+  if (issue.assignee?.name) button.append(el('span', 'oc-related-assignee', issue.assignee.name));
+  button.addEventListener('click', () => onOpen(issue.identifier));
+  return button;
+};
+
+const iconButton = (
+  root: HTMLElement,
+  label: string,
+  shapes: SvgShape[],
+  onClick: () => void,
+): HTMLButtonElement => {
+  const button = el('button', 'oc-icon-btn') as HTMLButtonElement;
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(svgNode(shapes));
+  button.addEventListener('click', onClick);
+  root.append(button);
+  return button;
+};
+
+const COPY_ICON: SvgShape[] = [
+  { tag: 'rect', attrs: { x: '9', y: '9', width: '11', height: '11', rx: '2' } },
+  { tag: 'path', attrs: { d: 'M5 15V5a1 1 0 0 1 1-1h10' } },
+];
+
+const EXTERNAL_ICON: SvgShape[] = [
+  { tag: 'path', attrs: { d: 'M14 4h6v6' } },
+  { tag: 'path', attrs: { d: 'M20 4l-9 9' } },
+  { tag: 'path', attrs: { d: 'M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6' } },
+];
+
+const copyIssueLink = async (): Promise<void> => {
+  if (!selected?.url) return;
+  const url = selected.url;
+  try {
+    await host.writeClipboard(url);
+    await host.toast({ kind: 'success', message: 'Copied issue link' });
+    return;
+  } catch {
+    // fall through to navigator clipboard
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    await host.toast({ kind: 'success', message: 'Copied issue link' });
+  } catch {
+    await host.toast({ kind: 'error', message: 'Could not copy issue link' }).catch(() => {});
+  }
+};
+
 const paintStatus = (): void => {
   if (connected) {
     statusBadge.update({ label: accountName?.trim() || 'Connected', tone: 'success' });
@@ -674,9 +877,34 @@ const paintEdit = (): void => {
     },
   });
   detailScroll.append(top);
-  detailScroll.append(el('h2', undefined, `Edit ${selected?.identifier ?? ''}`));
+  detailScroll.append(el('h2', 'oc-detail-title', `Edit ${selected?.identifier ?? ''}`));
+  const footerButtons = (withSave: boolean): void => {
+    detailFooter.replaceChildren();
+    detailFooter.classList.remove('oc-hidden');
+    if (withSave) {
+      mountButton(detailFooter, {
+        label: 'Save',
+        variant: 'default',
+        size: 'xs',
+        loading: editSaving,
+        onClick: () => void saveEdit(),
+      });
+    }
+    mountButton(detailFooter, {
+      label: withSave ? 'Cancel' : 'Back to issue',
+      variant: 'ghost',
+      size: 'xs',
+      disabled: editSaving,
+      onClick: () => {
+        editMode = false;
+        editError = null;
+        paintDetail();
+      },
+    });
+  };
   if (editLoading) {
     detailScroll.append(el('p', 'oc-muted', 'Loading editable fields…'));
+    footerButtons(false);
     return;
   }
   if (editError) {
@@ -684,6 +912,7 @@ const paintEdit = (): void => {
   }
   if (!editMeta || !editDraft) {
     if (!editError) detailScroll.append(el('p', 'oc-muted', 'No editable fields.'));
+    footerButtons(false);
     return;
   }
   const meta = editMeta;
@@ -761,27 +990,13 @@ const paintEdit = (): void => {
       onChange: (value) => { draft.storyPoints = value; },
     });
   }
-  const actions = el('div', 'oc-edit-actions');
-  detailScroll.append(actions);
-  mountButton(actions, {
-    label: 'Save',
-    loading: editSaving,
-    onClick: () => void saveEdit(),
-  });
-  mountButton(actions, {
-    label: 'Cancel',
-    variant: 'ghost',
-    disabled: editSaving,
-    onClick: () => {
-      editMode = false;
-      editError = null;
-      paintDetail();
-    },
-  });
+  footerButtons(true);
 };
 
 const paintDetail = (): void => {
   detailScroll.replaceChildren();
+  detailFooter.replaceChildren();
+  detailFooter.classList.add('oc-hidden');
   if (!selected) {
     detailPane.classList.add('oc-hidden');
     if (connected) listPane.classList.remove('oc-hidden');
@@ -794,6 +1009,7 @@ const paintDetail = (): void => {
     return;
   }
 
+  const item = selected;
   const top = el('div', 'oc-detail-top');
   mountButton(top, {
     label: 'Back',
@@ -808,17 +1024,40 @@ const paintDetail = (): void => {
       if (connected) listPane.classList.remove('oc-hidden');
     },
   });
+  const keyWrap = el('div', 'oc-detail-key');
+  if (item.state?.name) keyWrap.append(statePill(item.state.category, item.state.name));
+  keyWrap.append(el('span', 'oc-detail-key-code', item.identifier));
+  top.append(keyWrap);
+  const headActions = el('div', 'oc-detail-head-actions');
+  iconButton(headActions, 'Copy issue link', COPY_ICON, () => void copyIssueLink());
+  if (item.url) iconButton(headActions, 'Open in Jira', EXTERNAL_ICON, () => void host.openUrl(item.url));
+  top.append(headActions);
   detailScroll.append(top);
-  detailScroll.append(el('h2', undefined, `${selected.identifier} · ${selected.title}`));
+  detailScroll.append(el('h2', 'oc-detail-title', item.title));
 
   const rows = el('dl', 'oc-detail-rows');
-  for (const row of detailRows(selected)) {
+  for (const row of detailMetaRows(item)) {
     const dt = el('dt', undefined, row.label);
-    const dd = el('dd', undefined, row.value);
+    const dd = el('dd');
+    if (row.kind === 'parent') {
+      dd.append(relatedButton(row.item, (id) => void selectItem(id)));
+    } else if (row.kind === 'assignee') {
+      dd.append(personNode(row.name, row.avatarUrl));
+    } else if (row.kind === 'labels') {
+      const wrap = el('span', 'oc-labels');
+      for (const label of row.labels) {
+        const chip = el('span', 'oc-label');
+        chip.append(el('span', 'oc-label-dot'), el('span', undefined, label));
+        wrap.append(chip);
+      }
+      dd.append(wrap);
+    } else {
+      dd.textContent = row.value;
+    }
     rows.append(dt, dd);
   }
-  const branchHint = branchHintFor(selected);
-  const branchDt = el('dt', undefined, 'Branch');
+  const branchHint = branchHintFor(item);
+  rows.append(el('dt', undefined, 'Branch'));
   const branchDd = el('dd');
   const branchWrap = el('span', 'oc-branch');
   branchWrap.append(el('code', undefined, branchHint));
@@ -829,13 +1068,88 @@ const paintDetail = (): void => {
     onClick: () => void copyBranch(),
   });
   branchDd.append(branchWrap);
-  rows.append(branchDt, branchDd);
+  rows.append(branchDd);
   detailScroll.append(rows);
 
-  const actions = el('div', 'oc-actions');
-  detailScroll.append(actions);
-  mountButton(actions, {
+  const description = (item.description ?? '').trim();
+  if (description !== '') {
+    const body = el('div', 'oc-description oc-md');
+    body.append(renderMarkdown(document, description));
+    detailScroll.append(body);
+  } else {
+    detailScroll.append(el('p', 'oc-muted', 'No description.'));
+  }
+
+  const children = item.children ?? [];
+  if (children.length > 0) {
+    const section = el('section', 'oc-detail-section');
+    const title = el('h3', 'oc-detail-section-title', 'Sub-issues');
+    const progress = childrenProgress(item);
+    if (progress) {
+      title.append(el('span', 'oc-section-count', progress.more ? `${progress.total}+` : `${progress.done}/${progress.total}`));
+    }
+    section.append(title);
+    const childList = el('ul', 'oc-children');
+    for (const child of children) {
+      const row = el('li');
+      row.append(relatedButton(child, (id) => void selectItem(id)));
+      childList.append(row);
+    }
+    section.append(childList);
+    if (item.childrenMore && item.url) {
+      const openAll = el('button', 'oc-link-btn', 'Open all sub-issues in Jira') as HTMLButtonElement;
+      openAll.type = 'button';
+      openAll.addEventListener('click', () => {
+        if (item.url) void host.openUrl(item.url);
+      });
+      section.append(openAll);
+    }
+    detailScroll.append(section);
+  }
+
+  const comments = item.comments ?? [];
+  if (comments.length > 0) {
+    const section = el('section', 'oc-detail-section');
+    const title = el('h3', 'oc-detail-section-title', 'Comments');
+    title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
+    section.append(title);
+    const commentList = el('div', 'oc-comments');
+    for (const comment of comments) {
+      const article = el('article', 'oc-comment');
+      const head = el('div', 'oc-comment-head');
+      head.append(personNode(comment.author?.name ?? 'Unknown', comment.author?.avatarUrl ?? null));
+      const time = ageOf(comment.createdAt ?? undefined);
+      if (time !== '') head.append(el('span', 'oc-comment-time', time));
+      article.append(head);
+      const body = el('div', 'oc-comment-body oc-md');
+      body.append(renderMarkdown(document, comment.body ?? ''));
+      article.append(body);
+      commentList.append(article);
+    }
+    section.append(commentList);
+    detailScroll.append(section);
+  }
+
+  detailFooter.replaceChildren();
+  detailFooter.classList.remove('oc-hidden');
+  mountButton(detailFooter, {
+    label: 'Start work',
+    variant: 'default',
+    size: 'xs',
+    disabled: !connected,
+    onClick: () => void startWork(),
+  });
+  mountButton(detailFooter, {
+    label: 'Edit issue',
+    variant: 'secondary',
+    size: 'xs',
+    disabled: !connected,
+    onClick: () => void openEdit(),
+  });
+  mountButton(detailFooter, {
     label: 'Link to chat',
+    variant: 'outline',
+    size: 'xs',
     disabled: !connected,
     onClick: () => {
       if (!connected || !selected) return;
@@ -844,31 +1158,12 @@ const paintDetail = (): void => {
       });
     },
   });
-  mountButton(actions, {
-    label: 'Open issue',
-    variant: 'outline',
-    disabled: !connected,
-    onClick: () => {
-      if (connected && selected?.url) void host.openUrl(selected.url);
-    },
-  });
-  mountButton(actions, {
-    label: 'Start work',
-    variant: 'secondary',
-    disabled: !connected || !selected,
-    onClick: () => void startWork(),
-  });
-  mountButton(actions, {
-    label: 'Summarize to chat',
-    variant: 'secondary',
+  mountButton(detailFooter, {
+    label: 'Summarize',
+    variant: 'ghost',
+    size: 'xs',
     disabled: !selected,
     onClick: () => void summarizeToChat(),
-  });
-  mountButton(actions, {
-    label: 'Edit issue',
-    variant: 'outline',
-    disabled: !connected || !selected,
-    onClick: () => void openEdit(),
   });
 };
 

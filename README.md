@@ -80,10 +80,15 @@ Multiple account/server pairs can be connected and switched.
 - **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
   with quick filters (My open, In progress, My bugs), recent searches per
   account, people/state filters, search with issue-key autocomplete, read-only
-  natural-language JQL preview with Apply, a paged issue list, issue peek with
-  metadata rows and branch hint, Copy branch, Link to chat, Open issue, Start
-  work (new worktree/branch and session), Summarize to chat and Edit issue.
-  Reads use `host.tracker`, so the read credential never reaches the page.
+  natural-language JQL preview with Apply, a paged issue list, and an issue
+  peek modeled on OpenChamber's native tracker preview: state pill and key in
+  the header, copy-link and open-in-Jira icon actions, metadata rows (parent,
+  assignee with avatar, project, priority, custom fields, updated, labels as
+  chips, branch hint), rendered Markdown description, clickable sub-issues with
+  progress, a comment thread with avatars and rendered Markdown, and a pinned
+  action bar (Start work, Edit issue, Link to chat, Summarize) that stays
+  visible while long issues scroll. Reads use `host.tracker`, so the read
+  credential never reaches the page.
 - **Issue field editing from the panel**: Edit issue supports summary,
   description (Markdown ↔ Jira wiki markup), assignee, priority, labels, due
   date, components, fix versions and story points. Because the native tracker

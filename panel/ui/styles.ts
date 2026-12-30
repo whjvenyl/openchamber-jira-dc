@@ -168,6 +168,8 @@ export const PANEL_STYLE = `
   .oc-comment-action-icon { width: 14px; height: 14px; flex: none; }
   .oc-sdk-btn .oc-btn-icon { width: 14px; height: 14px; flex: none; }
   .oc-comments { display: flex; flex-direction: column; position: relative; }
+.oc-comment-older { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 2px; }
+.oc-comment-older-note { color: var(--oc-muted); font-size: 11px; }
   .oc-comment { position: relative; min-width: 0; padding-inline-start: 36px; padding-bottom: 16px; }
   .oc-comment:last-child { padding-bottom: 0; }
   .oc-comment:not(:last-child)::before { content: ''; position: absolute; inset-inline-start: 11px; top: 32px; bottom: 4px; width: 1px; background: var(--oc-border); }

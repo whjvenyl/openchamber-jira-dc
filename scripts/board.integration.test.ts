@@ -76,6 +76,7 @@ const runBoard = async (scenario: (ctx: {
   startedSessions: Message[];
   toasts: string[];
   storage: Map<string, unknown>;
+  workspaceSubscribes: string[];
   releaseBoard: () => void;
 }) => Promise<void>, options: RunBoardOptions = {}) => {
   const [html, bundle] = await Promise.all([
@@ -94,6 +95,7 @@ const runBoard = async (scenario: (ctx: {
   const calls: Array<{ path: string; body: Message }> = [];
   const toasts: string[] = [];
   const startedSessions: Message[] = [];
+  const workspaceSubscribes: string[] = [];
   const storage = new Map<string, unknown>(Object.entries(options.initialStorage ?? {}));
   let closed = false;
   let pendingBoardRelease: (() => void) | null = null;
@@ -138,6 +140,8 @@ const runBoard = async (scenario: (ctx: {
         return;
       }
       if (message.type === 'workspace-subscribe') {
+        const projectId = (message.payload as Message | undefined)?.query?.projectId;
+        if (typeof projectId === 'string') workspaceSubscribes.push(projectId);
         respond(undefined);
         return;
       }
@@ -167,6 +171,7 @@ const runBoard = async (scenario: (ctx: {
               connected: true,
               item: {
                 provider: 'ext-jira-datacenter', ...boardIssue, id: 'ORBIT-210',
+                description: `${boardIssue.description}\n\nFull detail from tracker get.`,
                 state: boardIssue.state,
                 priority: 'high',
                 labels: [],
@@ -342,7 +347,7 @@ const runBoard = async (scenario: (ctx: {
   try {
     child.eval(bundle);
     await scenario({
-      child, rootNode, serviceCalls: calls, startedSessions, toasts, storage,
+      child, rootNode, serviceCalls: calls, startedSessions, toasts, storage, workspaceSubscribes,
       releaseBoard: () => {
         const deliver = pendingBoardRelease;
         pendingBoardRelease = null;
@@ -473,6 +478,7 @@ describe('Jira board page integration harness', () => {
         navigation: 'open',
       });
       expect(String(startedSessions[0]?.text)).toContain('## Goal\n\nUnify the frontend framework.');
+      expect(String(startedSessions[0]?.text)).toContain('Full detail from tracker get.');
       await waitFor(() => storage.has('jira-board-link:jira.example.com:ORBIT-210'), 'stored issue link');
       expect(storage.get('jira-board-link:jira.example.com:ORBIT-210')).toMatchObject({
         identifier: 'ORBIT-210', sessionId: 'ses-agent', projectId: 'orbit-project',
@@ -553,5 +559,24 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.querySelector('.board-more')?.classList.contains('oc-hidden')).toBe(true);
       expect(serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.startAt).toBe(1);
     }, { pagedBoard: true });
+  });
+
+  test('hydrates all stored issue links and watches linked projects', async () => {
+    const initialStorage: Record<string, unknown> = {};
+    for (let index = 1; index <= 500; index += 1) {
+      const identifier = `DUMMY-${index}`;
+      initialStorage[`jira-board-link:jira.example.com:${identifier}`] = {
+        identifier, url: `https://jira.example.com/browse/${identifier}`, sessionId: `ses-dummy-${index}`,
+        projectId: 'dummy-project', directory: null, startedAt: 1,
+      };
+    }
+    initialStorage['jira-board-link:jira.example.com:ORBIT-210'] = {
+      identifier: 'ORBIT-210', url: issueUrl, sessionId: 'ses-late', projectId: 'late-project', directory: null, startedAt: 1,
+    };
+    await runBoard(async ({ rootNode, workspaceSubscribes }) => {
+      await waitFor(() => rootNode.querySelector('.board-card-action')?.textContent === 'Open chat', 'late linked session action');
+      await waitFor(() => workspaceSubscribes.includes('late-project'), 'late project session subscription');
+      expect(workspaceSubscribes).toContain('dummy-project');
+    }, { initialStorage });
   });
 });

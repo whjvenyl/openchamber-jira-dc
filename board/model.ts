@@ -79,7 +79,7 @@ export const transitionForColumn = (
   return null;
 };
 
-export { buildAgentPrompt } from '../panel/model/agent.ts';
+export { agentPromptIssueOf, buildAgentPrompt } from '../panel/model/agent.ts';
 export { issueLinkKey } from '../src/shared/agent-links.ts';
 
 export const issueMatchesQuery = (issue: Pick<EditBoardIssue, 'identifier' | 'title' | 'assignee' | 'labels' | 'issueType' | 'priority'>, query: string): boolean => {

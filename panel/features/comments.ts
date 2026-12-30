@@ -36,6 +36,16 @@ type PendingAttachment = {
   file: File;
   status: 'pending' | 'uploading' | 'uploaded' | 'error';
 };
+type CommentEntry = NonNullable<GuestTrackerItem['comments']>[number];
+type OlderCommentsState = {
+  comments: CommentEntry[];
+  nextStartAt: number | null;
+  hasMore: boolean;
+  loading: boolean;
+  error: string | null;
+  total: number | null;
+  checked: boolean;
+};
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -76,6 +86,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   let currentUserKey: string | null = null;
   const meRequests = new Map<string, Promise<{ username: string; name: string } | null>>();
   const fallbackExpandedComments = new Set<string>();
+  const olderComments = new Map<string, OlderCommentsState>();
 
   const clearMenuClose = (): void => {
     if (menuCloseTimer) {
@@ -112,6 +123,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     openMenuId = null;
     clearMenuClose();
     commentSaving = false;
+    olderComments.clear();
     closeMentionMenu();
   };
 
@@ -162,6 +174,12 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     options.onRepaint();
     try {
       await options.api.updateComment(item, commentId, body);
+      const older = olderComments.get(item.identifier);
+      if (older) {
+        older.comments = older.comments.map((comment) => (
+          comment.id === commentId ? { ...comment, body } : comment
+        ));
+      }
       editingCommentId = null;
       editingCommentDraft = '';
       confirmDeleteId = null;
@@ -182,6 +200,10 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     options.onRepaint();
     try {
       await options.api.deleteComment(item, commentId);
+      const older = olderComments.get(item.identifier);
+      if (older) {
+        older.comments = older.comments.filter((comment) => comment.id !== commentId);
+      }
       editingCommentId = null;
       editingCommentDraft = '';
       confirmDeleteId = null;
@@ -191,6 +213,63 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     } catch (caught) {
       commentSaving = false;
       error = errorText(caught);
+      options.onRepaint();
+    }
+  };
+
+  const loadOlderComments = async (item: GuestTrackerItem): Promise<void> => {
+    const issueUrl = options.getIssueUrl() ?? item.url;
+    if (!issueUrl) return;
+    const current = olderComments.get(item.identifier);
+    if (current?.loading) return;
+    const startAt = current?.nextStartAt ?? (item.comments?.length ?? 0);
+    const baseState: OlderCommentsState = current ?? {
+      comments: [],
+      nextStartAt: null,
+      hasMore: true,
+      loading: false,
+      error: null,
+      total: null,
+      checked: false,
+    };
+    olderComments.set(item.identifier, { ...baseState, loading: true, error: null });
+    options.onRepaint();
+    try {
+      const answer = await options.api.comments({
+        issueUrl,
+        identifier: item.identifier,
+        startAt,
+      });
+      const incoming: CommentEntry[] = answer.comments.map((comment) => ({
+        id: comment.id,
+        body: comment.body,
+        createdAt: comment.createdAt,
+        author: comment.author ? { name: comment.author.name, avatarUrl: comment.author.avatarUrl } : null,
+      }));
+      const seen = new Set<string>();
+      const merged: CommentEntry[] = [];
+      for (const comment of [...incoming, ...baseState.comments]) {
+        if (seen.has(comment.id)) continue;
+        seen.add(comment.id);
+        merged.push(comment);
+      }
+      olderComments.set(item.identifier, {
+        comments: merged,
+        nextStartAt: answer.nextStartAt,
+        hasMore: answer.hasMore,
+        loading: false,
+        error: null,
+        total: answer.total,
+        checked: true,
+      });
+      options.onRepaint();
+    } catch (caught) {
+      olderComments.set(item.identifier, {
+        ...baseState,
+        loading: false,
+        error: errorText(caught),
+        checked: true,
+      });
       options.onRepaint();
     }
   };
@@ -318,7 +397,15 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     disclosure?: { expandedComments: Set<string> },
   ): HTMLElement => {
     const expandedComments = disclosure?.expandedComments ?? fallbackExpandedComments;
-    const comments = item.comments ?? [];
+    const baseComments = item.comments ?? [];
+    const olderState = olderComments.get(item.identifier);
+    const seenCommentIds = new Set<string>();
+    const comments: CommentEntry[] = [];
+    for (const comment of [...(olderState?.comments ?? []), ...baseComments]) {
+      if (seenCommentIds.has(comment.id)) continue;
+      seenCommentIds.add(comment.id);
+      comments.push(comment);
+    }
     const section = el('section', 'oc-detail-section');
     clearMenuClose();
     const sectionHead = el('div', 'oc-section-head');
@@ -547,6 +634,35 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
         commentList.append(article);
       }
       section.append(commentList);
+      const olderBox = el('div', 'oc-comment-older');
+      if (olderState?.loading) {
+        mountButton(olderBox, {
+          label: 'Loading older comments…',
+          variant: 'ghost',
+          size: 'xs',
+          loading: true,
+          disabled: true,
+          onClick: () => {},
+        });
+      } else if (!olderState || olderState.hasMore) {
+        const remaining = olderState?.total !== null && olderState?.total !== undefined
+          ? olderState.total - comments.length
+          : null;
+        mountButton(olderBox, {
+          label: remaining !== null && remaining > 0
+            ? `Load older comments (${remaining} older)`
+            : 'Load older comments',
+          variant: 'ghost',
+          size: 'xs',
+          onClick: () => void loadOlderComments(item),
+        });
+      } else if (olderState.checked) {
+        olderBox.append(el('span', 'oc-comment-older-note', olderState.total !== null
+          ? `Showing all ${olderState.total} comments.`
+          : 'All comments shown.'));
+      }
+      if (olderState?.error) olderBox.append(el('p', 'oc-edit-error', olderState.error));
+      if (olderBox.childElementCount > 0) section.append(olderBox);
     }
     if (!connected) {
       section.append(el('p', 'oc-muted', 'Connect Jira to add a comment.'));

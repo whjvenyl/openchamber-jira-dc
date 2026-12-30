@@ -3070,6 +3070,7 @@ var EDIT_ROUTES = {
   meta: "/edit/meta",
   update: "/edit/update",
   comment: "/edit/comment",
+  comments: "/edit/comments",
   commentUpdate: "/edit/comment-update",
   commentDelete: "/edit/comment-delete",
   projects: "/edit/projects",
@@ -4325,6 +4326,45 @@ var createCommentHandlers = (ctx) => {
       throw new EditingError("Jira created the comment but answered no id.", 502, "JIRA_MALFORMED");
     return { identifier: key, commentId };
   };
+  const comments = async (input) => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken(server);
+    const rawStart = isRecord2(input) && typeof input.startAt === "number" && Number.isFinite(input.startAt) ? Math.floor(input.startAt) : 0;
+    const startAt = Math.max(0, rawStart);
+    const pageSize = 50;
+    const payload = await api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
+      query: { startAt: String(startAt), maxResults: String(pageSize), orderBy: "-created" }
+    });
+    const rawList = isRecord2(payload) && Array.isArray(payload.comments) ? payload.comments : [];
+    const pageComments = [];
+    for (const entry of rawList) {
+      if (!isRecord2(entry))
+        continue;
+      const rawId = entry.id ?? "";
+      const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
+      if (id === "")
+        continue;
+      const authorRaw = isRecord2(entry.author) ? entry.author : null;
+      const authorName = authorRaw ? textOf(authorRaw.displayName)?.trim() ?? textOf(authorRaw.name)?.trim() ?? null : null;
+      pageComments.push({
+        id: truncate(id, 1024),
+        body: truncate(wikiToMarkdown(textOf(entry.body) ?? ""), 65536),
+        createdAt: textOf(entry.created),
+        author: authorName ? { name: authorName, avatarUrl: null } : null
+      });
+    }
+    pageComments.reverse();
+    const rawTotal = isRecord2(payload) && typeof payload.total === "number" && Number.isFinite(payload.total) && payload.total >= 0 ? Math.floor(payload.total) : null;
+    const total = rawTotal ?? startAt + rawList.length;
+    const hasMore = pageComments.length > 0 && startAt + rawList.length < total;
+    return {
+      identifier: key,
+      comments: pageComments,
+      total,
+      hasMore,
+      nextStartAt: hasMore ? startAt + rawList.length : null
+    };
+  };
   const commentIdOf = (input) => {
     const raw = isRecord2(input) ? input.commentId ?? input.id : null;
     const id = typeof raw === "string" || typeof raw === "number" ? String(raw).trim() : "";
@@ -4354,6 +4394,7 @@ var createCommentHandlers = (ctx) => {
   };
   return {
     [EDIT_ROUTES.comment]: comment,
+    [EDIT_ROUTES.comments]: comments,
     [EDIT_ROUTES.commentUpdate]: commentUpdate,
     [EDIT_ROUTES.commentDelete]: commentDelete
   };
@@ -5443,7 +5484,7 @@ var createIssueFieldHandlers = (ctx) => {
       api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`)
     ]);
     const editFields = isRecord2(editmetaRaw) && isRecord2(editmetaRaw.fields) ? editmetaRaw.fields : {};
-    const customIds = Object.keys(editFields).filter(isCustomFieldId).filter((id) => id !== catalog.ids.storyPoints && id !== catalog.ids.sprint && id !== catalog.ids.epicLink && id !== catalog.ids.epicName).slice(0, 80);
+    const customIds = Object.keys(editFields).filter(isCustomFieldId).filter((id) => id !== catalog.ids.storyPoints && id !== catalog.ids.sprint && id !== catalog.ids.epicLink && id !== catalog.ids.epicName);
     const fields = [
       "summary",
       "description",

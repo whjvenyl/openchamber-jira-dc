@@ -7,8 +7,10 @@ import { mountButton, mountSelect, mountTextField } from '@openchamber/sdk/ui';
 import {
   groupSelectOptions,
   hasActivePanelFilters,
+  isBoardScope,
   isFilterScope,
   isProjectScope,
+  isSprintScope,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   mergeProjectOptions,
@@ -36,6 +38,7 @@ import {
 import { mountGroupedSelect, type GroupedSelectOption } from '../ui/select.ts';
 import type { PanelClient } from '../client/api.ts';
 import { rawJqlFromQuery } from '../../src/shared/jql.ts';
+import type { EditBoardScopesData } from '../../src/shared/edit-contract.ts';
 import { el, iconButton, REFRESH_ICON } from '../ui/dom.ts';
 
 export type FiltersControllerOptions = {
@@ -62,6 +65,15 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   let peopleFilter = 'me';
   let projectFilter: string | null = null;
   let projectCatalog: ProjectOption[] = [];
+  let scopeBoards: ProjectOption[] = [];
+  let scopeSprints: ProjectOption[] = [];
+  let scopeProjects: ProjectOption[] = [];
+  let scopeQuery = '';
+  let scopeSeq = 0;
+  let scopeSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let scopeHasMore = false;
+  let scopeNextStartAt: number | null = null;
+  let scopeLoadingMore = false;
   let favouriteFilters: Array<{ id: string; name: string }> = [];
   let projectServiceTried = false;
   let peopleCatalog: PersonOption[] = [];
@@ -335,25 +347,48 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   const filterRow = el('div', 'oc-filter-row');
   options.parent.append(filterRow);
 
-  const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
-    {
-      id: 'defined-projects',
-      label: 'Defined filters',
-      options: [
-        { id: 'all', label: 'All projects' },
-        ...favouriteFilters.map((filter) => ({
-          id: `filter-${filter.id}`,
-          label: filter.name,
-          hint: 'Favourite filter',
-        })),
-      ],
-    },
-    { id: 'boards', label: 'Boards', options: projectCatalog.filter((option) => option.id.startsWith('board-')) },
-    { id: 'sprints', label: 'Active sprints', options: projectCatalog.filter((option) => option.id.startsWith('sprint-')) },
-    { id: 'projects', label: 'Projects', options: projectCatalog.filter((option) => isProjectScope(option.id)) },
-  ]);
+  const selectedScopeOption = (): ProjectOption | null => {
+    if (projectFilter === null) return null;
+    const found = projectCatalog.find((option) => option.id === projectFilter);
+    return found ? { ...found } : { id: projectFilter, label: projectFilter };
+  };
+
+  const withSelectedScope = (options: ProjectOption[], match: (id: string) => boolean): ProjectOption[] => {
+    if (projectFilter === null || !match(projectFilter) || options.some((option) => option.id === projectFilter)) {
+      return options;
+    }
+    const selected = selectedScopeOption();
+    return selected ? [selected, ...options] : options;
+  };
+
+  const projectSelectOptions = (): GroupedSelectOption[] => {
+    const defined: ProjectOption[] = [
+      { id: 'all', label: 'All projects' },
+      ...favouriteFilters.map((filter) => ({
+        id: `filter-${filter.id}`,
+        label: filter.name,
+        hint: 'Favourite filter',
+      })),
+    ];
+    const selected = selectedScopeOption();
+    if (selected && isFilterScope(selected.id) && !defined.some((option) => option.id === selected.id)) {
+      defined.push({ ...selected, hint: 'Favourite filter' });
+    }
+    return groupSelectOptions([
+      { id: 'defined-projects', label: 'Defined filters', options: defined },
+      { id: 'boards', label: 'Boards', options: withSelectedScope(scopeBoards, isBoardScope) },
+      { id: 'sprints', label: 'Active sprints', options: withSelectedScope(scopeSprints, isSprintScope) },
+      { id: 'projects', label: 'Projects', options: withSelectedScope(scopeProjects, isProjectScope) },
+    ]);
+  };
   const updateProjectSelect = (): void => {
-    projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });
+    projectSelect.update({
+      options: projectSelectOptions(),
+      value: projectFilter ?? 'all',
+      loadingMore: scopeLoadingMore,
+      loadMoreLabel: 'Load more boards',
+      onLoadMore: scopeHasMore ? () => loadMoreScopes() : undefined,
+    });
   };
 
   const projectSelect = mountGroupedSelect(filterRow, {
@@ -362,6 +397,10 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     options: projectSelectOptions(),
     searchable: true,
     searchPlaceholder: 'Search projects, boards, sprints',
+    onSearch: (value) => scheduleScopeRemoteSearch(value),
+    onLoadMore: () => loadMoreScopes(),
+    onClose: () => handleScopeClosed(),
+    loadMoreLabel: 'Load more boards',
     onChange: (id) => {
       if (id.startsWith('group:')) return;
       applyScopeSelection(id);
@@ -584,14 +623,90 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     void host.toast({ kind: 'success', message: `${result.replaced ? 'Updated' : 'Saved'} quick filter “${name}”` }).catch(() => {});
   }
 
+  const applyScopePage = (answer: EditBoardScopesData, append: boolean): void => {
+    const boards = scopeOptionsFrom(answer.boards);
+    const sprints = scopeOptionsFrom(answer.sprints);
+    const projects = scopeOptionsFrom(answer.projects);
+    if (append) {
+      scopeBoards = mergeProjectOptions(scopeBoards, boards);
+      scopeSprints = mergeProjectOptions(scopeSprints, sprints);
+      scopeProjects = mergeProjectOptions(scopeProjects, projects);
+    } else {
+      scopeBoards = boards;
+      scopeSprints = sprints;
+      scopeProjects = projects;
+    }
+    projectCatalog = mergeProjectOptions(projectCatalog, [...scopeBoards, ...scopeSprints, ...scopeProjects]);
+    scopeHasMore = answer.hasMoreBoards;
+    scopeNextStartAt = answer.nextBoardStartAt;
+  };
+
+  async function loadScopePage(queryText: string, append: boolean): Promise<void> {
+    const issueUrl = options.getIssueUrl();
+    if (!issueUrl) return;
+    const seq = ++scopeSeq;
+    const startAt = append ? scopeNextStartAt ?? 0 : 0;
+    if (append) {
+      scopeLoadingMore = true;
+      updateProjectSelect();
+    }
+    try {
+      const answer = await options.api.boardScopes({
+        issueUrl,
+        ...(queryText !== '' ? { query: queryText } : {}),
+        ...(startAt > 0 ? { startAt } : {}),
+      });
+      if (seq !== scopeSeq) return;
+      applyScopePage(answer, append);
+    } catch (error) {
+      if (seq !== scopeSeq) return;
+      if (append) {
+        await host.toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }).catch(() => {});
+      } else {
+        throw error;
+      }
+    } finally {
+      if (seq === scopeSeq) {
+        scopeLoadingMore = false;
+        updateProjectSelect();
+      }
+    }
+  }
+
+  function scheduleScopeRemoteSearch(value: string): void {
+    if (scopeSearchTimer) clearTimeout(scopeSearchTimer);
+    const queryText = value.trim();
+    scopeSearchTimer = setTimeout(() => {
+      scopeSearchTimer = null;
+      scopeQuery = queryText;
+      void loadScopePage(queryText, false).catch(() => {});
+    }, 180);
+  }
+
+  function loadMoreScopes(): void {
+    if (!scopeHasMore || scopeNextStartAt === null || scopeLoadingMore) return;
+    void loadScopePage(scopeQuery, true).catch(() => {});
+  }
+
+  function handleScopeClosed(): void {
+    if (scopeQuery === '') return;
+    scopeQuery = '';
+    void loadScopePage('', false).catch(() => {});
+  }
+
   const absorbProjectsFromItems = (): void => {
     const containers = options.getItems().flatMap((item) => (item.container ? [item.container] : []));
     if (containers.length === 0) return;
-    const merged = mergeProjectOptions(projectCatalog, projectOptionsFrom(containers));
-    const same = merged.length === projectCatalog.length
-      && merged.every((option, index) => option.id === projectCatalog[index]?.id && option.hint === projectCatalog[index]?.hint);
-    if (same) return;
-    projectCatalog = merged;
+    const incoming = projectOptionsFrom(containers);
+    const mergedCatalog = mergeProjectOptions(projectCatalog, incoming);
+    const mergedProjects = mergeProjectOptions(scopeProjects, incoming);
+    const sameCatalog = mergedCatalog.length === projectCatalog.length
+      && mergedCatalog.every((option, index) => option.id === projectCatalog[index]?.id && option.hint === projectCatalog[index]?.hint);
+    const sameProjects = mergedProjects.length === scopeProjects.length
+      && mergedProjects.every((option, index) => option.id === scopeProjects[index]?.id && option.hint === scopeProjects[index]?.hint);
+    if (sameCatalog && sameProjects) return;
+    projectCatalog = mergedCatalog;
+    scopeProjects = mergedProjects;
     updateProjectSelect();
   };
 
@@ -600,33 +715,18 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     const issueUrl = options.getIssueUrl();
     if (!issueUrl) return;
     projectServiceTried = true;
-    const [containersResult, filtersResult] = await Promise.allSettled([
-      options.api.containers(issueUrl),
+    const [scopesResult, filtersResult] = await Promise.allSettled([
+      options.api.boardScopes({ issueUrl }),
       options.api.filters(issueUrl),
     ]);
-    if (containersResult.status === 'fulfilled') {
-      const incoming = scopeOptionsFrom(containersResult.value.containers);
-      const merged = mergeProjectOptions(projectCatalog, incoming);
-      const same = merged.length === projectCatalog.length
-        && merged.every((option, index) => (
-          option.id === projectCatalog[index]?.id
-          && option.label === projectCatalog[index]?.label
-          && option.hint === projectCatalog[index]?.hint
-        ));
-      if (!same) {
-        projectCatalog = merged;
-        updateProjectSelect();
-      }
+    if (scopesResult.status === 'fulfilled') {
+      applyScopePage(scopesResult.value, false);
     }
     if (filtersResult.status === 'fulfilled') {
       const next = filtersResult.value.filters.map((filter) => ({ id: filter.id, name: filter.name }));
-      const same = next.length === favouriteFilters.length
-        && next.every((entry, index) => entry.id === favouriteFilters[index]?.id && entry.name === favouriteFilters[index]?.name);
-      if (!same) {
-        favouriteFilters = next;
-        updateProjectSelect();
-      }
+      favouriteFilters = next;
     }
+    updateProjectSelect();
   };
 
   const loadPeopleCatalog = async (): Promise<void> => {
@@ -771,6 +871,13 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
   const resetCatalogs = (): void => {
     projectServiceTried = false;
     peopleServiceTried = false;
+    if (scopeSearchTimer) {
+      clearTimeout(scopeSearchTimer);
+      scopeSearchTimer = null;
+    }
+    scopeQuery = '';
+    scopeSeq += 1;
+    scopeLoadingMore = false;
   };
 
   return {

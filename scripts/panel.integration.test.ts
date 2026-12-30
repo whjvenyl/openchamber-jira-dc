@@ -206,13 +206,13 @@ const runPanel = async (scenario: (ctx: {
         const body = request.body ? JSON.parse(request.body) as Message : {};
         calls.push({ path: request.path, body });
         const ok = (data: unknown) => respond({ status: 200, body: JSON.stringify({ ok: true, data }) });
-        if (request.path === '/edit/containers') {
+        if (request.path === '/edit/board-scopes') {
           ok({
-            containers: [
-              { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
-              { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } },
-              { id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
-            ],
+            boards: [{ id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+            sprints: [{ id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } }],
+            projects: [{ id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' }],
+            hasMoreBoards: false,
+            nextBoardStartAt: null,
           });
           return;
         }
@@ -297,6 +297,16 @@ const runPanel = async (scenario: (ctx: {
             };
           }
           ok({ identifier: 'ORBIT-210', updated: true });
+          return;
+        }
+        if (request.path === '/edit/comments') {
+          ok({
+            identifier: String(body.identifier ?? 'ORBIT-210'),
+            comments: [],
+            total: (item.comments ?? []).length,
+            hasMore: false,
+            nextStartAt: null,
+          });
           return;
         }
         if (request.path === '/edit/comment') {
@@ -389,7 +399,7 @@ describe('Jira panel integration harness', () => {
       expect(rootNode.querySelector('.oc-panel-loading')?.classList.contains('oc-panel-spinner-idle')).toBe(true);
       expect(rootNode.querySelector('.oc-spinner')).toBeNull();
       await waitFor(
-        () => serviceCalls.some((call) => call.path === '/edit/containers')
+        () => serviceCalls.some((call) => call.path === '/edit/board-scopes')
           && serviceCalls.some((call) => call.path === '/edit/people')
           && serviceCalls.some((call) => call.path === '/edit/filters'),
         'scope, filters and people catalog requests',

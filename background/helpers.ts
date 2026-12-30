@@ -40,34 +40,67 @@ export const createIssueSummary = (text: string, max = 4_096): string =>
 const DESCRIPTIONS_MAX = 800_000;
 const COMMENT_MAX = 65_536;
 
+const clipWithSuffix = (value: string, maxChars: number): string => {
+  if (maxChars <= 0) return '';
+  if (value.length <= maxChars) return value;
+  const suffix = '… (truncated)';
+  if (maxChars <= suffix.length) return value.slice(0, maxChars);
+  return `${value.slice(0, maxChars - suffix.length)}${suffix}`;
+};
+
+const clipNewestComments = (blocks: readonly string[], maxChars: number): string => {
+  if (maxChars <= 0 || blocks.length === 0) return '';
+  let out = '';
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index] ?? '';
+    const candidate = out === '' ? block : `${block}\n\n${out}`;
+    if (candidate.length <= maxChars) {
+      out = candidate;
+      continue;
+    }
+    if (out === '') out = clipWithSuffix(block, maxChars);
+    break;
+  }
+  return out;
+};
+
 export const summarizeForChat = (item: GuestTrackerItem, maxChars = 14_000): string => {
   const header = `**${item.identifier} · ${escapeMarkdown(item.title ?? '')}**`;
   const meta: string[] = [];
   if (item.state?.name) meta.push(item.state.name);
   if (item.priority && item.priority !== 'none') meta.push(item.priority);
   if (item.container?.name) meta.push(item.container.name);
-  const parts: string[] = [meta.length > 0 ? `${header} — ${meta.join(' · ')}` : header];
+  let out = meta.length > 0 ? `${header} — ${meta.join(' · ')}` : header;
 
   const description = typeof item.description === 'string' ? item.description.trim() : '';
-  if (description !== '') {
-    parts.push(description.length > DESCRIPTIONS_MAX ? `${description.slice(0, DESCRIPTIONS_MAX)}\n… (truncated)` : description);
-  }
-
   const newest = (item.comments ?? []).slice(-3);
-  if (newest.length > 0) {
-    const blocks = newest.map((comment) => {
-      const author = comment.author?.name?.trim() || 'Unknown';
-      const body = typeof comment.body === 'string' ? comment.body : '';
-      const clipped = body.length > COMMENT_MAX ? `${body.slice(0, COMMENT_MAX)}\n… (truncated)` : body;
-      return `**${escapeMarkdown(author)}**: ${clipped}`;
-    });
-    parts.push(blocks.join('\n\n'));
+  const commentBlocks = newest.map((comment) => {
+    const author = comment.author?.name?.trim() || 'Unknown';
+    const body = typeof comment.body === 'string' ? comment.body : '';
+    const clipped = body.length > COMMENT_MAX ? `${body.slice(0, COMMENT_MAX)}\n… (truncated)` : body;
+    return `**${escapeMarkdown(author)}**: ${clipped}`;
+  });
+  const available = Math.max(0, maxChars - out.length);
+  const hasDescription = description !== '';
+  let commentsSection = '';
+  if (commentBlocks.length > 0) {
+    const fullComments = commentBlocks.join('\n\n');
+    const descriptionReserve = hasDescription
+      ? Math.min(description.length, Math.max(0, Math.floor(available * 0.55) - 2))
+      : 0;
+    const commentBudget = Math.max(0, available - (hasDescription ? descriptionReserve + 4 : 2));
+    commentsSection = fullComments.length <= commentBudget
+      ? fullComments
+      : clipNewestComments(commentBlocks, commentBudget);
   }
-
-  let out = parts.join('\n\n');
-  if (out.length > maxChars) {
-    const suffix = '\n\n… (truncated)';
-    out = `${out.slice(0, Math.max(0, maxChars - suffix.length))}${suffix}`;
-  }
+  const descriptionBudget = Math.max(0, available - (commentsSection !== '' ? commentsSection.length + 2 : 0) - (hasDescription ? 2 : 0));
+  const descriptionSection = hasDescription && descriptionBudget > 0
+    ? clipWithSuffix(description, Math.min(DESCRIPTIONS_MAX, descriptionBudget))
+    : '';
+  const parts: string[] = [out];
+  if (descriptionSection !== '') parts.push(descriptionSection);
+  if (commentsSection !== '') parts.push(commentsSection);
+  out = parts.join('\n\n');
+  if (out.length > maxChars) out = clipWithSuffix(out, maxChars);
   return out;
 };

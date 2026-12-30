@@ -93,6 +93,7 @@ const fakeJira = (options: {
   uploadStatus?: number;
   uploadBody?: unknown;
   boardIssuePage?: (startAt: number) => unknown;
+  commentsPage?: (startAt: number) => unknown;
 } = {}) => {
   const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string | Buffer }> = [];
   const uploads: Array<{ url: string; headers: Record<string, string>; body: Buffer }> = [];
@@ -157,6 +158,11 @@ const fakeJira = (options: {
     }
     if (method === 'GET' && path.endsWith('/rest/api/2/filter/favourite')) {
       return json([{ id: 10001, name: 'My open', jql: 'assignee = currentUser()' }, { id: 'bad', name: 'Bad' }]);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/issue/PROJ-1/comment')) {
+      const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+      if (options.commentsPage) return json(options.commentsPage(startAt));
+      return json({ comments: [], total: 0, startAt, maxResults: 50 });
     }
     if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11/configuration')) {
       return json({
@@ -720,6 +726,39 @@ describe('Jira editing service new capabilities', () => {
     expect(emptyBody.status).toBe(400);
     expect(emptyBody.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
     expect(calls).toHaveLength(2);
+  });
+
+  test('pages older comments through the editing token with chronological order', async () => {
+    const { editing, calls } = fakeJira({
+      commentsPage: (startAt) => ({
+        startAt,
+        maxResults: 50,
+        total: 120,
+        comments: [
+          { id: '102', body: '*older* two', created: '2026-01-02T00:00:00.000+0000', author: { displayName: 'Mona' } },
+          { id: '101', body: 'older one', created: '2026-01-01T00:00:00.000+0000', author: { name: 'linus' } },
+        ],
+      }),
+    });
+    const reply = await editing.handle('/edit/comments', JSON.stringify({
+      issueUrl, identifier: 'PROJ-1', startAt: 100,
+    }));
+    expect(reply.status).toBe(200);
+    const data = (reply.body as { ok: true; data: Record<string, any> }).data;
+    expect(data.identifier).toBe('PROJ-1');
+    expect(data.comments.map((comment: { id: string }) => comment.id)).toEqual(['101', '102']);
+    expect(data.comments[1]).toMatchObject({
+      body: '**older** two',
+      author: { name: 'Mona', avatarUrl: null },
+    });
+    expect(data.total).toBe(120);
+    expect(data.hasMore).toBe(true);
+    expect(data.nextStartAt).toBe(102);
+    const call = calls.find((entry) => entry.method === 'GET' && entry.url.includes('/issue/PROJ-1/comment'));
+    const query = new URL(String(call?.url)).searchParams;
+    expect(query.get('startAt')).toBe('100');
+    expect(query.get('maxResults')).toBe('50');
+    expect(query.get('orderBy')).toBe('-created');
   });
 
   test('lists favourite filters and issue links through the editing token', async () => {

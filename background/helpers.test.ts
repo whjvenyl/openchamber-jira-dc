@@ -49,6 +49,22 @@ describe('Jira chat helpers', () => {
     });
     expect(huge.length).toBeLessThanOrEqual(14_000);
     expect(huge).toContain('(truncated)');
+    const withComment = summarizeForChat({
+      provider: 'ext-jira-datacenter',
+      id: 'PROJ-3',
+      identifier: 'PROJ-3',
+      title: 'Long with comment',
+      url: 'https://jira.example.com/browse/PROJ-3',
+      state: null,
+      description: 'x'.repeat(100_000),
+      comments: [
+        { id: '1', body: 'older', createdAt: null, author: { name: 'Mona', avatarUrl: null } },
+        { id: '2', body: 'newest comment must survive the long description', createdAt: null, author: { name: 'Ada', avatarUrl: null } },
+      ],
+    });
+    expect(withComment.length).toBeLessThanOrEqual(14_000);
+    expect(withComment).toContain('(truncated)');
+    expect(withComment).toContain('**Ada**: newest comment must survive the long description');
   });
 
   test('turns selected text into a single trimmed Jira issue summary', () => {

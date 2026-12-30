@@ -433,7 +433,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     }
     section.append(childList);
     if (item.childrenMore && item.url) {
-      const openAll = el('button', 'oc-link-btn', 'Open all sub-issues in Jira') as HTMLButtonElement;
+      const openAll = el('button', 'oc-link-btn', `Showing first ${children.length} sub-issues — open all in Jira`) as HTMLButtonElement;
       openAll.type = 'button';
       openAll.addEventListener('click', () => {
         if (item.url) openUrl(item.url);

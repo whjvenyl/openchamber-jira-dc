@@ -20,8 +20,7 @@ export const createIssueFieldHandlers = (ctx: EditingContext): Record<string, Ed
     const editFields = isRecord(editmetaRaw) && isRecord(editmetaRaw.fields) ? editmetaRaw.fields : {};
     const customIds = Object.keys(editFields)
       .filter(isCustomFieldId)
-      .filter((id) => id !== catalog.ids.storyPoints && id !== catalog.ids.sprint && id !== catalog.ids.epicLink && id !== catalog.ids.epicName)
-      .slice(0, 80);
+      .filter((id) => id !== catalog.ids.storyPoints && id !== catalog.ids.sprint && id !== catalog.ids.epicLink && id !== catalog.ids.epicName);
     const fields = [
       'summary', 'description', 'assignee', 'priority', 'labels', 'duedate', 'components', 'fixVersions', 'project',
       ...(catalog.ids.storyPoints ? [catalog.ids.storyPoints] : []),

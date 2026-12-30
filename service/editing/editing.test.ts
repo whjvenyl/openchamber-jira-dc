@@ -507,6 +507,35 @@ describe('Jira panel editing service', () => {
     });
   });
 
+  test('returns all editable custom fields without an 80-field cutoff', async () => {
+    const fields: Record<string, unknown> = {
+      summary: { required: true, name: 'Summary' },
+    };
+    const issueFields: Record<string, unknown> = { summary: 'Many fields' };
+    for (let index = 1; index <= 85; index += 1) {
+      const id = `customfield_${10000 + index}`;
+      fields[id] = { required: false, name: `Field ${index}`, schema: { type: 'string' } };
+      issueFields[id] = index === 85 ? 'last value' : `value ${index}`;
+    }
+    const request: JiraJsonRequester = async (_method, url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/rest/api/2/field')) return json([]);
+      if (path.endsWith('/editmeta')) return json({ fields });
+      if (path.endsWith('/issue/PROJ-1')) return json({ key: 'PROJ-1', fields: issueFields });
+      return json({}, 404);
+    };
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      request,
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+    });
+    const reply = await editing.handle('/edit/meta', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(reply.status).toBe(200);
+    const meta = (reply.body as { ok: true; data: Record<string, any> }).data;
+    expect(meta.customFields).toHaveLength(85);
+    expect(meta.customFields.at(-1)).toMatchObject({ id: 'customfield_10085', name: 'Field 85', value: 'last value' });
+  });
+
   test('lists workflow transitions and performs a state transition', async () => {
     const { calls, editing } = fakeJira();
     const listed = await editing.handle('/edit/transitions', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));

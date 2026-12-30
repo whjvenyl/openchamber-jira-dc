@@ -1,6 +1,7 @@
 // Shared agent-start prompt and small link helpers. Keeps the first message
 // consistent whether work starts from the rail panel or the Jira Board.
 
+import type { GuestTrackerItem } from '@openchamber/sdk';
 import type { EditCustomField } from '../../src/shared/edit-contract.ts';
 
 export type AgentPromptIssue = {
@@ -16,6 +17,24 @@ export type AgentPromptIssue = {
 };
 
 const escapeMarkdown = (value: string): string => value.replace(/\\/g, '\\\\').replace(/[*_`~]/g, '\\$&');
+
+export const agentPromptIssueOf = (item: GuestTrackerItem): AgentPromptIssue => {
+  const typeField = item.fields?.find((field) => field.id === 'issue-type' || /^(?:issue\s+)?type$/i.test(field.label));
+  const priority = item.priority && item.priority !== 'none'
+    ? `${item.priority.charAt(0).toUpperCase()}${item.priority.slice(1)}`
+    : null;
+  return {
+    identifier: item.identifier,
+    title: item.title,
+    url: item.url,
+    issueType: typeField?.value ?? '',
+    priority,
+    assignee: item.assignee?.name ?? null,
+    labels: (item.labels ?? []).map((label) => label.name),
+    description: item.description ?? '',
+    parent: item.parent ? { identifier: item.parent.identifier, title: item.parent.title } : null,
+  };
+};
 
 export const buildAgentPrompt = (issue: AgentPromptIssue): string => {
   const header = `**${issue.identifier} · ${escapeMarkdown(issue.title)}**`;

@@ -42,6 +42,15 @@ const storage = () => {
   } as unknown as HostClient['storage'];
 };
 
+const waitFor = async (check: () => boolean, label: string): Promise<void> => {
+  const deadline = Date.now() + 1500;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+};
+
 describe('filters controller', () => {
   test('builds list requests, applies JQL preview filters and presets', async () => {
     const parent = document.createElement('div');
@@ -49,7 +58,10 @@ describe('filters controller', () => {
     let search = '';
     let reloads = 0;
     const toasts: string[] = [];
-    const api = { people: async () => ({ people: [] }), containers: async () => ({ containers: [] }) } as unknown as PanelClient;
+    const api = {
+      people: async () => ({ people: [] }),
+      boardScopes: async () => ({ boards: [], sprints: [], projects: [], hasMoreBoards: false, nextBoardStartAt: null }),
+    } as unknown as PanelClient;
     const controller = createFiltersController({
       parent,
       api,
@@ -95,11 +107,12 @@ describe('filters controller', () => {
     document.body.append(parent);
     const api = {
       people: async () => ({ people: [] }),
-      containers: async () => ({
-        containers: [
-          { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
-          { id: 'board-11', name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', name: 'Orbit Platform' } },
-        ],
+      boardScopes: async () => ({
+        boards: [{ id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+        sprints: [],
+        projects: [{ id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' }],
+        hasMoreBoards: false,
+        nextBoardStartAt: null,
       }),
       filters: async () => ({
         filters: [
@@ -158,7 +171,7 @@ describe('filters controller', () => {
         parent,
         api: {
           people: async () => ({ people: [] }),
-          containers: async () => ({ containers: [] }),
+          boardScopes: async () => ({ boards: [], sprints: [], projects: [], hasMoreBoards: false, nextBoardStartAt: null }),
         } as unknown as PanelClient,
         storage: saved,
         isConnected: () => true,
@@ -197,5 +210,73 @@ describe('filters controller', () => {
     });
     expect(saved.set).toBeDefined();
     second.parent.remove();
+  });
+
+  test('searches board scopes on demand and pages boards with Load more', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const calls: Array<{ query?: string; startAt?: number }> = [];
+    const api = {
+      people: async () => ({ people: [] }),
+      filters: async () => ({ filters: [] }),
+      boardScopes: async (input: { query?: string; startAt?: number }) => {
+        calls.push({ ...(input.query !== undefined ? { query: input.query } : {}), ...(input.startAt !== undefined ? { startAt: input.startAt } : {}) });
+        if (input.query === 'orbit') {
+          return {
+            boards: [{ id: 'board-77', key: null, name: 'Orbit Search Board', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+            sprints: [], projects: [], hasMoreBoards: false, nextBoardStartAt: null,
+          };
+        }
+        if (input.startAt === 50) {
+          return {
+            boards: [{ id: 'board-51', key: null, name: 'Later Board', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+            sprints: [], projects: [], hasMoreBoards: false, nextBoardStartAt: null,
+          };
+        }
+        return {
+          boards: [{ id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+          sprints: [{ id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } }],
+          projects: [{ id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' }],
+          hasMoreBoards: true,
+          nextBoardStartAt: 50,
+        };
+      },
+    } as unknown as PanelClient;
+    const controller = createFiltersController({
+      parent,
+      api,
+      storage: storage(),
+      isConnected: () => true,
+      getAccountName: () => 'test',
+      getIssueUrl: () => 'https://jira.example.com/browse/ORBIT-1',
+      getItems: () => [],
+      getSearch: () => '',
+      setSearchValue: () => {},
+      clearSearch: () => {},
+      refreshPreview: () => {},
+      toast: async () => {},
+      onReload: () => {},
+      onRefresh: () => {},
+    });
+    await controller.loadProjectCatalog();
+    expect(calls).toEqual([{}]);
+    const trigger = parent.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
+    trigger.click();
+    const popup = parent.querySelector<HTMLElement>('.oc-sdk-popup')!;
+    expect(popup.textContent).toContain('Orbit Scrum');
+    expect(popup.textContent).toContain('Orbit Sprint 12');
+    expect(popup.textContent).toContain('Orbit Platform');
+    const loadMore = popup.querySelector<HTMLButtonElement>('.oc-sdk-load-more')!;
+    expect(loadMore.hidden).toBe(false);
+    loadMore.click();
+    await waitFor(() => calls.some((call) => call.startAt === 50), 'load more boards call');
+    await waitFor(() => popup.textContent?.includes('Later Board') ?? false, 'later board option');
+    const search = popup.querySelector<HTMLInputElement>('.oc-sdk-popup-search input')!;
+    search.value = 'orbit';
+    search.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+    await waitFor(() => calls.some((call) => call.query === 'orbit'), 'remote scope search call');
+    await waitFor(() => popup.textContent?.includes('Orbit Search Board') ?? false, 'searched board option');
+    expect(popup.textContent).not.toContain('Later Board');
+    parent.remove();
   });
 });

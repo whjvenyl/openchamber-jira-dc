@@ -22,8 +22,12 @@ import {
   appendCustomTextareaPrompt,
   groupSelectOptions,
   mergePersonOptions,
+  type AgentPromptIssue,
+  parseRecentPeople,
   projectIdForDirectory,
   personOptionsFrom,
+  recentPeopleKey,
+  rememberRecentPerson,
   type PersonOption,
   type ProjectOption,
   type RecentPerson,
@@ -42,6 +46,7 @@ import { createLinksController } from '../panel/features/links.ts';
 import { createAgentStartController, type AgentStartIssue } from '../panel/features/agent-start.ts';
 import { createTransitionsController } from '../panel/features/transitions.ts';
 import {
+  agentPromptIssueOf,
   buildAgentPrompt,
   columnOfIssue,
   dominantProjectKey,
@@ -109,6 +114,7 @@ let errorMessage: string | null = null;
 let projects: GuestProject[] = [];
 let selectedProjectId = '';
 let currentDirectory: string | null = null;
+let accountName: string | null = null;
 const sessionsById = new Map<string, GuestSessionRecord>();
 const links = new Map<string, AgentSessionLink>();
 const starting = new Set<string>();
@@ -521,8 +527,9 @@ const editing = createEditingController({
   getPeopleProject: () => ({}),
   getRecentPeople: () => recentPeople,
   rememberPerson: (person) => {
-    recentPeople.push(person);
-    if (recentPeople.length > 8) recentPeople.shift();
+    const updated = rememberRecentPerson(recentPeople, person);
+    recentPeople.splice(0, recentPeople.length, ...updated);
+    void persistRecentPeople();
   },
   toast: (options) => host.toast(options),
   onRepaint: () => paintDetail(),
@@ -711,6 +718,17 @@ const openAgentDialog = (identifier: string): void => {
     attachmentCount: 0,
     parent: selectedIssue!.parent ? { identifier: selectedIssue!.parent.identifier, title: selectedIssue!.parent.title } : null,
   };
+  const fallbackPrompt: AgentPromptIssue = {
+    identifier: promptIssue.identifier,
+    title: promptIssue.title,
+    url: promptIssue.url,
+    issueType: promptIssue.issueType,
+    priority: promptIssue.priority,
+    assignee: promptIssue.assignee,
+    labels: promptIssue.labels,
+    description: promptIssue.description,
+    parent: promptIssue.parent,
+  };
   const request: AgentStartIssue = {
     identifier: promptIssue.identifier,
     title: promptIssue.title,
@@ -718,7 +736,14 @@ const openAgentDialog = (identifier: string): void => {
     providerId: selectedIssue?.provider ?? providerId,
     branchHint: branchHintFor(promptIssue),
     prompt: async () => {
-      const base = buildAgentPrompt(promptIssue);
+      let promptInput: AgentPromptIssue = fallbackPrompt;
+      try {
+        const answer = await host.tracker.get(promptIssue.identifier);
+        if (answer.connected && answer.item) promptInput = agentPromptIssueOf(answer.item);
+      } catch {
+        // Keep the board card context when the detail read is unavailable.
+      }
+      const base = buildAgentPrompt(promptInput);
       try {
         const meta = await api.meta({ identifier: promptIssue.identifier, url: promptIssue.url });
         return appendCustomTextareaPrompt(base, meta.customFields);
@@ -1136,6 +1161,22 @@ const persistSetting = async (key: string, value: string): Promise<void> => {
   }
 };
 
+const hydrateRecentPeople = async (): Promise<void> => {
+  try {
+    recentPeople.splice(0, recentPeople.length, ...parseRecentPeople(await host.storage.get(recentPeopleKey(accountName))));
+  } catch {
+    recentPeople.splice(0, recentPeople.length);
+  }
+};
+
+const persistRecentPeople = async (): Promise<void> => {
+  try {
+    await host.storage.set(recentPeopleKey(accountName), recentPeople);
+  } catch {
+    // preferences are best-effort
+  }
+};
+
 const watchProjectSessions = async (projectId: string): Promise<void> => {
   if (projectId === '' || sessionUnsubs.has(projectId)) return;
   try {
@@ -1152,9 +1193,9 @@ const watchProjectSessions = async (projectId: string): Promise<void> => {
 
 const hydrateLinks = async (): Promise<void> => {
   try {
-    const keys = await host.storage.keys();
-    for (const key of keys.filter((entry) => entry.startsWith(LINK_PREFIX)).slice(0, 500)) {
-      const link = parseAgentSessionLink(await host.storage.get(key));
+    const keys = (await host.storage.keys()).filter((entry) => entry.startsWith(LINK_PREFIX));
+    const found = await Promise.all(keys.map(async (key) => parseAgentSessionLink(await host.storage.get(key))));
+    for (const link of found) {
       if (!link) continue;
       links.set(issueLinkKey(link.url, link.identifier), link);
     }
@@ -1180,8 +1221,14 @@ const hydrateWorkspace = async (): Promise<void> => {
   } catch {
     selectedProjectId = projects[0]?.id ?? '';
   }
-  for (const project of projects.slice(0, 20)) void watchProjectSessions(project.id);
   await hydrateLinks();
+  await hydrateRecentPeople();
+  const watchedProjects = new Set<string>();
+  if (selectedProjectId !== '') watchedProjects.add(selectedProjectId);
+  for (const link of links.values()) {
+    if (link.projectId) watchedProjects.add(link.projectId);
+  }
+  for (const projectId of watchedProjects) void watchProjectSessions(projectId);
 };
 
 type StoredBoardSettings = {
@@ -1435,6 +1482,7 @@ host.onReady((ctx) => {
   if (ready) return;
   ready = true;
   connected = ctx.connection.connected;
+  accountName = ctx.connection.connected ? ctx.connection.account : null;
   void hydrateWorkspace().then(() => initializeBoard());
 });
 

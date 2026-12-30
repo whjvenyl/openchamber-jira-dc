@@ -56,7 +56,7 @@ const waitFor = async (check: () => boolean, label: string): Promise<void> => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 
-const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> }; withChatAttach?: boolean } = {}) => {
+const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> }; withChatAttach?: boolean; olderComments?: Array<{ id: string; body: string; createdAt: string | null; author: { name: string | null; avatarUrl: string | null } | null }> } = {}) => {
   const target = options.item ?? item;
   const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
   const comments: string[] = [];
@@ -66,6 +66,7 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
   const toasts: string[] = [];
   const attachedComments: string[] = [];
   const attachedAll: string[] = [];
+  const olderCalls: Array<{ issueUrl: string; identifier: string; startAt?: number }> = [];
   const api = {
     me: async () => ({ user: options.me ?? { username: 'arivera', name: 'Rivera Alex' } }),
     updateComment: async (_item: GuestTrackerItem, commentId: string, body: string) => {
@@ -87,6 +88,12 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
     comment: async (_item: GuestTrackerItem, body: string) => {
       comments.push(body);
       return { identifier: 'ORBIT-210', commentId: 'c2' };
+    },
+    comments: async (input: { issueUrl: string; identifier: string; startAt?: number }) => {
+      olderCalls.push(input);
+      const older = options.olderComments ?? [];
+      const total = (target.comments?.length ?? 0) + older.length;
+      return { identifier: 'ORBIT-210', comments: older, total, hasMore: false, nextStartAt: null };
     },
     people: async () => ({ people: [] }),
   } as unknown as PanelClient;
@@ -115,7 +122,7 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
     } : {}),
   });
   paint();
-  return { container, uploads, comments, updates, deletes, posted, toasts, attachedComments, attachedAll, repaint: paint };
+  return { container, uploads, comments, updates, deletes, posted, toasts, attachedComments, attachedAll, olderCalls, repaint: paint };
 };
 
 const actionButton = (root: ParentNode, label: string): HTMLButtonElement => {
@@ -316,5 +323,27 @@ describe('comment form attachments', () => {
     expect(attachedComments).toEqual(['c1']);
     bulk.click();
     expect(attachedAll).toEqual(['ORBIT-210']);
+  });
+});
+
+describe('older comment paging', () => {
+  test('loads older comments and merges them chronologically with explicit controls', async () => {
+    const baseItem: GuestTrackerItem = {
+      ...item,
+      comments: [{ id: 'c2', body: 'newer comment', createdAt: null, author: { name: 'Rivera Alex', avatarUrl: null } }],
+    };
+    const { container, olderCalls } = setup({
+      item: baseItem,
+      olderComments: [{ id: 'c1', body: 'older comment', createdAt: null, author: { name: 'Chen Maya', avatarUrl: null } }],
+    });
+    const loadButton = actionButton(container, 'Load older comments');
+    expect(loadButton).toBeTruthy();
+    loadButton.click();
+    await waitFor(() => container.querySelectorAll('.oc-comment').length === 2, 'older comment loaded');
+    expect(olderCalls).toEqual([{ issueUrl: baseItem.url, identifier: 'ORBIT-210', startAt: 1 }]);
+    expect(Array.from(container.querySelectorAll('.oc-comment-body')).map((node) => node.textContent?.trim()))
+      .toEqual(['older comment', 'newer comment']);
+    expect(container.querySelector('.oc-comment-older')?.textContent).toContain('Showing all 2 comments.');
+    expect(Array.from(container.querySelectorAll('button')).some((button) => button.textContent?.includes('Load older comments'))).toBe(false);
   });
 });

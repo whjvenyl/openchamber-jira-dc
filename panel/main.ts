@@ -20,6 +20,7 @@ import {
 
 import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
 import {
+  agentPromptIssueOf,
   appendCustomTextareaPrompt,
   buildAgentPrompt,
   createPreviewCache,
@@ -464,23 +465,6 @@ const copyBranch = async (): Promise<void> => {
   }
 };
 
-const promptIssueOf = (item: GuestTrackerItem) => {
-  const typeField = item.fields?.find((field) => field.id === 'issue-type' || /^(?:issue\s+)?type$/i.test(field.label));
-  const priority = item.priority && item.priority !== 'none'
-    ? `${item.priority.charAt(0).toUpperCase()}${item.priority.slice(1)}`
-    : null;
-  return {
-    identifier: item.identifier,
-    title: item.title,
-    url: item.url,
-    issueType: typeField?.value ?? '',
-    priority,
-    assignee: item.assignee?.name ?? null,
-    labels: (item.labels ?? []).map((label) => label.name),
-    description: item.description ?? '',
-    parent: item.parent ? { identifier: item.parent.identifier, title: item.parent.title } : null,
-  };
-};
 
 const agentStart = createAgentStartController({
   host,
@@ -498,7 +482,7 @@ const startWork = (): void => {
     providerId: item.provider,
     branchHint: branchHintFor(item),
     prompt: async () => {
-      const base = buildAgentPrompt(promptIssueOf(item));
+      const base = buildAgentPrompt(agentPromptIssueOf(item));
       try {
         const meta = await api.meta(item);
         return appendCustomTextareaPrompt(base, meta.customFields);

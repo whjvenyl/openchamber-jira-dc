@@ -56,29 +56,8 @@ export const transitionForColumn = (
   return null;
 };
 
-const escapeMarkdown = (value: string): string => value.replace(/\\/g, '\\\\').replace(/[*_`~]/g, '\\$&');
-
-export const buildAgentPrompt = (issue: Pick<EditBoardIssue, 'identifier' | 'title' | 'url' | 'issueType' | 'priority' | 'assignee' | 'labels' | 'description' | 'parent'>): string => {
-  const header = `**${issue.identifier} · ${escapeMarkdown(issue.title)}**`;
-  const meta: string[] = [];
-  if (issue.issueType) meta.push(issue.issueType);
-  if (issue.priority) meta.push(issue.priority);
-  if (issue.assignee) meta.push(issue.assignee);
-  if (meta.length > 0) {
-    const lines = [`Work on this Jira issue: ${header} — ${meta.join(' · ')}`, issue.url];
-    if (issue.parent) lines.push(`Parent: ${issue.parent.identifier} ${issue.parent.title}`);
-    if (issue.labels.length > 0) lines.push(`Labels: ${issue.labels.join(', ')}`);
-    const description = issue.description.trim();
-    if (description !== '') lines.push(`\n## Description\n\n${description}`);
-    return lines.join('\n');
-  }
-  const lines = [`Work on this Jira issue: ${header}`, issue.url];
-  if (issue.parent) lines.push(`Parent: ${issue.parent.identifier} ${issue.parent.title}`);
-  if (issue.labels.length > 0) lines.push(`Labels: ${issue.labels.join(', ')}`);
-  const description = issue.description.trim();
-  if (description !== '') lines.push(`\n## Description\n\n${description}`);
-  return lines.join('\n');
-};
+export { buildAgentPrompt } from '../panel/model/agent.ts';
+export { issueLinkKey } from '../src/shared/agent-links.ts';
 
 export const issueMatchesQuery = (issue: Pick<EditBoardIssue, 'identifier' | 'title' | 'assignee' | 'labels' | 'issueType' | 'priority'>, query: string): boolean => {
   const needle = query.trim().toLowerCase();
@@ -94,16 +73,6 @@ export const issueMatchesQuery = (issue: Pick<EditBoardIssue, 'identifier' | 'ti
   return needle.split(/\s+/).every((token) => haystack.includes(token));
 };
 
-export const issueLinkKey = (issueUrl: string, identifier: string): string => {
-  let host = '';
-  try {
-    host = new URL(issueUrl).host.toLowerCase().replace(/[^a-z0-9.-]/g, '');
-  } catch {
-    host = '';
-  }
-  const suffix = host === '' ? identifier : `${host}:${identifier}`;
-  return `jira-board-link:${suffix}`.slice(0, 120);
-};
 const ISSUE_PREFIX = /^([A-Z][A-Z0-9_]+)-\d+$/;
 
 // Pick the Jira project that owns the board's issues when the selected scope

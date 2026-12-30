@@ -307,6 +307,13 @@ export const PANEL_STYLE = `
   .oc-create-check { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--oc-fg); }
   .oc-create-check input { margin: 0; }
   .oc-create-actions { flex: none; display: flex; justify-content: flex-end; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--oc-border); }
+  .oc-agent-dialog { width: min(440px, 100%); }
+  .oc-agent-issue { margin: 0; color: var(--oc-muted); font-size: 12px; overflow-wrap: anywhere; }
+  .oc-agent-note { margin: 0; color: var(--oc-muted); font-size: 11px; }
+  .oc-agent-dialog .oc-create-field .oc-sdk-select { width: 100%; }
+  .oc-agent-dialog .oc-create-field .oc-sdk-field-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  .oc-agent-dialog .oc-create-field .oc-sdk-trigger { width: 100%; height: 30px; padding: 0 8px; justify-content: space-between; border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); color: var(--oc-fg); font: inherit; font-size: 12px; }
+  .oc-agent-dialog .oc-create-field .oc-sdk-input { height: 30px; padding: 0 8px; font-size: 12px; }
   .oc-attachments { display: flex; flex-direction: column; gap: 6px; }
   .oc-attachment-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .oc-attachment-thumb-wrap { flex: none; width: 44px; height: 44px; border-radius: calc(var(--oc-radius) - 1px); overflow: hidden; background: var(--oc-muted-surface); border: 1px solid var(--oc-border); display: flex; align-items: center; justify-content: center; color: var(--oc-muted); font-size: 9px; text-align: center; }

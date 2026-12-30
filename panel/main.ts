@@ -5,6 +5,7 @@
 
 import {
   connectHost,
+  type GuestProject,
   type GuestTrackerItem,
   type GuestTrackerItemSummary,
   type HostReadyContext,
@@ -18,8 +19,11 @@ import {
 
 import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
 import {
+  appendCustomTextareaPrompt,
+  buildAgentPrompt,
   createPreviewCache,
   parseRecentPeople,
+  projectIdForDirectory,
   recentPeopleKey,
   rememberRecentPerson,
   type RecentPerson,
@@ -31,6 +35,7 @@ import { createAttachmentController } from './features/attachments.ts';
 import { createCommentsController } from './features/comments.ts';
 import { createTransitionsController } from './features/transitions.ts';
 import { createLinksController } from './features/links.ts';
+import { createAgentStartController } from './features/agent-start.ts';
 import { createCreateController } from './features/create.ts';
 import { createDetailDisclosureController, renderIssueDetail } from './features/detail.ts';
 import { createListController, LIST_KEYS } from './features/list.ts';
@@ -70,6 +75,8 @@ let selected: GuestTrackerItem | null = null;
 let requestSeq = 0;
 let knownIssueUrl: string | null = null;
 let recentPeople: RecentPerson[] = [];
+let projects: GuestProject[] = [];
+let currentDirectory: string | null = null;
 
 const chipOf = (item: GuestTrackerItemSummary) => ({
   providerId: item.provider,
@@ -447,26 +454,49 @@ const copyBranch = async (): Promise<void> => {
   }
 };
 
-const startWork = async (): Promise<void> => {
+const promptIssueOf = (item: GuestTrackerItem) => {
+  const typeField = item.fields?.find((field) => field.id === 'issue-type' || /^(?:issue\s+)?type$/i.test(field.label));
+  const priority = item.priority && item.priority !== 'none'
+    ? `${item.priority.charAt(0).toUpperCase()}${item.priority.slice(1)}`
+    : null;
+  return {
+    identifier: item.identifier,
+    title: item.title,
+    url: item.url,
+    issueType: typeField?.value ?? '',
+    priority,
+    assignee: item.assignee?.name ?? null,
+    labels: (item.labels ?? []).map((label) => label.name),
+    description: item.description ?? '',
+    parent: item.parent ? { identifier: item.parent.identifier, title: item.parent.title } : null,
+  };
+};
+
+const agentStart = createAgentStartController({
+  host,
+  getProjects: () => projects,
+  getContextProjectId: () => projectIdForDirectory(projects, currentDirectory),
+});
+
+const startWork = (): void => {
   if (!connected || !selected) return;
   const item = selected;
-  const hint = branchHintFor(item);
-  try {
-    const started = await host.startSession({
-      ...chipOf(item),
-      worktree: { kind: 'new', name: hint },
-      navigation: 'open',
-    });
-    if (started.sessionId === null) {
-      throw new Error(`Worktree ${started.directory} was created, but the session could not start (${started.failure}).`);
-    }
-    await host.toast({
-      kind: started.linked === false ? 'info' : 'success',
-      message: started.linked === false ? `Started ${hint}, but the issue link was not saved` : `Started ${hint}`,
-    });
-  } catch {
-    await copyBranch();
-  }
+  void agentStart.open({
+    identifier: item.identifier,
+    title: item.title,
+    url: item.url,
+    providerId: item.provider,
+    branchHint: branchHintFor(item),
+    prompt: async () => {
+      const base = buildAgentPrompt(promptIssueOf(item));
+      try {
+        const meta = await api.meta(item);
+        return appendCustomTextareaPrompt(base, meta.customFields);
+      } catch {
+        return base;
+      }
+    },
+  });
 };
 
 const summarizeToChat = async (): Promise<void> => {
@@ -679,11 +709,14 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+host.onDirectory((directory) => { currentDirectory = directory; });
 host.onReady((context: HostReadyContext) => {
   ready = true;
   applyHostReady(context, document.documentElement);
+  currentDirectory = context.directory;
   connected = context.connection.connected;
   accountName = context.connection.connected ? context.connection.account : null;
+  void host.listProjects().then((snapshot) => { projects = snapshot.projects; }).catch(() => {});
   paintStatus();
   void (async () => {
     await Promise.all([

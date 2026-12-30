@@ -7,3 +7,4 @@ export * from './people.ts';
 export * from './command.ts';
 export * from './cache.ts';
 export * from './disclosure.ts';
+export * from './agent.ts';

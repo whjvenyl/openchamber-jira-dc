@@ -9,18 +9,20 @@ import {
   type GuestSessionRecord,
   type GuestTrackerItem,
   type GuestTrackerItemSummary,
-  type JsonValue,
 } from '@openchamber/sdk';
 import { applyHostReady, mountButton } from '@openchamber/sdk/ui';
 
 import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
 import type { EditBoardColumn, EditBoardData, EditBoardIssue, EditContainer } from '../src/shared/edit-contract.ts';
+import { parseAgentSessionLink, type AgentSessionLink } from '../src/shared/agent-links.ts';
 import { createPanelClient } from '../panel/client/api.ts';
 import {
   ageOf,
   createPreviewCache,
+  appendCustomTextareaPrompt,
   groupSelectOptions,
   mergePersonOptions,
+  projectIdForDirectory,
   personOptionsFrom,
   type PersonOption,
   type ProjectOption,
@@ -37,6 +39,7 @@ import { createCreateController } from '../panel/features/create.ts';
 import { createDetailDisclosureController, renderIssueDetail } from '../panel/features/detail.ts';
 import { createEditingController } from '../panel/features/editing.ts';
 import { createLinksController } from '../panel/features/links.ts';
+import { createAgentStartController, type AgentStartIssue } from '../panel/features/agent-start.ts';
 import { createTransitionsController } from '../panel/features/transitions.ts';
 import {
   buildAgentPrompt,
@@ -49,15 +52,6 @@ import {
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
 import { filledIcon, LOADER_ICON } from '../panel/ui/button.ts';
-
-type BoardLink = {
-  identifier: string;
-  url: string;
-  sessionId: string;
-  projectId: string | null;
-  directory: string | null;
-  startedAt: number;
-};
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -108,8 +102,9 @@ let favouriteFilters: Array<{ id: string; name: string }> = [];
 let errorMessage: string | null = null;
 let projects: GuestProject[] = [];
 let selectedProjectId = '';
+let currentDirectory: string | null = null;
 const sessionsById = new Map<string, GuestSessionRecord>();
-const links = new Map<string, BoardLink>();
+const links = new Map<string, AgentSessionLink>();
 const starting = new Set<string>();
 const sessionUnsubs = new Map<string, () => void>();
 const recentPeople: RecentPerson[] = [];
@@ -584,7 +579,7 @@ const copyText = async (text: string, success: string): Promise<void> => {
   }
 };
 
-const linkForIssue = (issue: Pick<EditBoardIssue, 'identifier' | 'url'>): BoardLink | undefined =>
+const linkForIssue = (issue: Pick<EditBoardIssue, 'identifier' | 'url'>): AgentSessionLink | undefined =>
   links.get(issueLinkKey(issue.url, issue.identifier));
 
 const paintDetail = (): void => {
@@ -676,87 +671,7 @@ async function openIssue(identifier: string): Promise<void> {
   }
 }
 
-function openAgentDialog(identifier: string): void {
-  const issue = boardByKey.get(identifier);
-  const selectedIssue = selected?.identifier === identifier ? selected : null;
-  if (!issue && !selectedIssue) return;
-  const title = issue?.title ?? selectedIssue!.title;
-  let choice = selectedProjectId !== '' && projects.some((project) => project.id === selectedProjectId)
-    ? selectedProjectId
-    : (projects[0]?.id ?? '__current__');
-  const overlay = el('div', 'oc-create-overlay');
-  const dialog = el('div', 'oc-create-dialog board-agent-dialog');
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', 'Start agent');
-  const header = el('div', 'oc-create-head');
-  header.append(el('h2', 'oc-create-title', 'Start agent'));
-  const body = el('div', 'oc-create-body');
-  body.append(el('p', 'board-agent-issue', `${identifier} · ${title}`));
-  const field = el('label', 'oc-create-field');
-  field.append(el('span', 'oc-create-field-label', 'Run the agent in project'));
-  const selectWrap = el('div');
-  field.append(selectWrap);
-  body.append(field);
-  let closed = false;
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
-    document.removeEventListener('keydown', onKeyDown, true);
-    overlay.remove();
-  };
-  const start = (): void => {
-    close();
-    void startAgentFor(identifier, choice === '__current__' ? '' : choice);
-  };
-  mountGroupedSelect(selectWrap, {
-    label: '',
-    value: choice,
-    options: [
-      { id: '__current__', label: 'Current workspace' },
-      ...projects.map((project) => ({ id: project.id, label: project.name, hint: project.directory })),
-    ],
-    searchable: true,
-    searchPlaceholder: 'Search OpenChamber projects',
-    onChange: (id) => {
-      if (id.startsWith('group:')) return;
-      choice = id;
-    },
-  });
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      start();
-    }
-  };
-  const actions = el('div', 'oc-create-actions');
-  mountButton(actions, {
-    label: 'Cancel',
-    variant: 'ghost',
-    size: 'sm',
-    onClick: close,
-  });
-  mountButton(actions, {
-    label: 'Start agent',
-    size: 'sm',
-    onClick: start,
-  });
-  dialog.append(header, body, actions);
-  overlay.append(dialog);
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) close();
-  });
-  document.addEventListener('keydown', onKeyDown, true);
-  document.body.append(overlay);
-  setTimeout(() => selectWrap.querySelector<HTMLButtonElement>('.oc-sdk-trigger')?.focus(), 0);
-}
-
-async function startAgentFor(identifier: string, projectId: string): Promise<void> {
-  if (starting.has(identifier)) return;
+const openAgentDialog = (identifier: string): void => {
   const issue = boardByKey.get(identifier);
   const selectedIssue = selected?.identifier === identifier ? selected : null;
   if (!issue && !selectedIssue) return;
@@ -779,51 +694,40 @@ async function startAgentFor(identifier: string, projectId: string): Promise<voi
     attachmentCount: 0,
     parent: selectedIssue!.parent ? { identifier: selectedIssue!.parent.identifier, title: selectedIssue!.parent.title } : null,
   };
-  starting.add(identifier);
-  paintBoard();
-  try {
-    const started = await host.startSession({
-      providerId: selectedIssue?.provider ?? providerId,
-      id: promptIssue.identifier,
-      title: promptIssue.title,
-      url: promptIssue.url,
-      kind: 'issue',
-      text: buildAgentPrompt(promptIssue),
-      ...(projectId !== '' ? { projectId } : {}),
-      worktree: { kind: 'new', name: branchHintFor(promptIssue) },
-      navigation: 'preserve',
-    });
-    if (started.sessionId === null) {
-      throw new Error(`Worktree ${started.directory} was created, but the session could not start (${started.failure}).`);
-    }
-    const link: BoardLink = {
-      identifier: promptIssue.identifier,
-      url: promptIssue.url,
-      sessionId: started.sessionId,
-      projectId: projectId === '' ? null : projectId,
-      directory: started.directory ?? null,
-      startedAt: Date.now(),
-    };
-    links.set(issueLinkKey(promptIssue.url, promptIssue.identifier), link);
-    await host.storage.set(issueLinkKey(promptIssue.url, promptIssue.identifier), link as unknown as JsonValue).catch(() => {});
-    if (projectId !== '') {
+  const request: AgentStartIssue = {
+    identifier: promptIssue.identifier,
+    title: promptIssue.title,
+    url: promptIssue.url,
+    providerId: selectedIssue?.provider ?? providerId,
+    branchHint: branchHintFor(promptIssue),
+    prompt: async () => {
+      const base = buildAgentPrompt(promptIssue);
+      try {
+        const meta = await api.meta({ identifier: promptIssue.identifier, url: promptIssue.url });
+        return appendCustomTextareaPrompt(base, meta.customFields);
+      } catch {
+        return base;
+      }
+    },
+  };
+  void agentStart.open(request);
+};
+
+const agentStart = createAgentStartController({
+  host,
+  getProjects: () => projects,
+  getContextProjectId: () => projectIdForDirectory(projects, currentDirectory),
+  getFallbackProjectId: () => (selectedProjectId !== '' ? selectedProjectId : null),
+  onStarted: ({ link, projectId }) => {
+    links.set(issueLinkKey(link.url, link.identifier), link);
+    if (projectId !== null && projectId !== '') {
       selectedProjectId = projectId;
       void persistSetting(BOARD_PROJECT_KEY, projectId);
-      if (!sessionUnsubs.has(projectId)) void watchProjectSessions(projectId);
+      void watchProjectSessions(projectId);
     }
-    await host.toast({
-      kind: started.sent === 'sent' ? 'success' : 'info',
-      message: started.sent === 'sent'
-        ? `Started ${branchHintFor(promptIssue)}`
-        : `Session started, but the Jira context was not sent (${started.sent}).`,
-    });
-  } catch (error) {
-    await host.toast({ kind: 'error', message: errorText(error) });
-  } finally {
-    starting.delete(identifier);
     paintBoard();
-  }
-}
+  },
+});
 
 const moveIssue = async (identifier: string, column: EditBoardColumn): Promise<void> => {
   const issue = boardByKey.get(identifier);
@@ -1094,18 +998,8 @@ const hydrateLinks = async (): Promise<void> => {
   try {
     const keys = await host.storage.keys();
     for (const key of keys.filter((entry) => entry.startsWith(LINK_PREFIX)).slice(0, 500)) {
-      const raw = await host.storage.get(key);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-      const value = raw as Record<string, unknown>;
-      if (typeof value.identifier !== 'string' || typeof value.url !== 'string' || typeof value.sessionId !== 'string') continue;
-      const link: BoardLink = {
-        identifier: value.identifier,
-        url: value.url,
-        sessionId: value.sessionId,
-        projectId: typeof value.projectId === 'string' ? value.projectId : null,
-        directory: typeof value.directory === 'string' ? value.directory : null,
-        startedAt: typeof value.startedAt === 'number' ? value.startedAt : Date.now(),
-      };
+      const link = parseAgentSessionLink(await host.storage.get(key));
+      if (!link) continue;
       links.set(issueLinkKey(link.url, link.identifier), link);
     }
   } catch {
@@ -1272,8 +1166,10 @@ window.addEventListener('pagehide', () => {
   host.dispose();
 });
 
+host.onDirectory((directory) => { currentDirectory = directory; });
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
+  currentDirectory = ctx.directory;
   if (ready) return;
   ready = true;
   connected = ctx.connection.connected;

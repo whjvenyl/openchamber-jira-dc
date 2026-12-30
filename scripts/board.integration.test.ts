@@ -402,8 +402,8 @@ describe('Jira board page integration harness', () => {
       const agentButton = rootNode.querySelector<HTMLButtonElement>('.board-card-action')!;
       expect(agentButton.textContent).toBe('Agent');
       agentButton.click();
-      await waitFor(() => rootNode.ownerDocument.querySelector('.board-agent-dialog') !== null, 'agent project dialog');
-      const agentDialog = rootNode.ownerDocument.querySelector('.board-agent-dialog')!;
+      await waitFor(() => rootNode.ownerDocument.querySelector('.oc-agent-dialog') !== null, 'agent project dialog');
+      const agentDialog = rootNode.ownerDocument.querySelector('.oc-agent-dialog')!;
       expect(agentDialog.textContent).toContain('ORBIT-210 · Design system and frontend framework');
       expect(agentDialog.textContent).toContain('Orbit App');
       const startAgent = Array.from(agentDialog.querySelectorAll<HTMLButtonElement>('button'))
@@ -418,7 +418,7 @@ describe('Jira board page integration harness', () => {
         kind: 'issue',
         projectId: 'orbit-project',
         worktree: { kind: 'new', name: 'feature/ORBIT-210-design-system-and-frontend-framework' },
-        navigation: 'preserve',
+        navigation: 'open',
       });
       expect(String(startedSessions[0]?.text)).toContain('## Goal\n\nUnify the frontend framework.');
       await waitFor(() => storage.has('jira-board-link:jira.example.com:ORBIT-210'), 'stored issue link');

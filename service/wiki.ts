@@ -5,6 +5,24 @@
 const PLACEHOLDER = (index: number): string => `\u0000WIKI${index}\u0000`;
 const INLINE_PLACEHOLDER = (index: number): string => `\u0000WI${index}\u0000`;
 
+export type WikiToMarkdownOptions = {
+  baseUrl?: string;
+  attachments?: ReadonlyMap<string, string>;
+};
+
+const resolveWikiTarget = (raw: string, options: WikiToMarkdownOptions): string => {
+  const target = raw.trim();
+  if (target === '') return target;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#') || target.startsWith('~')) return target;
+  if (!options.baseUrl) return target;
+  try {
+    const base = new URL(options.baseUrl.endsWith('/') ? options.baseUrl : `${options.baseUrl}/`);
+    return new URL(target, base).href;
+  } catch {
+    return target;
+  }
+};
+
 const escapeMarkdownCell = (value: string): string => value.replace(/\|/g, '\\|');
 
 const parseMacroHeader = (raw: string): { name: string; params: Record<string, string> } => {
@@ -37,7 +55,7 @@ const codeLanguageOf = (header: string): string => {
 
 type StoredBlock = string;
 
-const inlineWikiToMarkdown = (input: string): string => {
+const inlineWikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}): string => {
   const inlineCode: string[] = [];
   const stashInline = (text: string): string => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
   let text = input.replace(/\{\{([^{}]+)\}\}/g, (_match, code: string) => {
@@ -47,22 +65,35 @@ const inlineWikiToMarkdown = (input: string): string => {
 
   text = text.replace(/\{color:[^}]*\}([\s\S]*?)\{color\}/gi, '$1');
 
-  // Jira links: [text|url], [url], [~mention], [ISSUE-1].
+  // Jira links: [text|url], [^attachment], [url], [~mention], [ISSUE-1].
   text = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, (_match, label: string, target: string) => {
-    const url = target.trim();
+    const url = resolveWikiTarget(target, options);
     return stashInline(`[${label.trim()}](${url})`);
+  });
+  text = text.replace(/\[\^([^\]]+)\]/g, (_match, rawName: string) => {
+    const name = rawName.trim();
+    const url = options.attachments?.get(name) ?? resolveWikiTarget(name, options);
+    return stashInline(`[${name}](${url})`);
   });
   text = text.replace(/\[~([^\]]+)\]/g, (_match, user: string) => `@${user.trim()}`);
   text = text.replace(/\[([^\]]+)\]/g, (_match, body: string) => {
     const value = body.trim();
     if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value)) return value;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith('/')) {
-      return `[${value}](${value})`;
+      const url = resolveWikiTarget(value, options);
+      return stashInline(`[${value}](${url})`);
     }
     return value;
   });
 
-  text = text.replace(/!([^!\s]+)!/g, (_match, url: string) => `[image](${url})`);
+  text = text.replace(/!([^!\s]+)!/g, (_match, rawTarget: string) => {
+    const target = rawTarget.split('|')[0]?.trim() ?? '';
+    if (target === '') return _match;
+    const attachmentUrl = options.attachments?.get(target);
+    const url = attachmentUrl ?? resolveWikiTarget(target, options);
+    const label = attachmentUrl ? target : 'image';
+    return stashInline(`[${label}](${url})`);
+  });
   text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before: string, content: string) => `${before}**${content}**`);
   text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before: string, content: string) => `${before}*${content}*`);
   text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before: string, content: string) => `${before}~~${content}~~`);
@@ -84,7 +115,7 @@ const splitTableCells = (line: string): string[] | null => {
   return body.split(separator).map((cell) => cell.trim());
 };
 
-const convertTable = (lines: readonly string[]): string => {
+const convertTable = (lines: readonly string[], options: WikiToMarkdownOptions): string => {
   const rows = lines.map(splitTableCells).filter((cells): cells is string[] => cells !== null);
   if (rows.length === 0) return lines.join('\n');
   const width = Math.max(...rows.map((row) => row.length));
@@ -92,7 +123,7 @@ const convertTable = (lines: readonly string[]): string => {
   const firstIsHeader = lines[0]?.trim().startsWith('||') ?? false;
   const header = firstIsHeader ? normalized[0] ?? [] : Array<string>(width).fill('');
   const data = firstIsHeader ? normalized.slice(1) : normalized;
-  const format = (row: readonly string[]) => `| ${row.map((cell) => escapeMarkdownCell(inlineWikiToMarkdown(cell))).join(' | ')} |`;
+  const format = (row: readonly string[]) => `| ${row.map((cell) => escapeMarkdownCell(inlineWikiToMarkdown(cell, options))).join(' | ')} |`;
   return [format(header), `| ${Array<string>(width).fill('---').join(' | ')} |`, ...data.map(format)].join('\n');
 };
 
@@ -110,7 +141,7 @@ const collectMacro = (lines: readonly string[], start: number, name: string): { 
   return { content, header: opening.trim(), next: lines.length };
 };
 
-const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredBlock[], depth: number): string[] => {
+const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredBlock[], depth: number, options: WikiToMarkdownOptions): string[] => {
   const out: string[] = [];
   let index = 0;
   while (index < lines.length) {
@@ -125,7 +156,7 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
 
     const quote = collectMacro(lines, index, 'quote');
     if (quote) {
-      const inner = depth < 4 ? wikiToMarkdownDepth(quote.content.join('\n'), blocks, depth + 1) : quote.content.join('\n');
+      const inner = depth < 4 ? wikiToMarkdownDepth(quote.content.join('\n'), blocks, depth + 1, options) : quote.content.join('\n');
       out.push(...inner.split('\n').map((value) => (value === '' ? '>' : `> ${value}`)));
       index = quote.next;
       continue;
@@ -137,8 +168,8 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
       if (!found) continue;
       const { params } = parseMacroHeader(found.header);
       const title = params.title ?? params.name ?? '';
-      if (title !== '') out.push(`**${inlineWikiToMarkdown(title)}**`);
-      if (depth < 4) out.push(...wikiToMarkdownDepth(found.content.join('\n'), blocks, depth + 1).split('\n'));
+      if (title !== '') out.push(`**${inlineWikiToMarkdown(title, options)}**`);
+      if (depth < 4) out.push(...wikiToMarkdownDepth(found.content.join('\n'), blocks, depth + 1, options).split('\n'));
       else out.push(...found.content);
       index = found.next;
       macroHandled = true;
@@ -148,7 +179,7 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
 
     const quoteLine = /^bq\.\s?(.*)$/.exec(line);
     if (quoteLine) {
-      out.push(`> ${inlineWikiToMarkdown(quoteLine[1] ?? '')}`);
+      out.push(`> ${inlineWikiToMarkdown(quoteLine[1] ?? '', options)}`);
       index += 1;
       continue;
     }
@@ -156,7 +187,7 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
     const heading = /^h([1-6])\.\s+(.*)$/.exec(line);
     if (heading) {
       const level = Number(heading[1]);
-      out.push(`${'#'.repeat(level)} ${inlineWikiToMarkdown(heading[2] ?? '')}`);
+      out.push(`${'#'.repeat(level)} ${inlineWikiToMarkdown(heading[2] ?? '', options)}`);
       index += 1;
       continue;
     }
@@ -167,7 +198,7 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
         tableLines.push(lines[index] ?? '');
         index += 1;
       }
-      out.push(convertTable(tableLines));
+      out.push(convertTable(tableLines, options));
       continue;
     }
 
@@ -176,7 +207,7 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
       const marker = list[1] ?? '*';
       const level = Math.max(0, marker.length - 1);
       const ordered = marker.endsWith('#');
-      out.push(`${'  '.repeat(level)}${ordered ? '1.' : '-'} ${inlineWikiToMarkdown(list[2] ?? '')}`);
+      out.push(`${'  '.repeat(level)}${ordered ? '1.' : '-'} ${inlineWikiToMarkdown(list[2] ?? '', options)}`);
       index += 1;
       continue;
     }
@@ -187,19 +218,19 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
       continue;
     }
 
-    out.push(inlineWikiToMarkdown(line));
+    out.push(inlineWikiToMarkdown(line, options));
     index += 1;
   }
   return out;
 };
 
-const wikiToMarkdownDepth = (input: string, blocks: readonly StoredBlock[], depth: number): string => {
+const wikiToMarkdownDepth = (input: string, blocks: readonly StoredBlock[], depth: number, options: WikiToMarkdownOptions): string => {
   const normalized = input.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
   const lines = normalized.split('\n');
-  return wikiBlocksToMarkdown(lines, blocks, depth).join('\n');
+  return wikiBlocksToMarkdown(lines, blocks, depth, options).join('\n');
 };
 
-export const wikiToMarkdown = (input: string): string => {
+export const wikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}): string => {
   if (input.trim() === '') return '';
   const normalized = input.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
   const blocks: StoredBlock[] = [];
@@ -221,7 +252,7 @@ export const wikiToMarkdown = (input: string): string => {
     return `\n${stashBlock(`\`\`\`\n${body}\n\`\`\``)}\n`;
   });
 
-  return wikiToMarkdownDepth(text, blocks, 0).replace(/\n{3,}/g, '\n\n').trim();
+  return wikiToMarkdownDepth(text, blocks, 0, options).replace(/\n{3,}/g, '\n\n').trim();
 };
 
 const inlineMarkdownToWiki = (input: string): string => {

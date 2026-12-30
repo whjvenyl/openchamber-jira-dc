@@ -564,7 +564,7 @@ var buildJql = (input, priorityNames) => {
   const query = input.query?.trim() ?? "";
   if (query !== "") {
     const escaped = escapeJqlString(query);
-    conditions.push(isIssueKey(query) ? `(key = "${escaped}" OR summary ~ "${escaped}")` : `(summary ~ "${escaped}" OR description ~ "${escaped}")`);
+    conditions.push(isIssueKey(query) ? `(key = "${escaped}" OR text ~ "${escaped}")` : `(text ~ "${escaped}" OR key = "${escaped}")`);
   }
   return {
     jql: `${conditions.length > 0 ? conditions.join(" AND ") : ""}${conditions.length > 0 ? " " : ""}ORDER BY updated DESC`,
@@ -686,7 +686,7 @@ var createJiraClient = (outbound) => {
 var jiraTextOf = textOf;
 
 // service/fields.ts
-var EMPTY_SITE_FIELDS = { sprint: null, storyPoints: null, epicLink: null };
+var EMPTY_SITE_FIELDS = { sprint: null, storyPoints: null, epicLink: null, epicName: null };
 var fieldDefs = (payload) => {
   if (!Array.isArray(payload))
     return [];
@@ -721,7 +721,8 @@ var parseSiteFieldIds = (payload) => {
   const sprint = bySchema(fields, "com.pyxis.greenhopper.jira:gh-sprint") ?? bySchema(fields, "com.pyxis.greenhopper.jira:jsw-sprint") ?? byExactName(fields, ["Sprint"]);
   const storyPoints = bySchema(fields, "com.pyxis.greenhopper.jira:jsw-story-points") ?? bySchema(fields, "com.pyxis.greenhopper.jira:gh-estimate") ?? bySchema(fields, "com.pyxis.greenhopper.jira:gh-story-points") ?? byExactName(fields, ["Story Points", "Story points", "Story-Points", "Story Point Estimate"], true);
   const epicLink = bySchema(fields, "com.pyxis.greenhopper.jira:gh-epic-link") ?? byExactName(fields, ["Epic Link"]);
-  return { sprint, storyPoints, epicLink };
+  const epicName = bySchema(fields, "com.pyxis.greenhopper.jira:gh-epic-label") ?? byExactName(fields, ["Epic Name"]);
+  return { sprint, storyPoints, epicLink, epicName };
 };
 var rowFieldsFor = (ids) => [
   "duedate",
@@ -812,6 +813,21 @@ var explainFieldErrors = (message, ids, names) => {
 // service/wiki.ts
 var PLACEHOLDER = (index) => `\x00WIKI${index}\x00`;
 var INLINE_PLACEHOLDER = (index) => `\x00WI${index}\x00`;
+var resolveWikiTarget = (raw, options) => {
+  const target = raw.trim();
+  if (target === "")
+    return target;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#") || target.startsWith("~"))
+    return target;
+  if (!options.baseUrl)
+    return target;
+  try {
+    const base = new URL(options.baseUrl.endsWith("/") ? options.baseUrl : `${options.baseUrl}/`);
+    return new URL(target, base).href;
+  } catch {
+    return target;
+  }
+};
 var escapeMarkdownCell = (value) => value.replace(/\|/g, "\\|");
 var parseMacroHeader = (raw) => {
   const trimmed = raw.trim().replace(/^\{/, "").replace(/\}$/, "");
@@ -842,7 +858,7 @@ var codeLanguageOf = (header) => {
     return title;
   return "";
 };
-var inlineWikiToMarkdown = (input) => {
+var inlineWikiToMarkdown = (input, options = {}) => {
   const inlineCode = [];
   const stashInline = (text) => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
   let text = input.replace(/\{\{([^{}]+)\}\}/g, (_match, code) => {
@@ -851,8 +867,13 @@ var inlineWikiToMarkdown = (input) => {
   });
   text = text.replace(/\{color:[^}]*\}([\s\S]*?)\{color\}/gi, "$1");
   text = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, (_match, label, target) => {
-    const url = target.trim();
+    const url = resolveWikiTarget(target, options);
     return stashInline(`[${label.trim()}](${url})`);
+  });
+  text = text.replace(/\[\^([^\]]+)\]/g, (_match, rawName) => {
+    const name = rawName.trim();
+    const url = options.attachments?.get(name) ?? resolveWikiTarget(name, options);
+    return stashInline(`[${name}](${url})`);
   });
   text = text.replace(/\[~([^\]]+)\]/g, (_match, user) => `@${user.trim()}`);
   text = text.replace(/\[([^\]]+)\]/g, (_match, body) => {
@@ -860,11 +881,20 @@ var inlineWikiToMarkdown = (input) => {
     if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value))
       return value;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith("/")) {
-      return `[${value}](${value})`;
+      const url = resolveWikiTarget(value, options);
+      return stashInline(`[${value}](${url})`);
     }
     return value;
   });
-  text = text.replace(/!([^!\s]+)!/g, (_match, url) => `[image](${url})`);
+  text = text.replace(/!([^!\s]+)!/g, (_match, rawTarget) => {
+    const target = rawTarget.split("|")[0]?.trim() ?? "";
+    if (target === "")
+      return _match;
+    const attachmentUrl = options.attachments?.get(target);
+    const url = attachmentUrl ?? resolveWikiTarget(target, options);
+    const label = attachmentUrl ? target : "image";
+    return stashInline(`[${label}](${url})`);
+  });
   text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before, content) => `${before}**${content}**`);
   text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before, content) => `${before}*${content}*`);
   text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before, content) => `${before}~~${content}~~`);
@@ -887,7 +917,7 @@ var splitTableCells = (line) => {
     body = body.slice(0, -separator.length);
   return body.split(separator).map((cell) => cell.trim());
 };
-var convertTable = (lines) => {
+var convertTable = (lines, options) => {
   const rows = lines.map(splitTableCells).filter((cells) => cells !== null);
   if (rows.length === 0)
     return lines.join(`
@@ -897,7 +927,7 @@ var convertTable = (lines) => {
   const firstIsHeader = lines[0]?.trim().startsWith("||") ?? false;
   const header = firstIsHeader ? normalized[0] ?? [] : Array(width).fill("");
   const data = firstIsHeader ? normalized.slice(1) : normalized;
-  const format = (row) => `| ${row.map((cell) => escapeMarkdownCell(inlineWikiToMarkdown(cell))).join(" | ")} |`;
+  const format = (row) => `| ${row.map((cell) => escapeMarkdownCell(inlineWikiToMarkdown(cell, options))).join(" | ")} |`;
   return [format(header), `| ${Array(width).fill("---").join(" | ")} |`, ...data.map(format)].join(`
 `);
 };
@@ -915,7 +945,7 @@ var collectMacro = (lines, start, name) => {
   }
   return { content, header: opening.trim(), next: lines.length };
 };
-var wikiBlocksToMarkdown = (lines, blocks, depth) => {
+var wikiBlocksToMarkdown = (lines, blocks, depth, options) => {
   const out = [];
   let index = 0;
   while (index < lines.length) {
@@ -929,7 +959,7 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
     const quote = collectMacro(lines, index, "quote");
     if (quote) {
       const inner = depth < 4 ? wikiToMarkdownDepth(quote.content.join(`
-`), blocks, depth + 1) : quote.content.join(`
+`), blocks, depth + 1, options) : quote.content.join(`
 `);
       out.push(...inner.split(`
 `).map((value) => value === "" ? ">" : `> ${value}`));
@@ -944,10 +974,10 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
       const { params } = parseMacroHeader(found.header);
       const title = params.title ?? params.name ?? "";
       if (title !== "")
-        out.push(`**${inlineWikiToMarkdown(title)}**`);
+        out.push(`**${inlineWikiToMarkdown(title, options)}**`);
       if (depth < 4)
         out.push(...wikiToMarkdownDepth(found.content.join(`
-`), blocks, depth + 1).split(`
+`), blocks, depth + 1, options).split(`
 `));
       else
         out.push(...found.content);
@@ -959,14 +989,14 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
       continue;
     const quoteLine = /^bq\.\s?(.*)$/.exec(line);
     if (quoteLine) {
-      out.push(`> ${inlineWikiToMarkdown(quoteLine[1] ?? "")}`);
+      out.push(`> ${inlineWikiToMarkdown(quoteLine[1] ?? "", options)}`);
       index += 1;
       continue;
     }
     const heading = /^h([1-6])\.\s+(.*)$/.exec(line);
     if (heading) {
       const level = Number(heading[1]);
-      out.push(`${"#".repeat(level)} ${inlineWikiToMarkdown(heading[2] ?? "")}`);
+      out.push(`${"#".repeat(level)} ${inlineWikiToMarkdown(heading[2] ?? "", options)}`);
       index += 1;
       continue;
     }
@@ -976,7 +1006,7 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
         tableLines.push(lines[index] ?? "");
         index += 1;
       }
-      out.push(convertTable(tableLines));
+      out.push(convertTable(tableLines, options));
       continue;
     }
     const list = /^([*#]+)\s+(.*)$/.exec(line);
@@ -984,7 +1014,7 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
       const marker = list[1] ?? "*";
       const level = Math.max(0, marker.length - 1);
       const ordered = marker.endsWith("#");
-      out.push(`${"  ".repeat(level)}${ordered ? "1." : "-"} ${inlineWikiToMarkdown(list[2] ?? "")}`);
+      out.push(`${"  ".repeat(level)}${ordered ? "1." : "-"} ${inlineWikiToMarkdown(list[2] ?? "", options)}`);
       index += 1;
       continue;
     }
@@ -993,20 +1023,20 @@ var wikiBlocksToMarkdown = (lines, blocks, depth) => {
       index += 1;
       continue;
     }
-    out.push(inlineWikiToMarkdown(line));
+    out.push(inlineWikiToMarkdown(line, options));
     index += 1;
   }
   return out;
 };
-var wikiToMarkdownDepth = (input, blocks, depth) => {
+var wikiToMarkdownDepth = (input, blocks, depth, options) => {
   const normalized = input.replace(/\r\n?/g, `
 `).replace(/\t/g, "    ");
   const lines = normalized.split(`
 `);
-  return wikiBlocksToMarkdown(lines, blocks, depth).join(`
+  return wikiBlocksToMarkdown(lines, blocks, depth, options).join(`
 `);
 };
-var wikiToMarkdown = (input) => {
+var wikiToMarkdown = (input, options = {}) => {
   if (input.trim() === "")
     return "";
   const normalized = input.replace(/\r\n?/g, `
@@ -1035,7 +1065,7 @@ ${body}
 \`\`\``)}
 `;
   });
-  return wikiToMarkdownDepth(text, blocks, 0).replace(/\n{3,}/g, `
+  return wikiToMarkdownDepth(text, blocks, 0, options).replace(/\n{3,}/g, `
 
 `).trim();
 };
@@ -1336,7 +1366,7 @@ var createJiraAgile = (client) => {
 };
 
 // service/provider.ts
-var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype";
+var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment";
 var LIST_FIELDS = "summary,status,priority,labels,assignee,project,updated";
 var PAGE_SIZE = 50;
 var COMMENT_MAX = 100;
@@ -1393,6 +1423,40 @@ var containerOf = (project) => {
     return null;
   return { id, key, name: truncate(name, 256), kind: "project" };
 };
+var epicLinkOf = (value) => {
+  const direct = textOf(value);
+  if (direct)
+    return normalizeIssueKey(direct);
+  if (isRecord(value)) {
+    const key = textOf(value.key);
+    if (key)
+      return normalizeIssueKey(key);
+  }
+  return null;
+};
+var isEpicIssue = (fields, ids) => {
+  const type = isRecord(fields.issuetype) ? textOf(fields.issuetype.name)?.trim().toLowerCase() : null;
+  if (type === "epic" || type === "epik")
+    return true;
+  return ids.epicName !== null && textOf(fields[ids.epicName]) !== null;
+};
+var attachmentsOf = (instance, value) => {
+  const map = new Map;
+  if (!Array.isArray(value))
+    return map;
+  for (const raw of value) {
+    if (!isRecord(raw))
+      continue;
+    const filename = textOf(raw.filename)?.trim();
+    const content = textOf(raw.content);
+    if (!filename || !content)
+      continue;
+    const url = absoluteJiraUrl(instance, content);
+    if (url)
+      map.set(filename, url);
+  }
+  return map;
+};
 var labelsOf = (labels) => {
   if (!Array.isArray(labels))
     return [];
@@ -1442,14 +1506,14 @@ var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE
     summary.parent = parent;
   return summary;
 };
-var commentOf = (instance, comment) => {
+var commentOf = (instance, comment, wikiOptions = {}) => {
   if (!isRecord(comment))
     return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
   if (!id)
     return null;
   const rawBody = textOf(comment.body) ?? "";
-  const body = wikiToMarkdown(rawBody);
+  const body = wikiToMarkdown(rawBody, wikiOptions);
   return {
     id: truncate(id, 1024),
     body: truncate(body, 65536),
@@ -1681,8 +1745,13 @@ var createHandlers = (client) => {
   };
   const loadItem = async (call, key, withComments) => {
     const ids = await siteFields(call);
-    const extra = rowFieldsFor(ids);
-    const requestedFields = extra.length > 0 ? `${ISSUE_FIELDS},${extra.join(",")}` : ISSUE_FIELDS;
+    const extra = [
+      ...rowFieldsFor(ids),
+      ...ids.epicLink ? [ids.epicLink] : [],
+      ...ids.epicName ? [ids.epicName] : []
+    ];
+    const uniqueExtra = [...new Set(extra)];
+    const requestedFields = uniqueExtra.length > 0 ? `${ISSUE_FIELDS},${uniqueExtra.join(",")}` : ISSUE_FIELDS;
     const issue = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}`, {
       query: { fields: requestedFields }
     }));
@@ -1692,30 +1761,75 @@ var createHandlers = (client) => {
     if (!summary)
       return null;
     const fields = isRecord(issue.fields) ? issue.fields : {};
+    const attachments = attachmentsOf(call.instance, fields.attachment);
+    const wikiOptions = { baseUrl: call.instance, attachments };
     const description = textOf(fields.description);
     const item = {
       ...summary,
-      description: description === null ? null : truncate(wikiToMarkdown(description), 65536)
+      description: description === null ? null : truncate(wikiToMarkdown(description, wikiOptions), 65536)
     };
+    if (!item.parent && ids.epicLink) {
+      const epicKey = epicLinkOf(fields[ids.epicLink]);
+      if (epicKey && epicKey !== key) {
+        const epic = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(epicKey)}`, {
+          query: { fields: requestedFields }
+        }));
+        if (epic && isRecord(epic)) {
+          const parent = summaryOf(call.instance, epic, false, ids);
+          if (parent)
+            item.parent = parent;
+        }
+      }
+    }
     const children = [];
     const seen = new Set;
-    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) : []) {
-      const mapped = summaryOf(call.instance, child, false, ids);
-      if (!mapped || seen.has(mapped.id))
-        continue;
+    const addChild = (candidate) => {
+      const mapped = summaryOf(call.instance, candidate, false, ids);
+      if (!mapped || seen.has(mapped.id) || mapped.id === summary.id)
+        return;
       seen.add(mapped.id);
       children.push(mapped);
+    };
+    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) : []) {
+      addChild(child);
+    }
+    let moreChildren = false;
+    if (isEpicIssue(fields, ids)) {
+      const conditions = [];
+      if (ids.epicLink) {
+        const numeric = /^customfield_(\d+)$/.exec(ids.epicLink)?.[1];
+        if (numeric)
+          conditions.push(`cf[${numeric}] = "${escapeJqlString(key)}"`);
+      }
+      conditions.push(`parent = "${escapeJqlString(key)}"`);
+      try {
+        const answer = await client.request(call, "GET", "/rest/api/2/search", {
+          query: {
+            jql: `(${conditions.join(" OR ")}) ORDER BY updated DESC`,
+            startAt: "0",
+            maxResults: "100",
+            fields: uniqueExtra.length > 0 ? `${LIST_FIELDS},${uniqueExtra.join(",")}` : LIST_FIELDS
+          }
+        });
+        const found = issueListOf(answer);
+        for (const child of found)
+          addChild(child);
+        const total = isRecord(answer) && typeof answer.total === "number" && Number.isFinite(answer.total) ? answer.total : found.length;
+        if (found.length >= 100 || total > found.length)
+          moreChildren = true;
+      } catch {}
     }
     const shown = children.slice(0, 100);
     if (shown.length > 0)
       item.children = shown;
-    if (children.length > shown.length)
+    const truncated = moreChildren || children.length > shown.length;
+    if (truncated)
       item.childrenMore = true;
     if (shown.length > 0) {
       item.progress = {
         total: shown.length,
         done: shown.filter((child) => child.state?.category === "done").length,
-        more: children.length > shown.length
+        more: truncated
       };
     }
     if (withComments) {
@@ -1723,7 +1837,7 @@ var createHandlers = (client) => {
         query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const comments = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment)).filter((comment) => comment !== null).reverse();
+      const comments = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment, wikiOptions)).filter((comment) => comment !== null).reverse();
       if (comments.length > 0)
         item.comments = comments;
     }
@@ -2236,7 +2350,7 @@ var createServiceServer = ({ token, tracker }) => {
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account.
+- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. The /jira command links an issue by key or search, and the Link Jira issue selection/message actions attach keys found in chat.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.

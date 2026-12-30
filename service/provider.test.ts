@@ -193,7 +193,7 @@ describe('Jira Data Center tracker provider', () => {
     expect(search?.query?.jql).toContain('statusCategory != Done');
     expect(search?.query?.jql).toContain('assignee = currentUser()');
     expect(search?.query?.jql).toContain('priority in ("High", "Major")');
-    expect(search?.query?.jql).toContain('summary ~ "login"');
+    expect(search?.query?.jql).toContain('text ~ "login"');
 
     const second = await app.ask('items.list', {
       state: 'open', people: 'me', priority: 'high', containerId: 'proj', query: 'login', cursor: '1',
@@ -649,6 +649,65 @@ describe('Jira Data Center tracker provider', () => {
     const live = await readRefused.ask('items.liveSummaries', { identifiers: ['PROJ-1'] });
     expect(live.ok).toBe(true);
     expect(live.ok && 'health' in live).toBe(false);
+  });
+
+  test('resolves Epic Link parent and epic children and converts attachments', async () => {
+    const fieldCatalog = [
+      { id: 'customfield_10006', name: 'Epic Link', schema: { custom: 'com.pyxis.greenhopper.jira:gh-epic-link', type: 'any' } },
+      { id: 'customfield_10007', name: 'Epic Name', schema: { custom: 'com.pyxis.greenhopper.jira:gh-epic-label', type: 'string' } },
+    ];
+    const epicFields = {
+      ...issueFixture().fields,
+      summary: 'Epic title',
+      subtasks: [],
+      issuetype: { id: '10000', name: 'Epic' },
+      customfield_10007: 'Epic name',
+      description: 'h2. Epic description\n!log.png!',
+      attachment: [{ id: '1', filename: 'log.png', content: `${instance}/secure/attachment/1/log.png` }],
+    };
+    const childFields = {
+      ...issueFixture().fields,
+      summary: 'Child task',
+      parent: null,
+    };
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/field') return json(fieldCatalog);
+      if (request.path === '/rest/api/2/issue/PROJ-9') return json({ id: '10010', key: 'PROJ-9', fields: epicFields });
+      if (request.path === '/rest/api/2/issue/PROJ-10') {
+        return json({ id: '10011', key: 'PROJ-10', fields: { ...childFields, customfield_10006: 'PROJ-9' } });
+      }
+      if (request.path === '/rest/api/2/issue/PROJ-10/comment') return json({ comments: [] });
+      if (request.path === '/rest/api/2/issue/PROJ-9/comment') {
+        return json({ comments: [{ id: 8, body: 'See [^log.png]', author: { displayName: 'Linus' } }] });
+      }
+      if (request.path === '/rest/api/2/search') {
+        return json({ issues: [{ id: '10011', key: 'PROJ-10', fields: childFields }], total: 1, startAt: 0, maxResults: 100 });
+      }
+      return json({}, 404);
+    });
+
+    const epic = await app.ask('items.get', { id: 'PROJ-9' });
+    assertShape('items.get', epic);
+    expect(epic.ok).toBe(true);
+    if (!epic.ok) return;
+    const epicItem = (epic.data as { item: any }).item;
+    expect(epicItem.description).toContain('## Epic description');
+    expect(epicItem.description).toContain(`[log.png](${instance}/secure/attachment/1/log.png)`);
+    expect(epicItem.comments[0].body).toBe(`See [log.png](${instance}/secure/attachment/1/log.png)`);
+    expect(epicItem.children).toEqual([
+      expect.objectContaining({ id: 'PROJ-10', title: 'Child task' }),
+    ]);
+    expect(epicItem.progress).toEqual({ total: 1, done: 0, more: false });
+    const childrenSearch = app.calls.find((call) => call.path === '/rest/api/2/search');
+    expect(childrenSearch?.query?.jql).toContain('cf[10006] = "PROJ-9"');
+    expect(childrenSearch?.query?.jql).toContain('parent = "PROJ-9"');
+
+    const child = await app.ask('items.get', { id: 'PROJ-10' });
+    assertShape('items.get', child);
+    expect(child.ok).toBe(true);
+    if (!child.ok) return;
+    const childItem = (child.data as { item: any }).item;
+    expect(childItem.parent).toMatchObject({ id: 'PROJ-9', identifier: 'PROJ-9', title: 'Epic title' });
   });
 
   test('returns malformed-answer and outbound failures as tracker errors', async () => {

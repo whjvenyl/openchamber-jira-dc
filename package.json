@@ -78,7 +78,23 @@
           "description": "Link a Jira issue by key or search"
         }
       ],
-      "instructions": true
+      "instructions": true,
+      "actions": [
+        {
+          "id": "link-jira-issue",
+          "label": "Link Jira issue",
+          "icon": "link",
+          "where": "selection",
+          "mode": "background"
+        },
+        {
+          "id": "link-jira-issues-in-message",
+          "label": "Link Jira issues in message",
+          "icon": "link",
+          "where": "message",
+          "mode": "background"
+        }
+      ]
     }
   },
   "devDependencies": {

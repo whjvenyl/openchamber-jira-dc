@@ -81,4 +81,18 @@ describe('Jira wiki markup conversion', () => {
     expect(back).toContain('| A | B |');
     expect(back).toContain('| 1 | 2 |');
   });
+
+  test('resolves attachments and relative links against Jira', () => {
+    const attachments = new Map([
+      ['log.png', 'https://jira.example.com/secure/attachment/1/log.png'],
+      ['notes.pdf', 'https://jira.example.com/secure/attachment/2/notes.pdf'],
+    ]);
+    const markdown = wikiToMarkdown('h2. Doc\n!log.png|thumbnail!\nSee [^notes.pdf] and [browse|/browse/PROJ-1].', {
+      baseUrl: 'https://jira.example.com',
+      attachments,
+    });
+    expect(markdown).toContain('[log.png](https://jira.example.com/secure/attachment/1/log.png)');
+    expect(markdown).toContain('[notes.pdf](https://jira.example.com/secure/attachment/2/notes.pdf)');
+    expect(markdown).toContain('[browse](https://jira.example.com/browse/PROJ-1)');
+  });
 });

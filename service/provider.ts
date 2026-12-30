@@ -48,6 +48,7 @@ import {
 import {
   type JiraListFilters,
   buildJql,
+  escapeJqlString,
   isRecord,
   mapPriorityName,
   mapStatusCategory,
@@ -67,7 +68,7 @@ import {
   parseSiteFieldIds,
   rowFieldsFor,
 } from './fields.ts';
-import { markdownToWiki, wikiToMarkdown } from './wiki.ts';
+import { markdownToWiki, wikiToMarkdown, type WikiToMarkdownOptions } from './wiki.ts';
 import {
   boardContainerOf,
   boardIdOf,
@@ -78,7 +79,7 @@ import {
   sprintIdOf,
 } from './agile.ts';
 
-const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype';
+const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype,attachment';
 const LIST_FIELDS = 'summary,status,priority,labels,assignee,project,updated';
 const PAGE_SIZE = 50;
 const COMMENT_MAX = 100;
@@ -137,6 +138,36 @@ const containerOf = (project: JiraProject | null | undefined): TrackerProviderCo
   return { id, key, name: truncate(name, 256), kind: 'project' };
 };
 
+const epicLinkOf = (value: unknown): string | null => {
+  const direct = textOf(value);
+  if (direct) return normalizeIssueKey(direct);
+  if (isRecord(value)) {
+    const key = textOf(value.key);
+    if (key) return normalizeIssueKey(key);
+  }
+  return null;
+};
+
+const isEpicIssue = (fields: Record<string, unknown>, ids: SiteFieldIds): boolean => {
+  const type = isRecord(fields.issuetype) ? textOf(fields.issuetype.name)?.trim().toLowerCase() : null;
+  if (type === 'epic' || type === 'epik') return true;
+  return ids.epicName !== null && textOf(fields[ids.epicName]) !== null;
+};
+
+const attachmentsOf = (instance: string, value: unknown): Map<string, string> => {
+  const map = new Map<string, string>();
+  if (!Array.isArray(value)) return map;
+  for (const raw of value) {
+    if (!isRecord(raw)) continue;
+    const filename = textOf(raw.filename)?.trim();
+    const content = textOf(raw.content);
+    if (!filename || !content) continue;
+    const url = absoluteJiraUrl(instance, content);
+    if (url) map.set(filename, url);
+  }
+  return map;
+};
+
 const labelsOf = (labels: unknown): NonNullable<TrackerProviderItemSummary['labels']> => {
   if (!Array.isArray(labels)) return [];
   const seen = new Set<string>();
@@ -183,12 +214,16 @@ const summaryOf = (
   return summary;
 };
 
-const commentOf = (instance: string, comment: JiraComment): TrackerProviderComment | null => {
+const commentOf = (
+  instance: string,
+  comment: JiraComment,
+  wikiOptions: WikiToMarkdownOptions = {},
+): TrackerProviderComment | null => {
   if (!isRecord(comment)) return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
   if (!id) return null;
   const rawBody = textOf(comment.body) ?? '';
-  const body = wikiToMarkdown(rawBody);
+  const body = wikiToMarkdown(rawBody, wikiOptions);
   return {
     id: truncate(id, 1_024),
     body: truncate(body, 65_536),
@@ -442,8 +477,13 @@ const createHandlers = (client: JiraClient): Handlers => {
 
   const loadItem = async (call: Call, key: string, withComments: boolean): Promise<TrackerProviderItem | null> => {
     const ids = await siteFields(call);
-    const extra = rowFieldsFor(ids);
-    const requestedFields = extra.length > 0 ? `${ISSUE_FIELDS},${extra.join(',')}` : ISSUE_FIELDS;
+    const extra = [
+      ...rowFieldsFor(ids),
+      ...(ids.epicLink ? [ids.epicLink] : []),
+      ...(ids.epicName ? [ids.epicName] : []),
+    ];
+    const uniqueExtra = [...new Set(extra)];
+    const requestedFields = uniqueExtra.length > 0 ? `${ISSUE_FIELDS},${uniqueExtra.join(',')}` : ISSUE_FIELDS;
     const issue = await client.orNull(client.request<JiraIssue>(call, 'GET', `/rest/api/2/issue/${seg(key)}`, {
       query: { fields: requestedFields },
     }));
@@ -451,28 +491,74 @@ const createHandlers = (client: JiraClient): Handlers => {
     const summary = summaryOf(call.instance, issue, true, ids);
     if (!summary) return null;
     const fields = isRecord(issue.fields) ? issue.fields : {};
+    const attachments = attachmentsOf(call.instance, fields.attachment);
+    const wikiOptions: WikiToMarkdownOptions = { baseUrl: call.instance, attachments };
     const description = textOf(fields.description);
     const item: TrackerProviderItem = {
       ...summary,
-      description: description === null ? null : truncate(wikiToMarkdown(description), 65_536),
+      description: description === null ? null : truncate(wikiToMarkdown(description, wikiOptions), 65_536),
     };
+
+    if (!item.parent && ids.epicLink) {
+      const epicKey = epicLinkOf(fields[ids.epicLink]);
+      if (epicKey && epicKey !== key) {
+        const epic = await client.orNull(client.request<JiraIssue>(call, 'GET', `/rest/api/2/issue/${seg(epicKey)}`, {
+          query: { fields: requestedFields },
+        }));
+        if (epic && isRecord(epic)) {
+          const parent = summaryOf(call.instance, epic, false, ids);
+          if (parent) item.parent = parent;
+        }
+      }
+    }
 
     const children: TrackerProviderItemSummary[] = [];
     const seen = new Set<string>();
-    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) as JiraIssue[] : []) {
-      const mapped = summaryOf(call.instance, child, false, ids);
-      if (!mapped || seen.has(mapped.id)) continue;
+    const addChild = (candidate: JiraIssue) => {
+      const mapped = summaryOf(call.instance, candidate, false, ids);
+      if (!mapped || seen.has(mapped.id) || mapped.id === summary.id) return;
       seen.add(mapped.id);
       children.push(mapped);
+    };
+    for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) as JiraIssue[] : []) {
+      addChild(child);
     }
+
+    let moreChildren = false;
+    if (isEpicIssue(fields, ids)) {
+      const conditions: string[] = [];
+      if (ids.epicLink) {
+        const numeric = /^customfield_(\d+)$/.exec(ids.epicLink)?.[1];
+        if (numeric) conditions.push(`cf[${numeric}] = "${escapeJqlString(key)}"`);
+      }
+      conditions.push(`parent = "${escapeJqlString(key)}"`);
+      try {
+        const answer = await client.request<unknown>(call, 'GET', '/rest/api/2/search', {
+          query: {
+            jql: `(${conditions.join(' OR ')}) ORDER BY updated DESC`,
+            startAt: '0',
+            maxResults: '100',
+            fields: uniqueExtra.length > 0 ? `${LIST_FIELDS},${uniqueExtra.join(',')}` : LIST_FIELDS,
+          },
+        });
+        const found = issueListOf(answer);
+        for (const child of found) addChild(child);
+        const total = isRecord(answer) && typeof answer.total === 'number' && Number.isFinite(answer.total) ? answer.total : found.length;
+        if (found.length >= 100 || total > found.length) moreChildren = true;
+      } catch {
+        // Subtasks and parent still stand when the epic children query fails.
+      }
+    }
+
     const shown = children.slice(0, 100);
     if (shown.length > 0) item.children = shown;
-    if (children.length > shown.length) item.childrenMore = true;
+    const truncated = moreChildren || children.length > shown.length;
+    if (truncated) item.childrenMore = true;
     if (shown.length > 0) {
       item.progress = {
         total: shown.length,
         done: shown.filter((child) => child.state?.category === 'done').length,
-        more: children.length > shown.length,
+        more: truncated,
       };
     }
 
@@ -483,7 +569,7 @@ const createHandlers = (client: JiraClient): Handlers => {
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
       const comments = rawComments
         .filter(isRecord)
-        .map((comment) => commentOf(call.instance, comment as JiraComment))
+        .map((comment) => commentOf(call.instance, comment as JiraComment, wikiOptions))
         .filter((comment): comment is TrackerProviderComment => comment !== null)
         .reverse();
       if (comments.length > 0) item.comments = comments;

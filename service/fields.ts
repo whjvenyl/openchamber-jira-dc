@@ -12,9 +12,10 @@ export type SiteFieldIds = {
   sprint: string | null;
   storyPoints: string | null;
   epicLink: string | null;
+  epicName: string | null;
 };
 
-export const EMPTY_SITE_FIELDS: SiteFieldIds = { sprint: null, storyPoints: null, epicLink: null };
+export const EMPTY_SITE_FIELDS: SiteFieldIds = { sprint: null, storyPoints: null, epicLink: null, epicName: null };
 
 type FieldDef = {
   id: string;
@@ -65,7 +66,9 @@ export const parseSiteFieldIds = (payload: unknown): SiteFieldIds => {
     ?? byExactName(fields, ['Story Points', 'Story points', 'Story-Points', 'Story Point Estimate'], true);
   const epicLink = bySchema(fields, 'com.pyxis.greenhopper.jira:gh-epic-link')
     ?? byExactName(fields, ['Epic Link']);
-  return { sprint, storyPoints, epicLink };
+  const epicName = bySchema(fields, 'com.pyxis.greenhopper.jira:gh-epic-label')
+    ?? byExactName(fields, ['Epic Name']);
+  return { sprint, storyPoints, epicLink, epicName };
 };
 
 export const rowFieldsFor = (ids: SiteFieldIds): string[] => [

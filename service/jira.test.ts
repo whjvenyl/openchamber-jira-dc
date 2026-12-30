@@ -51,7 +51,7 @@ describe('Jira Data Center helpers', () => {
     expect(built.jql).toContain('statusCategory != Done');
     expect(built.jql).toContain('assignee = currentUser()');
     expect(built.jql).toContain('priority in ("High", "Major")');
-    expect(built.jql).toContain('summary ~ "fix \\"login\\""');
+    expect(built.jql).toContain('text ~ "fix \\"login\\""');
     expect(built.jql).toContain('ORDER BY updated DESC');
 
     expect(buildJql({ state: 'todo', people: 'created', priority: 'none', containerId: null }, []).jql)

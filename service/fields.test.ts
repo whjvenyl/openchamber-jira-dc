@@ -9,7 +9,7 @@ describe('Jira custom fields', () => {
       { id: 'customfield_10002', name: 'Story Points', schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:float', type: 'number' } },
       { id: 'customfield_10006', name: 'Epic Link', schema: { custom: 'com.pyxis.greenhopper.jira:gh-epic-link', type: 'any' } },
     ]);
-    expect(ids).toEqual({ sprint: 'customfield_10005', storyPoints: 'customfield_10002', epicLink: 'customfield_10006' });
+    expect(ids).toEqual({ sprint: 'customfield_10005', storyPoints: 'customfield_10002', epicLink: 'customfield_10006', epicName: null });
     expect(rowFieldsFor(ids)).toEqual(['duedate', 'components', 'fixVersions', 'customfield_10005', 'customfield_10002']);
 
     const localized = parseSiteFieldIds([
@@ -17,11 +17,11 @@ describe('Jira custom fields', () => {
       { id: 'customfield_20002', name: 'Story point estimate', schema: { custom: 'com.pyxis.greenhopper.jira:jsw-story-points', type: 'number' } },
       { id: 'customfield_20003', name: 'Epic-Link', schema: { custom: 'com.pyxis.greenhopper.jira:gh-epic-link', type: 'any' } },
     ]);
-    expect(localized).toEqual({ sprint: 'customfield_20001', storyPoints: 'customfield_20002', epicLink: 'customfield_20003' });
+    expect(localized).toEqual({ sprint: 'customfield_20001', storyPoints: 'customfield_20002', epicLink: 'customfield_20003', epicName: null });
   });
 
   test('maps present fields to stable rows and leaves missing values out', () => {
-    const ids = { sprint: 'customfield_10005', storyPoints: 'customfield_10002', epicLink: 'customfield_10006' };
+    const ids = { sprint: 'customfield_10005', storyPoints: 'customfield_10002', epicLink: 'customfield_10006', epicName: 'customfield_10007' };
     expect(itemRowsOf({
       summary: 'ignored',
       customfield_10005: ['Sprint 4', 'Sprint 5'],

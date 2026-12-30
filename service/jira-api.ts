@@ -43,6 +43,8 @@ export type JiraIssue = {
     assignee?: JiraPerson | null;
     reporter?: JiraPerson | null;
     project?: JiraProject | null;
+    issuetype?: { id?: unknown; name?: unknown } | null;
+    attachment?: unknown;
     updated?: unknown;
     created?: unknown;
     parent?: JiraIssue | null;

@@ -219,8 +219,8 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
   if (query !== '') {
     const escaped = escapeJqlString(query);
     conditions.push(isIssueKey(query)
-      ? `(key = "${escaped}" OR summary ~ "${escaped}")`
-      : `(summary ~ "${escaped}" OR description ~ "${escaped}")`);
+      ? `(key = "${escaped}" OR text ~ "${escaped}")`
+      : `(text ~ "${escaped}" OR key = "${escaped}")`);
   }
   return {
     jql: `${conditions.length > 0 ? conditions.join(' AND ') : ''}${conditions.length > 0 ? ' ' : ''}ORDER BY updated DESC`,

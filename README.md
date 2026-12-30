@@ -51,7 +51,12 @@ Multiple account/server pairs can be connected and switched.
   and `states.list` reads the scope's project statuses; `items.liveSummaries`
   refreshes linked issue states.
 - **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
-  links.
+  links. Search matches Jira text (summary, description, comments) and issue
+  keys.
+- **Epic Link**: company-managed Epic Link issues resolve to their parent epic
+  and an epic lists its Epic Link children alongside subtasks, with progress.
+- **Attachments**: wiki attachment and image references become clickable
+  absolute Jira links instead of broken relative paths.
 - **Saved filter scopes**: the account's favourite Jira filters appear as a
   scope; the filter is applied in JQL and evaluated by Jira.
 - **Custom field rows**: sprint, story points, due date, components and fix
@@ -63,10 +68,12 @@ Multiple account/server pairs can be connected and switched.
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
 - **Native extension surfaces**: the `/jira` command links an issue by key or
-  search through `host.tracker`, and agent instructions describe the Jira
-  surfaces and Data Center limits. The extension does not add a duplicate rail
-  panel: the issues board, composer picker, chips and issue detail already
-  cover listing, filtering, detail, state changes and comments.
+  search through `host.tracker`; the **Link Jira issue** selection action and
+  **Link Jira issues in message** message action attach keys found in chat; and
+  agent instructions describe the Jira surfaces and Data Center limits. The
+  extension does not add a duplicate rail panel: the issues board, composer
+  picker, chips and issue detail already cover listing, filtering, detail,
+  state changes and comments.
 
 ## Development
 

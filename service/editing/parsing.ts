@@ -10,7 +10,9 @@ export const instanceFromIssueUrl = (issueUrl: unknown): string | null => {
   } catch {
     return null;
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  // Editing requests carry the personal access token, so only TLS origins are
+  // accepted. Plain HTTP would expose the token on the network.
+  if (url.protocol !== 'https:') return null;
   if (url.username || url.password) return null;
   const lower = url.pathname.toLowerCase();
   const marker = '/browse/';

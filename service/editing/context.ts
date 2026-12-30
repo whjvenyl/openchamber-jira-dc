@@ -1,6 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { jiraFieldNames, parseSiteFieldIds, type SiteFieldIds } from '../jira/fields.ts';
 import { isRecord, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
 import type { EditProject } from '../../src/shared/edit-contract.ts';
+import { rememberCapped } from './cache.ts';
 import { FIELD_CACHE_TTL_MS, PROJECT_CACHE_TTL_MS, TOKEN_SETTING } from './constants.ts';
 import { instanceFromIssueUrl, parseFailure, parseJson } from './parsing.ts';
 import { defaultBinaryRequester, defaultRequester } from './transport.ts';
@@ -10,11 +13,14 @@ export type JiraEditingOptions = {
   readSettings: () => Promise<Record<string, string>>;
   request?: JiraJsonRequester;
   binaryRequest?: JiraBinaryRequester;
+  /** Overall route deadline override; defaults to 18 seconds, under the host's 20 second limit. */
+  timeoutMs?: number;
 };
 
 export type EditingContext = {
   readonly request: JiraJsonRequester;
   readonly binaryRequest: JiraBinaryRequester;
+  readonly runWithDeadline: <T>(timeoutMs: number, work: () => Promise<T>) => Promise<T>;
   readToken: () => Promise<string>;
   loadFieldCatalog: (server: string, token: string) => Promise<{ ids: SiteFieldIds; names: Map<string, string> }>;
   api: (
@@ -28,9 +34,47 @@ export type EditingContext = {
   loadProjects: (server: string, token: string) => Promise<EditProject[]>;
 };
 
-export const createEditingContext = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }: JiraEditingOptions): EditingContext => {
+export const createEditingContext = ({
+  readSettings,
+  request: requestImpl = defaultRequester,
+  binaryRequest: binaryImpl = defaultBinaryRequester,
+}: JiraEditingOptions): EditingContext => {
+  const deadlines = new AsyncLocalStorage<number>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
   const projectCache = new Map<string, { projects: EditProject[]; expiresAt: number }>();
+
+  const remainingTimeout = (): number | undefined => {
+    const deadline = deadlines.getStore();
+    if (deadline === undefined) return undefined;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new EditingError('Jira did not answer in time.', 504, 'JIRA_TIMEOUT');
+    }
+    return remaining;
+  };
+
+  const request: JiraJsonRequester = async (method, url, headers, body) => {
+    const remaining = remainingTimeout();
+    return requestImpl(
+      method,
+      url,
+      headers,
+      body,
+      remaining === undefined ? undefined : { timeoutMs: remaining },
+    );
+  };
+
+  const binaryRequest: JiraBinaryRequester = async (url, headers) => {
+    const remaining = remainingTimeout();
+    return binaryImpl(
+      url,
+      headers,
+      remaining === undefined ? undefined : { timeoutMs: remaining },
+    );
+  };
+
+  const runWithDeadline = <T>(timeoutMs: number, work: () => Promise<T>): Promise<T> =>
+    deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
 
   const readToken = async (): Promise<string> => {
     let settings: Record<string, string> = {};
@@ -65,7 +109,7 @@ export const createEditingContext = ({ readSettings, request = defaultRequester,
           names: jiraFieldNames(payload),
           expiresAt: Date.now() + FIELD_CACHE_TTL_MS,
         };
-        fieldCache.set(server, entry);
+        rememberCapped(fieldCache, server, entry);
         return { ids: entry.ids, names: entry.names };
       }
     } catch {
@@ -141,9 +185,18 @@ export const createEditingContext = ({ readSettings, request = defaultRequester,
       if (list.length >= 500) break;
     }
     list.sort((left, right) => left.key.localeCompare(right.key));
-    projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(projectCache, server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return list;
   };
 
-  return { request, binaryRequest, readToken, loadFieldCatalog, api, parseTarget, loadProjects };
+  return {
+    request,
+    binaryRequest,
+    runWithDeadline,
+    readToken,
+    loadFieldCatalog,
+    api,
+    parseTarget,
+    loadProjects,
+  };
 };

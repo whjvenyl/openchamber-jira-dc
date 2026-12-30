@@ -4,6 +4,7 @@ import {
   type EditContainer,
   type EditContainersData,
 } from '../../src/shared/edit-contract.ts';
+import { rememberCapped } from './cache.ts';
 import { PROJECT_CACHE_TTL_MS } from './constants.ts';
 import type { EditingContext } from './context.ts';
 import { instanceFromIssueUrl } from './parsing.ts';
@@ -110,7 +111,7 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
     const agile = result.filter((container) => container.kind !== 'project');
     const projectsOnly = result.filter((container) => container.kind === 'project').slice(0, 400);
     const containers = [...agile, ...projectsOnly];
-    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(containerCache, server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { containers };
   };
 

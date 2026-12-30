@@ -4,6 +4,7 @@ import {
   TrackerOutboundError,
   isTrackerProviderWriteMethod,
   readTrackerProviderRequest,
+  trackerProviderTimeoutMs,
   type SourceControlJsonObject,
   type TrackerOutbound,
   type TrackerProviderError,
@@ -18,6 +19,7 @@ import {
   createJiraClient,
 } from '../jira/api.ts';
 import { truncate } from '../jira/rules.ts';
+import { OperationTimeoutError, withTimeout } from '../timeout.ts';
 import { fetchAvatarBytes, type AvatarFetcher } from '../jira/avatar.ts';
 import { createAuthHandlers } from './auth.ts';
 import { createProviderContext } from './context.ts';
@@ -62,6 +64,8 @@ export const createJiraTrackerProvider = (options: {
   outbound: TrackerOutbound;
   avatarFetch?: AvatarFetcher;
   readSettings?: () => Promise<Record<string, string>>;
+  /** Overall method deadline override in milliseconds; defaults below the host limit. */
+  timeoutMs?: number;
 }): JiraTrackerProvider => {
   const client = createJiraClient(options.outbound);
   const ctx = createProviderContext(client, options.avatarFetch ?? fetchAvatarBytes, options.readSettings);
@@ -71,19 +75,22 @@ export const createJiraTrackerProvider = (options: {
     ...createWorkspaceHandlers(ctx),
   } as Handlers & ProviderHandlerMap;
   const healthNotes = new Map<string, string>();
+  const SAFETY_MARGIN_MS = 2_000;
 
   const answer = async (request: TrackerProviderRequest): Promise<TrackerProviderResult> => {
+    const method = request.method as TrackerProviderMethod;
+    const timeoutMs = options.timeoutMs ?? Math.max(1_000, trackerProviderTimeoutMs(method) - SAFETY_MARGIN_MS);
     const call: Call = {
       instance: request.session.instance ?? '',
       handle: request.session.handle,
       account: request.session.account ?? null,
+      deadline: Date.now() + timeoutMs,
     };
-    const method = request.method as TrackerProviderMethod;
     const accountId = call.account?.id ?? null;
     const healthKey = accountId === null ? null : `${call.instance}\0${accountId}`;
     try {
       const handler = handlers[method] as (value: Call, input: unknown) => Promise<SourceControlJsonObject>;
-      const data = await handler(call, request.input);
+      const data = await withTimeout(handler(call, request.input), timeoutMs, 'Jira did not answer in time.');
       if (healthKey === null || !HEALTH_METHODS.has(method)) return { ok: true, data };
       const note = healthNotes.get(healthKey);
       if (isTrackerProviderWriteMethod(method)) {
@@ -94,6 +101,12 @@ export const createJiraTrackerProvider = (options: {
       if (note === undefined) return { ok: true, data };
       return { ok: true, data, health: { state: 'needs-attention', reason: note } };
     } catch (error) {
+      if (error instanceof OperationTimeoutError) {
+        return {
+          ok: false,
+          error: { message: 'Jira did not answer in time.', status: 504, code: 'JIRA_TIMEOUT' },
+        };
+      }
       const failure = error instanceof Error ? error : new Error(String(error));
       const status = failure instanceof CallError
         ? failure.status

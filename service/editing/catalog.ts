@@ -7,6 +7,7 @@ import {
   type EditPerson,
   type EditUser,
 } from '../../src/shared/edit-contract.ts';
+import { rememberCapped } from './cache.ts';
 import { PROJECT_CACHE_TTL_MS } from './constants.ts';
 import type { EditingContext } from './context.ts';
 import { instanceFromIssueUrl } from './parsing.ts';
@@ -97,11 +98,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
       if (list.length >= limit) break;
     }
     list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
-    if (peopleCache.size >= 120) {
-      const oldest = peopleCache.keys().next().value;
-      if (oldest !== undefined) peopleCache.delete(oldest);
-    }
-    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + (query === '' ? PROJECT_CACHE_TTL_MS : 60_000) });
+    rememberCapped(peopleCache, cacheKey, { people: list, expiresAt: Date.now() + (query === '' ? PROJECT_CACHE_TTL_MS : 60_000) });
     return { people: list };
   };
 
@@ -186,11 +183,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
       if (list.length >= 200) break;
     }
     list.sort((left, right) => left.localeCompare(right));
-    if (labelCache.size >= 120) {
-      const oldest = labelCache.keys().next().value;
-      if (oldest !== undefined) labelCache.delete(oldest);
-    }
-    labelCache.set(cacheKey, { labels: list, expiresAt: Date.now() + (query === '' ? PROJECT_CACHE_TTL_MS : 60_000) });
+    rememberCapped(labelCache, cacheKey, { labels: list, expiresAt: Date.now() + (query === '' ? PROJECT_CACHE_TTL_MS : 60_000) });
     return { labels: list };
   };
 
@@ -207,7 +200,7 @@ export const createCatalogHandlers = (ctx: EditingContext): Record<string, EditH
     if (username === '') throw new EditingError('Jira answered a user without a username.', 502, 'JIRA_MALFORMED');
     const name = (textOf(payload.displayName)?.trim() ?? textOf(payload.emailAddress)?.trim() ?? username) || username;
     const user: EditUser = { username: truncate(username, 128), name: truncate(name, 256) };
-    meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(meCache, server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { user };
   };
 

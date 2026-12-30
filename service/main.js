@@ -290,6 +290,9 @@ var TRACKER_PROVIDER_METHODS = [
   "comments.create"
 ];
 var TRACKER_PROVIDER_WRITE_METHODS = ["items.updateState", "comments.create"];
+var TRACKER_PROVIDER_AUTH_TIMEOUT_MS = 15000;
+var TRACKER_PROVIDER_READ_TIMEOUT_MS = 20000;
+var TRACKER_PROVIDER_WRITE_TIMEOUT_MS = 30000;
 var TRACKER_PROVIDER_RESPONSE_MAX = 2000000;
 var TRACKER_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
@@ -298,6 +301,13 @@ var TRACKER_PROVIDER_CONTAINERS_MAX = 500;
 var TRACKER_OUTBOUND_PATH = "/tracker/outbound";
 var TRACKER_OUTBOUND_TIMEOUT_MS = 20000;
 var isTrackerProviderWriteMethod = (method) => TRACKER_PROVIDER_WRITE_METHODS.some((write) => write === method);
+var trackerProviderTimeoutMs = (method) => {
+  if (method === "auth.probe" || method === "auth.verify" || method === "auth.status")
+    return TRACKER_PROVIDER_AUTH_TIMEOUT_MS;
+  if (isTrackerProviderWriteMethod(method))
+    return TRACKER_PROVIDER_WRITE_TIMEOUT_MS;
+  return TRACKER_PROVIDER_READ_TIMEOUT_MS;
+};
 var isTrackerProviderMethod = (value) => TRACKER_PROVIDER_METHODS.some((method) => method === value);
 var readTrackerProviderRequest = (body) => {
   let wire;
@@ -809,11 +819,25 @@ var sleep = (ms) => new Promise((resolve) => {
 });
 var RETRY_MAX_ATTEMPTS = 3;
 var RETRY_BUDGET_MS = 1e4;
+var RETRY_MIN_BUDGET_MS = 500;
+var timeoutFailure = () => new CallError("Jira did not answer in time.", 504, { code: "JIRA_TIMEOUT" });
 var createJiraClient = (outbound) => {
-  const raw = (call, request) => outbound.request(call.handle, request);
+  const ensureTime = (call) => {
+    if (call.deadline !== undefined && call.deadline <= Date.now())
+      throw timeoutFailure();
+  };
+  const raw = async (call, request) => {
+    ensureTime(call);
+    return outbound.request(call.handle, request);
+  };
   const request = async (call, method, path, options = {}) => {
     const deadline = Date.now() + RETRY_BUDGET_MS;
+    let lastFailure = null;
     for (let attempt = 1;; attempt += 1) {
+      ensureTime(call);
+      const budgetEnd = Math.min(deadline, call.deadline ?? Number.POSITIVE_INFINITY);
+      if (lastFailure && Date.now() + RETRY_MIN_BUDGET_MS > budgetEnd)
+        throw lastFailure;
       const response = await raw(call, {
         method,
         path,
@@ -828,8 +852,9 @@ var createJiraClient = (outbound) => {
         if (method !== "GET" || response.status !== 429 && response.status !== 503 || attempt >= RETRY_MAX_ATTEMPTS) {
           throw failure;
         }
-        if (wait === null || Date.now() + wait > deadline)
+        if (wait === null || Date.now() + wait + RETRY_MIN_BUDGET_MS > budgetEnd)
           throw failure;
+        lastFailure = failure;
         await sleep(wait);
         continue;
       }
@@ -858,6 +883,26 @@ var createJiraClient = (outbound) => {
 };
 var jiraTextOf = textOf;
 
+// service/timeout.ts
+class OperationTimeoutError extends Error {
+  constructor(message = "The operation did not answer in time.") {
+    super(message);
+    this.name = "OperationTimeoutError";
+  }
+}
+var withTimeout = async (promise, timeoutMs, message) => {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new OperationTimeoutError(message)), Math.max(1, timeoutMs));
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined)
+      clearTimeout(timer);
+  }
+};
+
 // service/http.ts
 import fs from "node:fs";
 import http from "node:http";
@@ -869,6 +914,7 @@ var CA_PATHS = [
   "/etc/ssl/ca-bundle.pem",
   "/etc/ssl/cert.pem"
 ];
+var MAX_URL_LENGTH = 8192;
 var cachedCa = null;
 var systemCa = () => {
   if (cachedCa)
@@ -927,71 +973,122 @@ class HttpTransportError extends Error {
     this.code = code;
   }
 }
+var defaultRequester = (url, options, callback) => url.protocol === "https:" ? https.request(url, options, callback) : http.request(url, options, callback);
 var requestHttp = async (rawUrl, options = {}) => {
+  if (typeof rawUrl === "string" && rawUrl.length > MAX_URL_LENGTH) {
+    throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
+  }
   let url;
   try {
     url = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
   } catch {
     throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
   }
+  if (url.href.length > MAX_URL_LENGTH || url.username || url.password) {
+    throw new HttpTransportError("The Jira URL is invalid.", "BAD_URL");
+  }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new HttpTransportError("Jira requests must use http or https.", "BAD_URL");
   }
-  const timeoutMs = options.timeoutMs ?? 15000;
+  url.hash = "";
+  const timeoutMs = Math.max(1, options.timeoutMs ?? 15000);
   const maxBytes = options.maxBytes ?? 8000000;
+  const settings = {
+    method: options.method ?? "GET",
+    headers: options.headers ?? {},
+    timeout: timeoutMs,
+    ...url.protocol === "https:" ? { ca: systemCa() } : {}
+  };
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timer;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const fail = (error) => {
       if (settled)
         return;
       settled = true;
+      clear();
       reject(error);
     };
-    const client = url.protocol === "https:" ? https : http;
-    const request = client.request(url, {
-      method: options.method ?? "GET",
-      headers: options.headers ?? {},
-      timeout: timeoutMs,
-      ...url.protocol === "https:" ? { ca: systemCa() } : {}
-    }, (response) => {
-      const status = response.statusCode ?? 0;
-      const headers = response.headers;
-      const declared = Number(headers["content-length"] ?? "0");
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        response.destroy();
-        fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+    const succeed = (value) => {
+      if (settled)
         return;
-      }
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > maxBytes) {
-          response.destroy();
-          fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+      settled = true;
+      clear();
+      resolve(value);
+    };
+    let request;
+    try {
+      const requester = options.request ?? defaultRequester;
+      request = requester(url, settings, (response) => {
+        if (settled) {
+          response.resume();
           return;
         }
-        chunks.push(chunk);
-      });
-      response.on("end", () => {
-        if (settled)
+        const status = response.statusCode ?? 0;
+        const headers = response.headers;
+        const declared = Number(headers["content-length"] ?? "0");
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+          response.destroy();
           return;
-        settled = true;
-        resolve({ status, headers, body: Buffer.concat(chunks) });
+        }
+        const chunks = [];
+        let size = 0;
+        response.on("data", (chunk) => {
+          if (settled)
+            return;
+          size += chunk.length;
+          if (size > maxBytes) {
+            fail(new HttpTransportError("The Jira answer is too large.", "TOO_LARGE"));
+            response.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("end", () => {
+          if (!settled)
+            succeed({ status, headers, body: Buffer.concat(chunks) });
+        });
+        response.on("error", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
+        response.on("aborted", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
+        response.on("close", () => {
+          if (!settled && response.complete === false) {
+            fail(new HttpTransportError("Jira closed the connection.", "CLOSED"));
+          }
+        });
       });
-      response.on("error", () => fail(new HttpTransportError("Jira closed the connection.", "CLOSED")));
-    });
-    request.on("timeout", () => {
-      request.destroy();
-      fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
-    });
-    request.on("error", (error) => {
-      const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
-      fail(new HttpTransportError(`Jira could not be reached${detail}.`, "UNREACHABLE"));
-    });
-    if (options.body !== undefined)
-      request.write(options.body);
-    request.end();
+    } catch {
+      fail(new HttpTransportError("Jira could not be reached.", "UNREACHABLE"));
+      return;
+    }
+    if (!settled) {
+      request.on("timeout", () => {
+        fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
+        request.destroy();
+      });
+      request.on("error", (error) => {
+        const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+        fail(new HttpTransportError(`Jira could not be reached${detail}.`, "UNREACHABLE"));
+      });
+      timer = setTimeout(() => {
+        fail(new HttpTransportError("Jira did not answer in time.", "TIMEOUT"));
+        request.destroy();
+      }, timeoutMs);
+      try {
+        if (options.body !== undefined)
+          request.write(options.body);
+        request.end();
+      } catch {
+        fail(new HttpTransportError("Jira could not be reached.", "UNREACHABLE"));
+        request.destroy();
+      }
+    }
   });
 };
 
@@ -2896,18 +2993,21 @@ var createJiraTrackerProvider = (options) => {
     ...createWorkspaceHandlers(ctx)
   };
   const healthNotes = new Map;
+  const SAFETY_MARGIN_MS = 2000;
   const answer = async (request) => {
+    const method = request.method;
+    const timeoutMs = options.timeoutMs ?? Math.max(1000, trackerProviderTimeoutMs(method) - SAFETY_MARGIN_MS);
     const call = {
       instance: request.session.instance ?? "",
       handle: request.session.handle,
-      account: request.session.account ?? null
+      account: request.session.account ?? null,
+      deadline: Date.now() + timeoutMs
     };
-    const method = request.method;
     const accountId = call.account?.id ?? null;
     const healthKey = accountId === null ? null : `${call.instance}\x00${accountId}`;
     try {
       const handler = handlers[method];
-      const data = await handler(call, request.input);
+      const data = await withTimeout(handler(call, request.input), timeoutMs, "Jira did not answer in time.");
       if (healthKey === null || !HEALTH_METHODS.has(method))
         return { ok: true, data };
       const note = healthNotes.get(healthKey);
@@ -2921,6 +3021,12 @@ var createJiraTrackerProvider = (options) => {
         return { ok: true, data };
       return { ok: true, data, health: { state: "needs-attention", reason: note } };
     } catch (error) {
+      if (error instanceof OperationTimeoutError) {
+        return {
+          ok: false,
+          error: { message: "Jira did not answer in time.", status: 504, code: "JIRA_TIMEOUT" }
+        };
+      }
       const failure = error instanceof Error ? error : new Error(String(error));
       const status = failure instanceof CallError ? failure.status : failure instanceof TrackerOutboundError ? failure.status : 0;
       if (healthKey !== null && status === 403 && isTrackerProviderWriteMethod(method)) {
@@ -2959,8 +3065,16 @@ var EDIT_PATHS = new Set(Object.values(EDIT_ROUTES));
 
 // service/server.ts
 var MAX_BODY = 512 * 1024;
+var BODY_TIMEOUT_MS = 1e4;
+var EDIT_ROUTE_TIMEOUT_MS = 19000;
+var TRACKER_ROUTE_TIMEOUT_MS = 29000;
 var MAX_ERROR = 400;
+var HEADERS_TIMEOUT_MS = 1e4;
+var REQUEST_TIMEOUT_MS = 30000;
+var KEEP_ALIVE_TIMEOUT_MS = 5000;
 var answer = (response, status, body) => {
+  if (response.writableEnded || response.destroyed)
+    return;
   const text = JSON.stringify(body);
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(text) });
   response.end(text);
@@ -2969,35 +3083,72 @@ var failure = (status, code, message) => ({
   ok: false,
   error: { message: message.slice(0, MAX_ERROR), status, code }
 });
-var readBody = (request) => new Promise((resolve, reject) => {
+var requestFailure = (error) => {
+  if (!(error instanceof Error) || !("status" in error))
+    return null;
+  const status = typeof error.status === "number" ? error.status : 0;
+  if (status === 413)
+    return { status, code: "PAYLOAD_TOO_LARGE", message: "The request is too large." };
+  if (status === 408)
+    return { status, code: "REQUEST_TIMEOUT", message: "The request did not arrive in time." };
+  if (status === 400)
+    return { status, code: "BAD_REQUEST", message: "The request was cancelled or invalid." };
+  return null;
+};
+var readBody = (request, timeoutMs) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
-  let stopped = false;
+  let settled = false;
+  let timer;
+  const finish = (work) => {
+    if (settled)
+      return;
+    settled = true;
+    if (timer !== undefined)
+      clearTimeout(timer);
+    work();
+  };
+  const fail = (error) => finish(() => reject(error));
+  timer = setTimeout(() => {
+    fail(Object.assign(new Error("The request did not arrive in time."), { status: 408 }));
+  }, Math.max(1, timeoutMs));
   request.on("data", (chunk) => {
-    if (stopped)
+    if (settled)
       return;
     size += chunk.length;
     if (size > MAX_BODY) {
-      stopped = true;
       chunks.length = 0;
-      reject(Object.assign(new Error("The request is too large."), { status: 413 }));
+      fail(Object.assign(new Error("The request is too large."), { status: 413 }));
       request.resume();
       return;
     }
     chunks.push(chunk);
   });
-  request.on("end", () => {
-    if (!stopped)
-      resolve(Buffer.concat(chunks).toString("utf8"));
-  });
-  request.on("error", (error) => {
-    if (!stopped)
-      reject(error);
+  request.on("end", () => finish(() => resolve(Buffer.concat(chunks).toString("utf8"))));
+  request.on("error", (error) => fail(error));
+  request.on("aborted", () => fail(Object.assign(new Error("The request was cancelled."), { status: 400 })));
+  request.on("close", () => {
+    if (!settled)
+      fail(Object.assign(new Error("The request was cancelled."), { status: 400 }));
   });
 });
-var createServiceServer = ({ token, tracker, editing }) => {
+var answerRequestFailure = (response, request, failureInfo) => {
+  if (failureInfo.status === 408)
+    response.setHeader("connection", "close");
+  answer(response, failureInfo.status, failure(failureInfo.status, failureInfo.code, failureInfo.message));
+  if (failureInfo.status === 408)
+    response.once("finish", () => request.destroy());
+};
+var createServiceServer = ({
+  token,
+  tracker,
+  editing,
+  bodyTimeoutMs = BODY_TIMEOUT_MS,
+  editingTimeoutMs = EDIT_ROUTE_TIMEOUT_MS,
+  trackerTimeoutMs = TRACKER_ROUTE_TIMEOUT_MS
+}) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     if (!authorized(request)) {
       answer(response, 401, failure(401, "UNAUTHORIZED", "The service token is missing."));
       return;
@@ -3008,36 +3159,52 @@ var createServiceServer = ({ token, tracker, editing }) => {
     }
     if (request.method === "POST" && request.url === TRACKER_PROVIDER_PATH) {
       try {
-        const result = await tracker(await readBody(request));
+        const body = await readBody(request, bodyTimeoutMs);
+        const result = await withTimeout(tracker(body), trackerTimeoutMs, "The Jira tracker handler did not answer in time.");
         if (!result) {
           answer(response, 400, failure(400, "BAD_REQUEST", "The request is not a tracker call this service understands."));
           return;
         }
         answer(response, 200, result);
       } catch (error) {
-        const status = error instanceof Error && "status" in error && error.status === 413 ? 413 : 500;
-        if (status === 413)
-          answer(response, 413, failure(413, "PAYLOAD_TOO_LARGE", "The tracker request is too large."));
-        else
-          answer(response, 500, failure(500, "TRACKER_FAILED", "The Jira Data Center tracker handler failed."));
+        const known = requestFailure(error);
+        if (known) {
+          answerRequestFailure(response, request, known);
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, failure(504, "TRACKER_TIMEOUT", "The Jira tracker handler did not answer in time."));
+          return;
+        }
+        answer(response, 500, failure(500, "TRACKER_FAILED", "The Jira Data Center tracker handler failed."));
       }
       return;
     }
     if (request.method === "POST" && editing && typeof request.url === "string" && EDIT_PATHS.has(request.url)) {
       try {
-        const reply = await editing(request.url, await readBody(request));
+        const body = await readBody(request, bodyTimeoutMs);
+        const reply = await withTimeout(editing(request.url, body), editingTimeoutMs, "The Jira edit handler did not answer in time.");
         answer(response, reply.status, reply.body);
       } catch (error) {
-        const status = error instanceof Error && "status" in error && error.status === 413 ? 413 : 500;
-        if (status === 413)
-          answer(response, 413, failure(413, "PAYLOAD_TOO_LARGE", "The edit request is too large."));
-        else
-          answer(response, 500, failure(500, "EDIT_FAILED", "The Jira edit handler failed."));
+        const known = requestFailure(error);
+        if (known) {
+          answerRequestFailure(response, request, known);
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, failure(504, "EDIT_TIMEOUT", "The Jira edit handler did not answer in time."));
+          return;
+        }
+        answer(response, 500, failure(500, "EDIT_FAILED", "The Jira edit handler failed."));
       }
       return;
     }
     answer(response, 404, { error: { code: "NOT_FOUND", message: "Unknown service route." } });
   });
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+  return server;
 };
 
 // service/instructions.ts
@@ -3061,9 +3228,24 @@ var TOKEN_SETTING = "editing-token";
 var FIELD_CACHE_TTL_MS = 5 * 60 * 1000;
 var PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
 var MAX_RESPONSE_BYTES = 8000000;
-var REQUEST_TIMEOUT_MS = 15000;
+var REQUEST_TIMEOUT_MS2 = 15000;
+var OPERATION_TIMEOUT_MS = 18000;
+var MAX_CACHE_ENTRIES = 120;
 var MAX_ATTACHMENT_BYTES = 4000000;
 var ATTACHMENT_META_TTL_MS = 60000;
+
+// service/editing/cache.ts
+var rememberCapped = (cache, key, value, maxEntries = MAX_CACHE_ENTRIES) => {
+  if (cache.has(key))
+    cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > Math.max(1, maxEntries)) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined)
+      break;
+    cache.delete(oldest);
+  }
+};
 
 // service/editing/types.ts
 class EditingError extends Error {
@@ -3126,7 +3308,7 @@ var createAttachmentHandlers = (ctx) => {
       if (list.length >= 100)
         break;
     }
-    attachmentCache.set(cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
+    rememberCapped(attachmentCache, cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
     return { identifier: key, attachments: list };
   };
   const attachment = async (input) => {
@@ -3181,7 +3363,7 @@ var instanceFromIssueUrl = (issueUrl) => {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:")
+  if (url.protocol !== "https:")
     return null;
   if (url.username || url.password)
     return null;
@@ -3368,12 +3550,7 @@ var createCatalogHandlers = (ctx) => {
         break;
     }
     list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
-    if (peopleCache.size >= 120) {
-      const oldest = peopleCache.keys().next().value;
-      if (oldest !== undefined)
-        peopleCache.delete(oldest);
-    }
-    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
+    rememberCapped(peopleCache, cacheKey, { people: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
     return { people: list };
   };
   const labels = async (input) => {
@@ -3448,12 +3625,7 @@ var createCatalogHandlers = (ctx) => {
         break;
     }
     list.sort((left, right) => left.localeCompare(right));
-    if (labelCache.size >= 120) {
-      const oldest = labelCache.keys().next().value;
-      if (oldest !== undefined)
-        labelCache.delete(oldest);
-    }
-    labelCache.set(cacheKey, { labels: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
+    rememberCapped(labelCache, cacheKey, { labels: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
     return { labels: list };
   };
   const me = async (input) => {
@@ -3473,7 +3645,7 @@ var createCatalogHandlers = (ctx) => {
       throw new EditingError("Jira answered a user without a username.", 502, "JIRA_MALFORMED");
     const name = (textOf(payload.displayName)?.trim() ?? textOf(payload.emailAddress)?.trim() ?? username) || username;
     const user = { username: truncate(username, 128), name: truncate(name, 256) };
-    meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(meCache, server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { user };
   };
   return {
@@ -3616,11 +3788,14 @@ var createContainerHandlers = (ctx) => {
     const agile = result.filter((container) => container.kind !== "project");
     const projectsOnly = result.filter((container) => container.kind === "project").slice(0, 400);
     const containers = [...agile, ...projectsOnly];
-    containerCache.set(server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(containerCache, server, { containers, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return { containers };
   };
   return { [EDIT_ROUTES.containers]: containers };
 };
+
+// service/editing/context.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 
 // service/editing/transport.ts
 var mapTransportError = (error, context) => {
@@ -3636,13 +3811,17 @@ var mapTransportError = (error, context) => {
   }
   return new EditingError(error instanceof Error ? error.message : "Jira request failed.", 502, "JIRA_UNREACHABLE");
 };
-var defaultRequester = async (method, rawUrl, headers, body) => {
+var timeoutOf = (options) => {
+  const value = options?.timeoutMs ?? REQUEST_TIMEOUT_MS2;
+  return Math.max(1, Math.min(REQUEST_TIMEOUT_MS2, value));
+};
+var defaultRequester2 = async (method, rawUrl, headers, body, options) => {
   try {
     const response = await requestHttp(rawUrl, {
       method,
       headers,
       ...body !== undefined ? { body } : {},
-      timeoutMs: REQUEST_TIMEOUT_MS,
+      timeoutMs: timeoutOf(options),
       maxBytes: MAX_RESPONSE_BYTES
     });
     return { status: response.status, body: response.body.toString("utf8") };
@@ -3650,12 +3829,12 @@ var defaultRequester = async (method, rawUrl, headers, body) => {
     throw mapTransportError(error, "json");
   }
 };
-var defaultBinaryRequester = async (rawUrl, headers) => {
+var defaultBinaryRequester = async (rawUrl, headers, options) => {
   try {
     const response = await requestHttp(rawUrl, {
       method: "GET",
       headers,
-      timeoutMs: REQUEST_TIMEOUT_MS,
+      timeoutMs: timeoutOf(options),
       maxBytes: MAX_ATTACHMENT_BYTES
     });
     const contentType = typeof response.headers["content-type"] === "string" ? response.headers["content-type"] : null;
@@ -3666,9 +3845,33 @@ var defaultBinaryRequester = async (rawUrl, headers) => {
 };
 
 // service/editing/context.ts
-var createEditingContext = ({ readSettings, request = defaultRequester, binaryRequest = defaultBinaryRequester }) => {
+var createEditingContext = ({
+  readSettings,
+  request: requestImpl = defaultRequester2,
+  binaryRequest: binaryImpl = defaultBinaryRequester
+}) => {
+  const deadlines = new AsyncLocalStorage;
   const fieldCache = new Map;
   const projectCache = new Map;
+  const remainingTimeout = () => {
+    const deadline = deadlines.getStore();
+    if (deadline === undefined)
+      return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new EditingError("Jira did not answer in time.", 504, "JIRA_TIMEOUT");
+    }
+    return remaining;
+  };
+  const request = async (method, url, headers, body) => {
+    const remaining = remainingTimeout();
+    return requestImpl(method, url, headers, body, remaining === undefined ? undefined : { timeoutMs: remaining });
+  };
+  const binaryRequest = async (url, headers) => {
+    const remaining = remainingTimeout();
+    return binaryImpl(url, headers, remaining === undefined ? undefined : { timeoutMs: remaining });
+  };
+  const runWithDeadline = (timeoutMs, work) => deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
   const readToken = async () => {
     let settings = {};
     try {
@@ -3698,7 +3901,7 @@ var createEditingContext = ({ readSettings, request = defaultRequester, binaryRe
           names: jiraFieldNames(payload),
           expiresAt: Date.now() + FIELD_CACHE_TTL_MS
         };
-        fieldCache.set(server, entry);
+        rememberCapped(fieldCache, server, entry);
         return { ids: entry.ids, names: entry.names };
       }
     } catch {}
@@ -3763,10 +3966,19 @@ var createEditingContext = ({ readSettings, request = defaultRequester, binaryRe
         break;
     }
     list.sort((left, right) => left.key.localeCompare(right.key));
-    projectCache.set(server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    rememberCapped(projectCache, server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
     return list;
   };
-  return { request, binaryRequest, readToken, loadFieldCatalog, api, parseTarget, loadProjects };
+  return {
+    request,
+    binaryRequest,
+    runWithDeadline,
+    readToken,
+    loadFieldCatalog,
+    api,
+    parseTarget,
+    loadProjects
+  };
 };
 
 // service/editing/meta.ts
@@ -4036,11 +4248,12 @@ var errorReply = (error) => {
   }
   return {
     status: 500,
-    body: { ok: false, error: { message: error instanceof Error ? error.message : "The edit failed.", code: "EDIT_FAILED" } }
+    body: { ok: false, error: { message: "The Jira edit request failed.", code: "EDIT_FAILED" } }
   };
 };
 var createJiraEditing = (options) => {
   const ctx = createEditingContext(options);
+  const timeoutMs = options.timeoutMs ?? OPERATION_TIMEOUT_MS;
   const handlers = {
     ...createIssueFieldHandlers(ctx),
     ...createCommentHandlers(ctx),
@@ -4057,10 +4270,14 @@ var createJiraEditing = (options) => {
       }
       try {
         const input = JSON.parse(rawBody);
-        return { status: 200, body: { ok: true, data: await handler(input) } };
+        const data = await ctx.runWithDeadline(timeoutMs, () => withTimeout(handler(input), timeoutMs, "Jira did not answer in time."));
+        return { status: 200, body: { ok: true, data } };
       } catch (error) {
         if (error instanceof SyntaxError) {
           return { status: 400, body: { ok: false, error: { message: "The edit request is not valid JSON.", code: "BAD_REQUEST" } } };
+        }
+        if (error instanceof OperationTimeoutError) {
+          return { status: 504, body: { ok: false, error: { message: error.message, code: "JIRA_TIMEOUT" } } };
         }
         return errorReply(error);
       }

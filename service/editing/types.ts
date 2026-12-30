@@ -4,10 +4,15 @@ export type JiraJsonRequester = (
   url: string,
   headers: Record<string, string>,
   body?: string,
+  options?: { timeoutMs?: number },
 ) => Promise<JiraJsonResult>;
 
 export type JiraBinaryResult = { status: number; body: Buffer; contentType: string | null };
-export type JiraBinaryRequester = (url: string, headers: Record<string, string>) => Promise<JiraBinaryResult>;
+export type JiraBinaryRequester = (
+  url: string,
+  headers: Record<string, string>,
+  options?: { timeoutMs?: number },
+) => Promise<JiraBinaryResult>;
 
 export type EditingReply = { status: number; body: unknown };
 export type EditingHandler = (path: string, body: string) => Promise<EditingReply>;

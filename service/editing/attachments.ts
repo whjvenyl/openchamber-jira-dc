@@ -5,6 +5,7 @@ import {
   type EditAttachmentDownload,
   type EditAttachmentsData,
 } from '../../src/shared/edit-contract.ts';
+import { rememberCapped } from './cache.ts';
 import { ATTACHMENT_META_TTL_MS, MAX_ATTACHMENT_BYTES } from './constants.ts';
 import type { EditingContext } from './context.ts';
 import { EditingError, type EditHandler } from './types.ts';
@@ -51,7 +52,7 @@ export const createAttachmentHandlers = (ctx: EditingContext): Record<string, Ed
       });
       if (list.length >= 100) break;
     }
-    attachmentCache.set(cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
+    rememberCapped(attachmentCache, cacheKey, { attachments: list, expiresAt: Date.now() + ATTACHMENT_META_TTL_MS });
     return { identifier: key, attachments: list };
   };
 

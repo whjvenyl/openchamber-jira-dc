@@ -70,6 +70,13 @@ These are enforced by `scripts/architecture.test.ts`:
    `editing-token` secret setting.
 5. **Jira domain isolation.** `service/jira/*` never depends on editing,
    provider, server, or process entry modules.
+6. **Capability isolation.** `service/editing/*` and `service/provider/*`
+   never depend on each other or on `service/server.ts` / `service/main.ts`;
+   they share only `service/jira/*`, `src/shared/*` and leaf service utilities.
+7. **One outbound Jira HTTP adapter.** Only `service/http.ts` performs outbound
+   Jira HTTP requests; `service/server.ts` is the only other module importing
+   `node:http`, and only to accept loopback requests. No service module uses
+   global `fetch` for Jira.
 
 ## Design rules
 
@@ -85,6 +92,15 @@ These are enforced by `scripts/architecture.test.ts`:
 - **Adapters are thin.** `service/server.ts`, `panel/client/api.ts` and
   `service/http.ts` adapt transport boundaries; they should not accumulate
   feature rules.
+- **Every operation has a wall-clock budget.** Outbound Jira HTTP calls use a
+  timeout that also covers DNS, TLS and slow bodies (not only socket
+  inactivity). Editing and provider operations share one deadline across
+  sequential calls below the host's request limit. The loopback server caps
+  request bodies, headers, keep-alive and route handlers, settles timeouts with
+  a clear error, and never lets an unbounded cache or answer grow memory.
+- **Validate before sending credentials.** Editing requests accept only HTTPS
+  Jira issue URLs without embedded credentials; attachment, avatar and label
+  URLs keep origin/size/MIME checks and never follow redirects across origins.
 - **Tests cross the public seam.** Pure logic tests live beside model/domain
   modules; controller tests mount the module with fake ports (see
   `panel/features/*.dom.test.ts`), and `scripts/panel.integration.test.ts`

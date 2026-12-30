@@ -16,13 +16,18 @@ const mapTransportError = (error: unknown, context: 'json' | 'attachment'): Edit
   return new EditingError(error instanceof Error ? error.message : 'Jira request failed.', 502, 'JIRA_UNREACHABLE');
 };
 
-const defaultRequester: JiraJsonRequester = async (method, rawUrl, headers, body) => {
+const timeoutOf = (options?: { timeoutMs?: number }): number => {
+  const value = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  return Math.max(1, Math.min(REQUEST_TIMEOUT_MS, value));
+};
+
+const defaultRequester: JiraJsonRequester = async (method, rawUrl, headers, body, options) => {
   try {
     const response = await requestHttp(rawUrl, {
       method,
       headers,
       ...(body !== undefined ? { body } : {}),
-      timeoutMs: REQUEST_TIMEOUT_MS,
+      timeoutMs: timeoutOf(options),
       maxBytes: MAX_RESPONSE_BYTES,
     });
     return { status: response.status, body: response.body.toString('utf8') };
@@ -31,12 +36,12 @@ const defaultRequester: JiraJsonRequester = async (method, rawUrl, headers, body
   }
 };
 
-const defaultBinaryRequester: JiraBinaryRequester = async (rawUrl, headers) => {
+const defaultBinaryRequester: JiraBinaryRequester = async (rawUrl, headers, options) => {
   try {
     const response = await requestHttp(rawUrl, {
       method: 'GET',
       headers,
-      timeoutMs: REQUEST_TIMEOUT_MS,
+      timeoutMs: timeoutOf(options),
       maxBytes: MAX_ATTACHMENT_BYTES,
     });
     const contentType = typeof response.headers['content-type'] === 'string' ? response.headers['content-type'] : null;

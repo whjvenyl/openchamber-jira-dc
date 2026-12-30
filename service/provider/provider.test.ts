@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const setup = (
   handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>,
-  options: { avatarFetch?: AvatarFetcher; readSettings?: () => Promise<Record<string, string>> } = {},
+  options: { avatarFetch?: AvatarFetcher; readSettings?: () => Promise<Record<string, string>>; timeoutMs?: number } = {},
 ) => {
   const calls: SourceControlOutboundRequest[] = [];
   const outbound: TrackerOutbound = {
@@ -29,6 +29,7 @@ const setup = (
     outbound,
     avatarFetch: options.avatarFetch ?? (async () => null),
     ...(options.readSettings ? { readSettings: options.readSettings } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   });
   const ask = async (method: string, input: Record<string, unknown> = {}, callSession: Record<string, unknown> = session): Promise<TrackerProviderResult> => {
     const raw = await provider.handle(JSON.stringify({
@@ -838,5 +839,20 @@ describe('Jira Data Center tracker provider', () => {
       error: { status: 403, code: 'OUTBOUND_REFUSED', message: 'Host refused' },
     });
     expect(await offline.provider.handle('not json')).toBeNull();
+  });
+
+  test('settles a hung outbound request at its operation deadline', async () => {
+    const app = setup(() => new Promise<SourceControlOutboundResponse>(() => {}), { timeoutMs: 20 });
+    const result = await app.ask('items.list', {
+      state: 'open',
+      people: 'any',
+      priority: 'all',
+      containerId: null,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'Jira did not answer in time.', status: 504, code: 'JIRA_TIMEOUT' },
+    });
+    expect(app.calls).toHaveLength(1);
   });
 });

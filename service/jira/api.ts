@@ -78,6 +78,8 @@ export type Call = {
   instance: string;
   handle: string;
   account: { id: string; login: string | null } | null;
+  /** Wall-clock deadline for the whole provider method, in epoch milliseconds. */
+  deadline?: number;
 };
 
 export class CallError extends Error {
@@ -145,6 +147,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeo
 
 const RETRY_MAX_ATTEMPTS = 3;
 const RETRY_BUDGET_MS = 10_000;
+const RETRY_MIN_BUDGET_MS = 500;
+
+const timeoutFailure = (): CallError => new CallError('Jira did not answer in time.', 504, { code: 'JIRA_TIMEOUT' });
 
 export type JiraRequestOptions = {
   query?: Record<string, string>;
@@ -158,7 +163,14 @@ export type JiraClient = {
 };
 
 export const createJiraClient = (outbound: TrackerOutbound): JiraClient => {
-  const raw = (call: Call, request: SourceControlOutboundRequest) => outbound.request(call.handle, request);
+  const ensureTime = (call: Call): void => {
+    if (call.deadline !== undefined && call.deadline <= Date.now()) throw timeoutFailure();
+  };
+
+  const raw = async (call: Call, request: SourceControlOutboundRequest): Promise<SourceControlOutboundResponse> => {
+    ensureTime(call);
+    return outbound.request(call.handle, request);
+  };
 
   const request = async <T>(
     call: Call,
@@ -167,7 +179,11 @@ export const createJiraClient = (outbound: TrackerOutbound): JiraClient => {
     options: JiraRequestOptions = {},
   ): Promise<T> => {
     const deadline = Date.now() + RETRY_BUDGET_MS;
+    let lastFailure: CallError | null = null;
     for (let attempt = 1; ; attempt += 1) {
+      ensureTime(call);
+      const budgetEnd = Math.min(deadline, call.deadline ?? Number.POSITIVE_INFINITY);
+      if (lastFailure && Date.now() + RETRY_MIN_BUDGET_MS > budgetEnd) throw lastFailure;
       const response = await raw(call, {
         method,
         path,
@@ -189,7 +205,8 @@ export const createJiraClient = (outbound: TrackerOutbound): JiraClient => {
         if (method !== 'GET' || (response.status !== 429 && response.status !== 503) || attempt >= RETRY_MAX_ATTEMPTS) {
           throw failure;
         }
-        if (wait === null || Date.now() + wait > deadline) throw failure;
+        if (wait === null || Date.now() + wait + RETRY_MIN_BUDGET_MS > budgetEnd) throw failure;
+        lastFailure = failure;
         await sleep(wait);
         continue;
       }

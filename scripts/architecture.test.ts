@@ -33,6 +33,17 @@ const importsOf = (file: string): string[] => {
   return specs;
 };
 
+const runtimeSpecsOf = (file: string): string[] => {
+  const text = fs
+    .readFileSync(path.join(root, file), 'utf8')
+    .replace(/^\s*import\s+type\b[^;]*;/gm, '');
+  const specs: string[] = [];
+  for (const match of text.matchAll(/(?:from\s+|import\(\s*)['"]([^'"]+)['"]/g)) {
+    specs.push(match[1] ?? '');
+  }
+  return specs;
+};
+
 const files = sourceFiles();
 const production = files.filter((file) => !file.endsWith('.test.ts'));
 
@@ -92,5 +103,51 @@ describe('architecture guards', () => {
         expect(['service/server.ts', 'service/main.ts'].includes(dependency)).toBe(false);
       }
     }
+  });
+
+  test('editing and provider capabilities stay independent of each other and entrypoints', () => {
+    for (const file of production.filter((entry) => entry.startsWith('service/editing/'))) {
+      for (const dependency of importsOf(file)) {
+        expect(dependency.startsWith('service/provider')).toBe(false);
+        expect(['service/server.ts', 'service/main.ts'].includes(dependency)).toBe(false);
+        const allowed = dependency.startsWith('service/editing/')
+          || dependency.startsWith('service/jira/')
+          || dependency.startsWith('src/shared/')
+          || ['service/http.ts', 'service/timeout.ts'].includes(dependency);
+        expect(allowed).toBe(true);
+      }
+    }
+    for (const file of production.filter((entry) => entry.startsWith('service/provider/'))) {
+      for (const dependency of importsOf(file)) {
+        expect(dependency.startsWith('service/editing')).toBe(false);
+        expect(['service/server.ts', 'service/main.ts'].includes(dependency)).toBe(false);
+        const allowed = dependency.startsWith('service/provider/')
+          || dependency.startsWith('service/jira/')
+          || dependency.startsWith('src/shared/')
+          || ['service/http.ts', 'service/timeout.ts'].includes(dependency);
+        expect(allowed).toBe(true);
+      }
+    }
+  });
+
+  test('only service/http.ts performs outbound Jira HTTP requests', () => {
+    const httpClients = production
+      .filter((entry) => entry.startsWith('service/'))
+      .filter((entry) => {
+        const specs = runtimeSpecsOf(entry);
+        return specs.includes('node:http') || specs.includes('node:https') || specs.includes('node:undici');
+      })
+      .sort();
+    expect(httpClients).toEqual(['service/http.ts', 'service/server.ts']);
+
+    const httpsClients = production
+      .filter((entry) => entry.startsWith('service/'))
+      .filter((entry) => runtimeSpecsOf(entry).includes('node:https'));
+    expect(httpsClients).toEqual(['service/http.ts']);
+
+    const fetchCallers = production.filter((entry) => (
+      entry.startsWith('service/') && /\bfetch\s*\(/.test(fs.readFileSync(path.join(root, entry), 'utf8'))
+    ));
+    expect(fetchCallers).toEqual([]);
   });
 });

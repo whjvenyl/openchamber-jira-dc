@@ -81,7 +81,7 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 
 **Pinned projects.** **Settings → Extensions → Jira Data Center → Pinned projects** accepts comma-separated project keys that always appear first in the board/picker group menu, even on sites with many projects.
 
-**Where tokens live.** The native tracker token is stored in OpenChamber's tracker account store and added by the host outbound proxy; the extension service only gets per-call handles for tracker reads. The editing token is stored as a secret extension setting, read only by the service. The panel page never reads either token: reads go through `host.tracker`. Panel edit, comment, project and people requests go from the panel to the service (`/edit/*`), which contacts only the Jira origin derived from the issue URL, with time/size caps and the same CA-bundle handling used for avatars.
+**Where tokens live.** The native tracker token is stored in OpenChamber's tracker account store and added by the host outbound proxy; the extension service only gets per-call handles for tracker reads. The editing token is stored as a secret extension setting, read only by the service. The panel page never reads either token: reads go through `host.tracker`. Panel edit, comment, project and people requests go from the panel to the service (`/edit/*`), which accepts only HTTPS issue URLs without credentials, contacts only that Jira origin, never follows redirects, caps bodies and answers, and applies wall-clock timeouts with an overall operation budget below the host's request limit and the same CA-bundle handling used for avatars.
 
 ## How it behaves
 
@@ -110,6 +110,7 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 - **No create or upload API here.** The extension does not create issues or upload attachments; comments, field edits and workflow transitions are the panel writes, and attachment previews are read-only through `/edit/attachments` + `/edit/attachment`.
 - **No agent waits or @ mentions.** Tracker services only receive per-call read handles and cannot hold live wait/mention subscriptions; this extension does not offer waits.
 - **Avatar images are bounded.** Account/people avatars use safe initials SVGs by default; fetched Jira avatars are validated by origin, MIME and size and fall back to initials.
+- **Service calls fail closed and on time.** Outbound Jira requests use a wall-clock timeout covering DNS, TLS and slow bodies; editing and tracker operations share a deadline below the host limit; the loopback service caps request bodies and route handler time and returns clear timeout/oversize errors instead of hanging. Editing requests accept only HTTPS issue URLs, and service caches are bounded.
 
 ## How it is built
 

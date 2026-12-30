@@ -456,4 +456,37 @@ describe('Jira panel editing service', () => {
     expect(bad.status).toBe(400);
     expect(bad.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
   });
+
+  test('refuses plain HTTP issue URLs before sending the editing token', async () => {
+    const { calls, editing } = fakeJira();
+    const reply = await editing.handle('/edit/meta', JSON.stringify({
+      identifier: 'PROJ-1',
+      issueUrl: 'http://jira.example.com/jira/browse/PROJ-1',
+    }));
+    expect(reply.status).toBe(400);
+    expect(reply.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+    expect(calls).toHaveLength(0);
+  });
+
+  test('times out an edit operation and stops calling Jira after its shared budget', async () => {
+    const calls: string[] = [];
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      timeoutMs: 20,
+      request: async (method, url) => {
+        calls.push(`${method} ${url}`);
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        return json({ fields: { labels: {} } });
+      },
+    });
+    const reply = await editing.handle('/edit/labels', JSON.stringify({
+      issueUrl,
+      identifier: 'PROJ-1',
+      query: 'a',
+    }));
+    expect(reply.status).toBe(504);
+    expect(reply.body).toMatchObject({ ok: false, error: { code: 'JIRA_TIMEOUT' } });
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    expect(calls).toHaveLength(1);
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
 
 import { createServiceServer, MAX_BODY } from './server.ts';
 import type { EditingHandler } from './editing.ts';
@@ -7,7 +7,11 @@ import type { EditingHandler } from './editing.ts';
 const token = 'svc-tok';
 const auth = { authorization: `Bearer ${token}` };
 
-const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} }), editing?: EditingHandler) => {
+const start = async (
+  tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} }),
+  editing?: EditingHandler,
+  options: { bodyTimeoutMs?: number; editingTimeoutMs?: number; trackerTimeoutMs?: number } = {},
+) => {
   const bodies: string[] = [];
   const server: Server = createServiceServer({
     token,
@@ -16,6 +20,7 @@ const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok
       return tracker(body);
     },
     ...(editing ? { editing } : {}),
+    ...options,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -26,6 +31,7 @@ const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok
     headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
   });
   return {
+    base,
     bodies,
     request,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
@@ -111,6 +117,52 @@ describe('Jira tracker service server', () => {
       expect(await failed.json()).toMatchObject({ ok: false, error: { code: 'TRACKER_FAILED' } });
     } finally {
       await app.close();
+    }
+  });
+
+  test('answer timeouts while a request body is still arriving', async () => {
+    const app = await start(undefined, undefined, { bodyTimeoutMs: 30 });
+    try {
+      const status = await new Promise<number>((resolve, reject) => {
+        const request = http.request(`${app.base}/tracker`, {
+          method: 'POST',
+          headers: {
+            ...auth,
+            'content-type': 'application/json',
+            'content-length': '100',
+          },
+        }, (response) => {
+          response.resume();
+          response.on('end', () => resolve(response.statusCode ?? 0));
+          response.on('error', reject);
+        });
+        request.on('error', reject);
+        request.setTimeout(1_000, () => request.destroy(new Error('raw request timed out')));
+        request.write('{');
+      });
+      expect(status).toBe(408);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('settles hung tracker and editing handlers at their route deadlines', async () => {
+    const trackerApp = await start(() => new Promise<any>(() => {}), undefined, { trackerTimeoutMs: 20 });
+    try {
+      const reply = await trackerApp.request('/tracker', { method: 'POST', headers: auth, body: '{"v":1}' });
+      expect(reply.status).toBe(504);
+      expect(await reply.json()).toMatchObject({ ok: false, error: { code: 'TRACKER_TIMEOUT' } });
+    } finally {
+      await trackerApp.close();
+    }
+
+    const editApp = await start(undefined, async () => new Promise<any>(() => {}), { editingTimeoutMs: 20 });
+    try {
+      const reply = await editApp.request('/edit/meta', { method: 'POST', headers: auth, body: '{}' });
+      expect(reply.status).toBe(504);
+      expect(await reply.json()).toMatchObject({ ok: false, error: { code: 'EDIT_TIMEOUT' } });
+    } finally {
+      await editApp.close();
     }
   });
 });

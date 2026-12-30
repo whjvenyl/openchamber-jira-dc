@@ -47,6 +47,7 @@ import {
   transitionForColumn,
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
+import { filledIcon, LOADER_ICON } from '../panel/ui/button.ts';
 
 type BoardLink = {
   identifier: string;
@@ -90,7 +91,6 @@ let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let peopleSearchSeq = 0;
 let favouriteFilters: Array<{ id: string; name: string }> = [];
 let scopeCatalog: ProjectOption[] = [];
-let statusMessage: string | null = null;
 let errorMessage: string | null = null;
 let projects: GuestProject[] = [];
 let selectedProjectId = '';
@@ -132,8 +132,6 @@ const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
     if (id.startsWith('group:')) return;
     selectedContainerId = id;
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
-    boardData = null;
-    boardByKey.clear();
     closeDetail();
     void loadBoard();
   },
@@ -181,11 +179,15 @@ searchInput.placeholder = 'Search or filter JQL…';
 searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL');
 toolbar.append(searchInput);
 
+const loadingSpinner = el('span', 'board-loading-spinner oc-hidden');
+loadingSpinner.setAttribute('role', 'status');
+loadingSpinner.setAttribute('aria-label', 'Refreshing board');
+loadingSpinner.append(filledIcon(LOADER_ICON, 'board-spinner-icon'));
 const refreshBox = el('div');
 const newBox = el('div');
 refreshBox.className = 'board-toolbar-action';
 newBox.className = 'board-toolbar-action';
-headerActions.append(refreshBox, newBox);
+headerActions.append(loadingSpinner, refreshBox, newBox);
 
 let createBox: ReturnType<typeof createCreateController> | null = null;
 mountButton(refreshBox, {
@@ -393,7 +395,7 @@ const scheduleBoardReload = (): void => {
 };
 
 const paintStatus = (): void => {
-  const message = errorMessage ?? statusMessage ?? '';
+  const message = errorMessage ?? '';
   statusLine.textContent = message;
   statusLine.classList.toggle('oc-hidden', message === '');
   statusLine.classList.toggle('error', errorMessage !== null);
@@ -797,9 +799,13 @@ const paintCard = (issue: EditBoardIssue): HTMLElement => {
 };
 
 const paintBoard = (): void => {
+  loadingSpinner.classList.toggle('oc-hidden', !loading);
   boardColumns.replaceChildren();
+  boardColumns.classList.toggle('board-refreshing', loading && boardData !== null);
   if (loading && !boardData) {
-    boardColumns.append(el('div', 'board-spinner', 'Reading Jira board…'));
+    const loadingState = el('div', 'board-loading-state');
+    loadingState.append(filledIcon(LOADER_ICON, 'board-loading-icon'));
+    boardColumns.append(loadingState);
     return;
   }
   if (!boardData) {
@@ -847,7 +853,6 @@ async function loadBoard(): Promise<void> {
   const seq = ++loadSeq;
   loading = true;
   errorMessage = null;
-  statusMessage = boardData ? 'Refreshing board…' : 'Reading Jira board…';
   paintStatus();
   paintBoard();
   try {
@@ -861,11 +866,9 @@ async function loadBoard(): Promise<void> {
     if (seq !== loadSeq) return;
     boardData = data;
     boardByKey = new Map(data.issues.map((issue) => [issue.identifier, issue]));
-    statusMessage = null;
   } catch (error) {
     if (seq !== loadSeq) return;
     errorMessage = errorText(error);
-    statusMessage = null;
   } finally {
     if (seq === loadSeq) {
       loading = false;
@@ -943,14 +946,14 @@ const hydrateWorkspace = async (): Promise<void> => {
 };
 
 const initializeBoard = async (): Promise<void> => {
-  statusMessage = 'Connecting to Jira…';
-  paintStatus();
+  loading = true;
+  paintBoard();
   try {
     const list = await host.tracker.list({ state: 'all', priority: 'all' });
     if (!list.connected) {
       connected = false;
+      loading = false;
       errorMessage = 'Connect a Jira account in Settings → Integrations → Extension accounts to use the board.';
-      statusMessage = null;
       paintStatus();
       paintBoard();
       return;
@@ -958,8 +961,8 @@ const initializeBoard = async (): Promise<void> => {
     connected = true;
     const first = list.items[0];
     if (!first) {
+      loading = false;
       errorMessage = 'Open an issue in the Jira panel once so the board knows your Jira server, then refresh.';
-      statusMessage = null;
       paintStatus();
       paintBoard();
       return;
@@ -1023,8 +1026,8 @@ const initializeBoard = async (): Promise<void> => {
     });
     await loadBoard();
   } catch (error) {
+    loading = false;
     errorMessage = errorText(error);
-    statusMessage = null;
     paintStatus();
     paintBoard();
   }

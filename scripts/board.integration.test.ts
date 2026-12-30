@@ -299,6 +299,8 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.textContent).toContain('To Do');
       expect(rootNode.textContent).toContain('In Progress');
       expect(rootNode.textContent).toContain('Done');
+      expect(rootNode.querySelector('.board-loading-spinner')?.classList.contains('oc-hidden')).toBe(true);
+      expect(rootNode.querySelector('.board-status')?.textContent).toBe('');
       const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-filters .oc-sdk-select'));
       expect(selects).toHaveLength(3);
       const scopeTrigger = selects[0]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;

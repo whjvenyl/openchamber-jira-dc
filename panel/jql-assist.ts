@@ -18,6 +18,9 @@ export const previewJql = (nl: string): PreviewJqlResult => {
     return { jql: `key = "${trimmed.toUpperCase()}"` };
   }
   const parsed = parseNaturalJql(trimmed, PREVIEW_PRIORITIES);
-  if (!parsed.matched || parsed.conditions.length === 0) return { jql: '', warning: 'No keywords recognized' };
+  if (!parsed.matched || parsed.conditions.length === 0) {
+    const escaped = trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return { jql: `text ~ "${escaped}"` };
+  }
   return { jql: parsed.conditions.join(' AND ') };
 };

@@ -13,9 +13,10 @@ describe('Jira panel natural-language JQL preview', () => {
     expect(preview.jql).toContain('project = "ENG"');
   });
 
-  test('previews an issue key and warns on plain text', () => {
+  test('previews an issue key and falls back to text search for plain text', () => {
     expect(previewJql('proj-123')).toEqual({ jql: 'key = "PROJ-123"' });
-    expect(previewJql('login timeout')).toEqual({ jql: '', warning: 'No keywords recognized' });
+    expect(previewJql('login timeout')).toEqual({ jql: 'text ~ "login timeout"' });
+    expect(previewJql('say "hi"')).toEqual({ jql: 'text ~ "say \\"hi\\""' });
     expect(previewJql('   ')).toEqual({ jql: '', warning: 'No keywords recognized' });
   });
 });

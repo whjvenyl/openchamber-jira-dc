@@ -85,15 +85,18 @@ style.textContent = `
   * { box-sizing: border-box; }
   #root { height: 100%; }
   .oc-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--oc-bg); color: var(--oc-fg); }
-  .oc-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 8px; }
-  .oc-header h2 { margin: 0; font-size: 13px; font-weight: 600; }
-  .oc-header-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .oc-header-actions .oc-sdk-badge { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
+  .oc-header-status { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .oc-header-status .oc-sdk-badge { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-header-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .oc-status-card { padding: 4px 12px 12px; }
   .oc-list-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
-  .oc-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-  .oc-presets, .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 8px; }
+  .oc-filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; }
+  .oc-filter-row .oc-sdk-select { flex: 0 0 auto; }
+  .oc-filter-row .oc-sdk-select .oc-sdk-trigger { min-width: 0; }
+  .oc-presets, .oc-recents { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-inline: -8px; }
+  .oc-recents { margin-top: -2px; }
   .oc-chip-label { font-size: 11px; color: var(--oc-muted); margin-inline-end: 2px; }
   .oc-suggest { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px; background: var(--oc-elevated); font-size: 12px; }
   .oc-suggest-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 4px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -111,8 +114,10 @@ style.textContent = `
   .oc-jql-actions { display: flex; gap: 8px; }
   .oc-spinner { padding: 2px 12px 6px; }
   .oc-error { margin: 0; padding: 0 12px 6px; color: var(--oc-error-text); font-size: 12px; overflow-wrap: anywhere; }
-  .oc-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
-  .oc-list-scroll .oc-sdk-row-lead { font-family: var(--oc-mono); font-size: 11px; color: var(--oc-primary-text); }
+  .oc-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
+  .oc-list-scroll .oc-sdk-row { border-radius: var(--oc-radius); padding-inline: 6px; }
+  .oc-list-scroll .oc-sdk-row-lead { flex: 0 0 auto; width: auto; max-width: 120px; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
+  .oc-list-scroll .oc-sdk-row-meta, .oc-list-scroll .oc-sdk-row-sub { color: var(--oc-muted); }
   .oc-more { padding: 4px 12px 10px; }
   .oc-detail-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   .oc-detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -134,10 +139,11 @@ root.append(shell);
 
 const header = el('div', 'oc-header');
 shell.append(header);
-header.append(el('h2', undefined, 'Jira'));
+const headerStatus = el('div', 'oc-header-status');
+header.append(headerStatus);
+const statusBadge = mountBadge(headerStatus, { label: '…', tone: 'neutral' });
 const headerActions = el('div', 'oc-header-actions');
 header.append(headerActions);
-const statusBadge = mountBadge(headerActions, { label: '…', tone: 'neutral' });
 mountButton(headerActions, {
   label: 'Refresh',
   variant: 'ghost',

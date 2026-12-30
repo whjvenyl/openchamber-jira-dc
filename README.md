@@ -1,24 +1,42 @@
-# Jira Data Center for OpenChamber
+<p align="center">
+  <img src="docs/jira-mark.svg" width="88" alt="Jira">
+</p>
 
-A Jira Data Center / Server tracker for [OpenChamber](https://openchamber.dev).
+<h1 align="center">Jira Data Center for OpenChamber</h1>
 
-This extension adds Jira to OpenChamber's tracker surfaces: a Jira tab on the
-Issues and PRs board, issue search and previews, state transitions, comments,
-session links, project mapping and session comments. It talks to Jira's REST API
-v2 using a personal access token through OpenChamber's outbound proxy; the
-service never sees the token.
+<p align="center">
+  Jira Data Center and Server issues in OpenChamber's tracker surfaces.<br>
+  Search, filter, peek, edit or hand an issue to your agent without leaving the session.
+</p>
 
-It targets **Jira Data Center and Server**, not Jira Cloud (REST API v3 / ADF).
-For Jira Cloud, use the separate [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira) Cloud extension.
+<p align="center">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8b74a"></a>
+  <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
+  <img alt="version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-e8b74a">
+  <img alt="Jira Data Center and Server" src="https://img.shields.io/badge/Jira-Data%20Center%20%26%20Server-2684ff">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/rail-list.png" width="430" alt="The Jira rail panel with quick filters, grouped pickers, current project scope and rich issue rows">
+</p>
+
+Jira Data Center and Server only. Jira Cloud uses REST API v3 and ADF; use the separate [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira) Cloud extension.
+
+## A Jira issue, in the place you work
+
+OpenChamber already knows your sessions, linked issues and agent. This extension connects that workspace to a self-hosted Jira Data Center or Server instance, so the issue is not in another browser tab.
+
+- **The native tracker has the whole issue.** Open Jira in OpenChamber's Issues and PRs board, composer picker, chips, issue detail and Work Status: JQL search, saved favourite filters, projects, boards and active sprints, workflow state transitions, comments and live issue states.
+- **The rail panel is a fast peek.** A native-styled, mobile-enabled panel beside the chat with quick filters, your own saved views, grouped token-searching project and person pickers, search or paste an issue key/link, a natural-language JQL preview with Apply, rich issue rows and a full preview of the issue.
+- **Read and edit from the panel.** Inline pencils edit title, description, assignee, priority, labels and due date right in the issue view; the full Edit issue form adds components, fix versions and story points. Leave a Markdown comment and it posts as Jira wiki markup.
+- **Hand the issue to the agent.** The `/jira` command links an issue by key or search; selection and message actions link issues found in chat, copy the branch name, summarize the issue and its newest comments into the composer, and start a session with a new worktree/branch and issue attached.
+- **Quiet by design.** Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you; the panel reads through `host.tracker` and never polls.
 
 ## Demo and screenshots
 
-Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo
-using sample data only (no Jira connection is made). It mirrors the rail panel:
-grouped project/person pickers, saved quick filters, issue preview, comment box
-and field editing. For README images, `?shot=list|project|people|preview|edit`
-renders the panel stage on its own; `bun run demo:shots` regenerates the
-screenshots below with headless Chrome.
+Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, comments and the full edit form.
+
+For README images, `?shot=list|project|people|preview|inline|edit` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
 | Saved quick filters and rich issue rows | Grouped Project picker |
 | :--: | :--: |
@@ -27,146 +45,97 @@ screenshots below with headless Chrome.
 | ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
 | **Inline editing in the issue view** | **Full issue edit form** |
 | ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Edit issue form with Markdown description and custom fields](docs/screenshots/edit-issue.png) |
-| The demo names, project keys and issues are fictional and meant only to show the panel states. | Use the pencil icons for quick inline edits, or **Edit issue** for every field at once. |
+
+Every repository, user, project key and issue in the demo is fictional.
 
 ## Install
 
-1. Download or clone this folder.
-2. In OpenChamber open **Settings → Extensions** and add the folder path (or a
-   built ZIP).
-3. Approve the extension's tracker service and outbound access.
+1. OpenChamber **2.12.1 or newer**, connected to a Jira Data Center or Server instance over HTTPS. The OpenChamber host, not the browser, must be able to reach the server. A context path such as `https://example.com/jira` works.
+2. Open **Settings → Extensions** and add the extension:
 
-The extension requires OpenChamber **2.12.1** or newer.
+   - Clone or download this repository and add its folder path (or a zipped copy).
+   - Or install from the git URL `https://github.com/whjvenyl/openchamber-jira-dc`, which follows `main`.
+
+3. Approve the extension's tracker service and outbound access.
 
 ## Connect
 
-1. In Jira create a **Personal Access Token** for your user.
-2. Open **Settings → Integrations → Extension accounts → Jira Data Center**.
-3. Enter the Jira server URL (for example `https://jira.example.com`) and the
-   token, then connect.
-4. Pick the Jira project/container where the board or picker asks for one.
+Create a **Personal Access Token** in Jira under Profile picture → **Personal Access Tokens**. It needs access to the issues, projects and filters you want to see; if you use the panel's inline editing and comments, it also needs permission to edit those issues and add comments.
 
-Multiple account/server pairs can be connected and switched.
+**Native tracker account.** Open **Settings → Integrations → Extension accounts → Jira Data Center**, enter the server URL and token, and connect. Multiple server/account pairs can be connected and switched from the account card. The extension verifies `serverInfo` and `myself` before marking the account connected, and refuses Jira Cloud URLs.
 
-## Current support
+**Panel editing token.** OpenChamber's tracker contract does not expose issue field updates to extension frames yet ([openchamber#7647](https://github.com/openchamber/openchamber/issues/7647)), so inline editing and comments in the rail panel use a dedicated secret setting: **Settings → Extensions → Jira Data Center → Personal access token for editing**. Paste the same PAT or a dedicated one; OpenChamber stores it as a secret and only the extension service reads it. The same token also feeds the panel's complete project and people catalogs and on-demand username search. The native board issue detail remains read-only for fields until upstream `items.update` lands; state changes stay on OpenChamber's native tracker surfaces.
 
-- `auth.probe` / `auth.verify`: Jira Data Center and Server detection, account
-  identity, and a check that at least one project is browseable; Jira Cloud URLs
-  are refused.
-- **Issues board / picker**: JQL search with text, project, state, people
-  (`any`, `me`, `created`) and priority filters, with cursor pagination.
-- **Issue detail**: summary, description, state, priority, labels, assignee,
-  project, parent, subtasks with progress, and up to 100 comments.
-- **State changes**: workflow transitions by target status id; a failed screen
-  requirement surfaces Jira's error with custom-field display names (keeping the
-  field id searchable), resolved from the site's field catalog and exact field
-  lookup.
-- **Comments**: `comments.create` posts a comment and also serves session
-  comments.
-- **Projects, boards and sprints**: `containers.list` maps Jira projects plus
-  Jira Software boards and their active sprints as nested scopes; board scopes
-  apply the board's own saved filter, sprint scopes list the sprint's issues,
-  and `states.list` reads the scope's project statuses; `items.liveSummaries`
-  refreshes linked issue states.
-- **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
-  links. Search matches Jira text (summary, description, comments) and issue
-  keys.
-- **Natural-language search**: phrases like `my open bugs in ENG this sprint`
-  in the board/picker search field map to JQL filters (my/assigned, reported/
-  created by me, open/done/todo/in progress, issue type, sprint/backlog,
-  overdue/due windows, priority phrases or p1–p5, `label:x`, uppercase project
-  keys, quoted text); plain text stays text search. The structured filters
-  remain additive with state, people, priority, saved filter and group scopes.
-- **Epic Link**: company-managed Epic Link issues resolve to their parent epic
-  and an epic lists its Epic Link children alongside subtasks, with progress.
-- **Attachments and wiki links**: wiki attachment/image references, issue keys
-  and user mentions become clickable absolute Jira links; status/color/citation/
-  superscript/subscript macros and line breaks are converted; a huge issue's
-  description, children and comments are trimmed to stay inside the tracker's
-  2 MB response limit.
-- **Saved filter scopes**: the account's favourite Jira filters appear as a
-  scope; the filter is applied in JQL and evaluated by Jira.
-- **Item rows**: type, epic name, sprint, story points, due date, components,
-  fix version, reporter and created show on the issue list and detail when the
-  site or issue has the value (the host already shows updatedAt).
-- **Wiki markup**: Jira DC descriptions and comments are converted from wiki
-  markup to Markdown, and comments written in OpenChamber are sent back as wiki
-  markup.
-- **Account health**: a refused write (403) marks the account card as needing
-  attention with Jira's reason on the next read, and a successful write or a
-  reconnect clears it.
-- **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
-  with segmented quick filters (My open, In progress, My bugs) plus your own
-  **Save view** quick filters (a named project/state/people/search snapshot
-  stored per account in `host.storage`, applied with one click and removed with
-  ×; disabled when the current view already matches the unfiltered default, a
-  built-in preset, or an existing saved view), a **Clear** action when any
-  filter is active (resets project to all,
-  state to all, people to any, clears search and quick-filter highlights),
-  recent searches per account, token-searching project and person pickers
-  (grouped as **Defined filters** first, then **Projects** / **People**; names
-  and usernames match in any word order) plus a compact state select, search
-  with issue-key autocomplete, read-only
-  natural-language JQL preview with Apply, and a paged issue list whose rows
-  carry the state glyph, title, key, assignee avatar/name, age, priority and
-  label tags. Paste an issue key or Jira link into search to open it directly.
-  The issue peek is modeled on OpenChamber's native tracker preview and the
-  Bitbucket Data Center PR view: state pill and key in the header, edit-title
-  pencil, refresh/copy-link actions and a **Jira Data Center** provider link,
-  metadata rows (parent, assignee with avatar, project, priority, custom fields,
-  due date, updated, labels as chips, branch hint), rendered Markdown
-  description, clickable sub-issues with progress, a comment thread with
-  avatars, rendered Markdown, an empty "No comments yet." state and a **Leave a
-  comment** Markdown box, and a pinned action bar (Start work, Edit issue, Link
-  to chat, Summarize) that stays visible while long issues scroll. Pencil icons
-  edit title, description, assignee, priority, labels and due date in place;
-  **Edit issue** opens the full form. Reads use `host.tracker`, so the read
-  credential never reaches the page.
-- **Issue field editing from the panel**: inline pencils edit title, description
-  (Markdown ↔ Jira wiki markup), assignee, priority, labels and due date right
-  in the issue view; the full Edit issue form supports those plus components,
-  fix versions and story points. Because the native tracker
-  contract has no update-item method yet, editing uses a dedicated secret
-  **Personal access token for editing** stored under Settings → Extensions →
-  Jira Data Center and read only by the extension service; the panel calls the
-  service's `/edit/meta` and `/edit/update` routes through `host.serviceRequest`.
-  Comment posting uses the same secret editing token through `/edit/comment`
-  (Markdown → Jira wiki markup). The project filter lists projects from Jira
-  when the editing token is set (`/edit/projects`) and falls back to projects
-  seen in loaded issues otherwise, then passes the selected project key as the
-  native `containerId` list scope. The searchable person picker lists assignable
-  users from Jira (`/edit/people`, scoped to the chosen project; falls back to
-  assignees seen in loaded issues), matches multi-word names in any order and
-  by username (for example `alex riv` finds `Rivera Alex`), searches Jira
-  on demand for people not in the first page, and filters by the chosen
-  username through an explicit `assignee = "username"` clause in the query,
-  since the native people option only supports any/me/created. The native board issue detail remains
-  read-only for fields until upstream `items.update` lands (openchamber#7647).
-- **Native extension surfaces**: the `/jira` command links an issue by key or
-  search through `host.tracker`; the **Link Jira issue** selection action and
-  **Link Jira issues in message** message action attach keys found in chat; the
-  **Copy Jira branch name** selection action copies `feature/KEY-slug`; the
-  **Summarize Jira issue to chat** selection action appends the issue and its
-  newest comments to the composer; the **Start session from Jira issue**
-  selection action creates a new worktree/branch and session with the issue
-  attached; the **Work Status** section shows Jira issues linked to the current
-  session and the count of open issues assigned to you; and agent instructions
-  describe the Jira surfaces and Data Center limits.
-- **Pinned projects and editing token**: Settings → Extensions → Jira Data
-  Center accepts comma-separated pinned project keys (always first in the
-  board/picker group menu, even past the 500-container cap) and the secret
-  Personal access token used by panel issue editing.
-- **Account setup**: the connect card links directly to Jira's Personal Access
-  Tokens page.
+**Pinned projects.** **Settings → Extensions → Jira Data Center → Pinned projects** accepts comma-separated project keys that always appear first in the board/picker group menu, even on sites with many projects.
+
+**Where tokens live.** The native tracker token is stored in OpenChamber's tracker account store and added by the host outbound proxy; the extension service only gets per-call handles for tracker reads. The editing token is stored as a secret extension setting, read only by the service. The panel page never reads either token: reads go through `host.tracker`. Panel edit, comment, project and people requests go from the panel to the service (`/edit/*`), which contacts only the Jira origin derived from the issue URL, with time/size caps and the same CA-bundle handling used for avatars.
+
+## How it behaves
+
+- **Account health before silent failures.** A refused write (403) marks the account card as needing attention with Jira's own reason on the next read; a successful write or a reconnect clears it.
+- **Natural language, no JQL required.** Search phrases such as `my open bugs in ENG this sprint` map to JQL conditions (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities or p1–p5, `label:x`, project keys, quoted text); plain text stays text search. The panel previews the JQL it would run, with Apply.
+- **Scopes on the native board.** Jira projects, favourite saved filters, and Jira Software boards with their active sprints are group scopes. Board scopes apply the board's own filter; sprint scopes list the sprint's issues.
+- **Read the whole issue.** Detail includes type, epic name, sprint, story points, due date, components, fix version, reporter, created, parent, subtasks, epic children with progress and up to 100 comments. Jira wiki markup becomes Markdown in OpenChamber and comments go back as wiki markup; attachments, issue keys and user mentions become links. A huge issue's description, children and comments are trimmed to fit the tracker's 2 MB response limit.
+- **Grouped pickers in the panel.** Project and People dropdowns show **Defined filters** first, then **Projects** / **People**. Matching is token-based in any word order across names, hints and usernames (for example `alex riv` finds `Rivera Alex` and `arivera` matches the username), folding accents; people not in the first page are fetched from Jira on demand.
+- **Saved views stay yours.** Quick filters (`My open`, `In progress`, `My bugs`) sit beside your own **Save view** snapshots of project, state, people and search. Saved views persist per account in `host.storage`, apply with one click and remove with ×; Save view is disabled when the current filters already match the default, a built-in preset or an existing saved view. **Clear** resets all filters.
+- **Pencils edit in place.** The issue header has an edit-title pencil, refresh, copy-link and a **Jira Data Center** link; description, assignee, priority, due date and labels have pencils that edit in place with Save/Cancel. The footer **Edit issue** form edits all fields together, including components, fix versions and story points, and maps Jira custom-field errors to their display names.
+- **Comments, both ways.** Native tracker comments and session comments use the provider path; the panel's **Leave a comment** box posts Markdown through `/edit/comment` and refreshes the thread.
+
+## Limits and Data Center notes
+
+- **Jira Cloud is refused.** It uses REST API v3 and ADF; this extension targets API v2 on Data Center and Server. For Cloud use [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira).
+- **Native issue updates are upstream-blocked.** The tracker contract has no items create/update method yet ([openchamber#7647](https://github.com/openchamber/openchamber/issues/7647)). Panel field editing, inline edits and panel comments work through the service editing token; the native board detail, picker and composer remain read-only for fields.
+- **People filter uses an explicit assignee clause.** The frame read contract only accepts `people: any|me|created`, so choosing a specific person in the panel sends `people: any` and appends `assignee = "username"` to the query; `buildJql` extracts it before natural-language parsing. Other extensions calling the native board still only get the three native people modes.
+- **Saved Jira filters are only on the native board.** The panel's read API does not expose Jira favourite filters or containers; the panel's Project/People catalogs come from the editing-token service routes (`/edit/projects`, `/edit/people`) and fall back to projects/assignees seen in loaded issues. Jira favourite filters remain available on the native Issues board/picker.
+- **One editing token setting.** With several Jira accounts or servers, panel edit/comment/project/people requests use the single configured editing PAT. Per-account tracker reads still use each native account.
+- **State transitions live on the native tracker.** The panel edits fields and comments but does not run workflow transitions; state changes from the board/detail use the issue's available transition, and Jira's refusal names required transition-screen fields for you to finish in Jira.
+- **Natural-language coverage is a fixed set of phrases.** Unrecognized phrases stay plain text search (`text ~ ...`).
+- **No create/attachment API here.** The extension does not create issues or upload attachments; comments and field edits are the panel writes.
+- **No agent waits or @ mentions.** Tracker services only receive per-call read handles and cannot hold live wait/mention subscriptions; this extension does not offer waits.
+- **Avatar images are bounded.** Account/people avatars use safe initials SVGs by default; fetched Jira avatars are validated by origin, MIME and size and fall back to initials.
+
+## How it is built
+
+It is an extension, not a fork. The host provides sessions, the issues board, composer picker, Work Status and the extension runtime; this repository supplies the Jira Data Center tracker provider and its rail panel.
+
+| Surface | What it does |
+| --- | --- |
+| Native tracker provider | `service/provider.ts`, `jira.ts`, `fields.ts`, `wiki.ts`, `agile.ts`, `avatar.ts`: auth probe/verify, JQL search, issue detail, state transitions, comments, live summaries, projects/boards/sprints, saved filter scopes, field rows, wiki conversion, account health, pinned projects and agent instructions |
+| Panel service routes | `service/editing.ts`: `/edit/meta`, `/edit/update`, `/edit/comment`, `/edit/projects`, `/edit/people` using the secret editing token, with Jira field-error mapping and CA handling |
+| Rail panel | `panel/main.ts`, `view.ts`, `select.ts`, `markdown.ts`, `jql-assist.ts`: SDK UI kit and host theme tokens, `host.tracker` reads, grouped token select, safe Markdown renderer, inline editing, saved views, mobile layout |
+| Background | `background/`: `/jira` slash command and selection/message background actions (`Link Jira issue`, `Link Jira issues in message`, `Copy Jira branch name`, `Summarize Jira issue to chat`, `Start session from Jira issue`) |
+| Status section | `status/`: Work Status Jira issues linked to the current session and assigned-open count |
+| Demo | `docs/index.html` interactive mock panel and `scripts/capture-screenshots.sh` headless Chrome screenshot capture |
+
+The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
 ## Development
 
-```bash
+```sh
 bun install --frozen-lockfile
-bun run build      # bundles service/main.ts -> service/main.js
-bun test
+bun run build      # bundles panel, status, background and service main.js files
+bun test           # unit, service, wiki/markdown and happy-dom select tests
 bun run check      # tsc + tests + openchamber-guest-check
+bun run demo:shots # regenerate docs/screenshots/*.png from docs/index.html
 ```
 
-The committed `service/main.js` is what OpenChamber runs; rebuild it after
-changing the service sources.
+The built `panel/main.js`, `status/main.js`, `background/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
+
+The demo page needs no server or OpenChamber: open `docs/index.html` directly, and use `?shot=list|project|people|preview|inline|edit` for isolated panel stages. Every name, project and issue in the demo is fictional.
+
+### Releasing
+
+1. Raise `version` in `package.json`, run `bun run build`, commit and push `main`.
+2. Tag and push using the new version: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin main vX.Y.Z`.
+
+## Third-party and licence
+
+| Project | What for | Licence |
+| --- | --- | --- |
+| [OpenChamber](https://github.com/openchamber/openchamber) | the host: tracker board, picker, chips, Work Status, extension runtime | see its repository |
+| [@openchamber/sdk](https://www.npmjs.com/package/@openchamber/sdk) | extension host, tracker and UI contracts | see its package |
+| [happy-dom](https://github.com/capricorn86/happy-dom) | DOM test environment (development) | MIT |
+
+Jira and Atlassian are trademarks of Atlassian. This is an independent extension, not affiliated with or endorsed by Atlassian.
+
+MIT. See [`LICENSE`](LICENSE).

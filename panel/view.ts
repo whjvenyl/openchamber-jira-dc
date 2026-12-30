@@ -134,6 +134,22 @@ export const childrenProgress = (item: GuestTrackerItem): { done: number; total:
   };
 };
 
+export const hasActivePanelFilters = (state: {
+  project: string | null;
+  state: string;
+  people: string;
+  search: string;
+  activePreset: string | null;
+  activeSavedFilter: string | null;
+}): boolean => (
+  state.project !== null
+  || state.state !== 'all'
+  || state.people !== 'any'
+  || state.search.trim() !== ''
+  || state.activePreset !== null
+  || state.activeSavedFilter !== null
+);
+
 export type ProjectOption = { id: string; label: string; hint?: string };
 
 // Project filter options use the project key as the compact trigger label and

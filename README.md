@@ -81,7 +81,9 @@ Multiple account/server pairs can be connected and switched.
   with segmented quick filters (My open, In progress, My bugs) plus your own
   **Save view** quick filters (a named project/state/people/search snapshot
   stored per account in `host.storage`, applied with one click and removed with
-  ×), recent searches per account, searchable project and person pickers plus a
+  ×), a **Clear** action when any filter is active (resets project to all,
+  state to all, people to any, clears search and quick-filter highlights),
+  recent searches per account, searchable project and person pickers plus a
   compact state select, search with issue-key autocomplete, read-only
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and

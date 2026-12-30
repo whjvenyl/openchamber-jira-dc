@@ -6,6 +6,7 @@ import {
   dedupeRecent,
   detailMetaRows,
   issueKeyFromInput,
+  hasActivePanelFilters,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   personOptionsFrom,
@@ -113,6 +114,17 @@ describe('Jira rail panel helpers', () => {
     ]);
     const merged = mergePersonOptions(options, personOptionsFrom([{ username: 'alan', name: 'Alan' }]));
     expect(merged.map((option) => option.id)).toEqual(['user:alan', 'user:MONA', 'user:mona', 'user:zoe']);
+  });
+
+  test('detects whether any filter or quick filter is active for Clear', () => {
+    const cleared = { project: null, state: 'all', people: 'any', search: '', activePreset: null, activeSavedFilter: null };
+    expect(hasActivePanelFilters(cleared)).toBe(false);
+    expect(hasActivePanelFilters({ ...cleared, project: 'PISA' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, state: 'open' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, people: 'me' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, search: 'login' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, activePreset: 'my-open' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, activeSavedFilter: 'user-1' })).toBe(true);
   });
 
   test('maps state options, presets and recent searches', () => {

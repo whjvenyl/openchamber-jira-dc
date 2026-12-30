@@ -28,6 +28,7 @@ import {
   childrenProgress,
   commentsCountLabel,
   detailMetaRows,
+  hasActivePanelFilters,
   issueKeyFromInput,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
@@ -489,6 +490,14 @@ quickHead.append(el('span', 'oc-filter-heading', 'Quick filters'));
 filters.append(quickHead);
 const quickActions = el('div', 'oc-quick-actions');
 quickHead.append(quickActions);
+const clearBox = el('span', 'oc-quick-clear oc-hidden');
+quickActions.append(clearBox);
+mountButton(clearBox, {
+  label: 'Clear',
+  variant: 'ghost',
+  size: 'xs',
+  onClick: () => clearAllFilters(),
+});
 mountButton(quickActions, {
   label: 'Save view',
   variant: 'ghost',
@@ -512,6 +521,7 @@ const syncPresetButtons = (): void => {
   for (const button of presetButtons) {
     button.handle.update({ variant: button.id === activePreset ? 'secondary' : 'ghost' });
   }
+  syncClearButton();
 };
 for (const preset of PRESET_DEFS) {
   const handle = mountButton(presetBox, {
@@ -554,6 +564,41 @@ function paintSavedFilters(): void {
     wrap.append(remove);
     savedPillBox.append(wrap);
   }
+  syncClearButton();
+}
+
+function syncClearButton(): void {
+  clearBox.classList.toggle('oc-hidden', !hasActivePanelFilters({
+    project: projectFilter,
+    state: stateFilter,
+    people: peopleFilter,
+    search,
+    activePreset,
+    activeSavedFilter,
+  }));
+}
+
+function clearAllFilters(): void {
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+  }
+  projectFilter = null;
+  stateFilter = 'all';
+  peopleFilter = 'any';
+  search = '';
+  query = null;
+  activePreset = null;
+  activeSavedFilter = null;
+  projectSelect.update({ value: 'all' });
+  stateSelect.update({ value: stateFilter });
+  updatePeopleSelect();
+  searchField.update({ value: '' });
+  suggestBox.classList.add('oc-hidden');
+  updatePreview('');
+  syncPresetButtons();
+  paintSavedFilters();
+  void reload();
 }
 
 function selectedPersonUsername(): string | null {

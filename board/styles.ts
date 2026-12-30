@@ -62,11 +62,21 @@ export const BOARD_STYLE = `
   .board-detail .oc-detail-pane { min-height: 0; }
   .board-detail .oc-detail-scroll { padding: 10px 12px 14px; }
   .board-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 40px 16px; color: var(--oc-muted); font-size: 12px; text-align: center; }
-  .board-loading-spinner { display: inline-flex; align-items: center; color: var(--oc-muted); }
+  .board-loading-spinner { display: inline-flex; align-items: center; width: 14px; height: 14px; color: var(--oc-muted); }
+  .board-loading-spinner.board-spinner-idle { visibility: hidden; }
   .board-spinner-icon { width: 14px; height: 14px; flex: none; animation: board-spin 0.85s linear infinite; }
   .board-columns.board-refreshing { opacity: 0.55; pointer-events: none; transition: opacity 0.15s ease; }
-  .board-loading-state { display: flex; align-items: center; justify-content: center; flex: 1 1 auto; min-width: 100%; padding: 48px 0; color: var(--oc-muted); }
-  .board-loading-icon { width: 20px; height: 20px; animation: board-spin 0.85s linear infinite; }
+  .board-columns-skeleton .board-column { pointer-events: none; }
+  .board-skeleton-line { display: block; height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--oc-fg) 9%, transparent); animation: board-skeleton-pulse 1.4s ease-in-out infinite; }
+  .board-skeleton-title { width: 88px; height: 12px; }
+  .board-skeleton-count { width: 18px; height: 10px; }
+  .board-skeleton-card { display: flex; flex-direction: column; gap: 7px; min-height: 76px; padding: 10px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 1px); background: var(--oc-bg); }
+  .board-skeleton-key { width: 54px; height: 8px; }
+  .board-skeleton-card-title { width: 86%; height: 11px; }
+  .board-skeleton-card-title.board-skeleton-short { width: 58%; }
+  .board-skeleton-foot { width: 72px; height: 8px; margin-top: 4px; }
+  @keyframes board-skeleton-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .board-skeleton-line { animation: none; } }
   @keyframes board-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .board-spinner-icon, .board-loading-icon { animation-duration: 1.8s; }

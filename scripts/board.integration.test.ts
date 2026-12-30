@@ -63,6 +63,11 @@ const boardIssue = {
   parent: null,
 };
 
+type RunBoardOptions = {
+  holdBoard?: boolean;
+  initialStorage?: Record<string, unknown>;
+};
+
 const runBoard = async (scenario: (ctx: {
   child: Window;
   rootNode: HTMLElement;
@@ -70,7 +75,8 @@ const runBoard = async (scenario: (ctx: {
   startedSessions: Message[];
   toasts: string[];
   storage: Map<string, unknown>;
-}) => Promise<void>) => {
+  releaseBoard: () => void;
+}) => Promise<void>, options: RunBoardOptions = {}) => {
   const [html, bundle] = await Promise.all([
     readFile(resolve(root, 'board/index.html'), 'utf8'),
     readFile(resolve(root, 'board/main.js'), 'utf8'),
@@ -87,8 +93,9 @@ const runBoard = async (scenario: (ctx: {
   const calls: Array<{ path: string; body: Message }> = [];
   const toasts: string[] = [];
   const startedSessions: Message[] = [];
-  const storage = new Map<string, unknown>();
+  const storage = new Map<string, unknown>(Object.entries(options.initialStorage ?? {}));
   let closed = false;
+  let pendingBoardRelease: (() => void) | null = null;
   const hostPort = {
     postMessage: (message: Message) => {
       if (closed || !message || message.channel !== CHANNEL) return;
@@ -202,7 +209,15 @@ const runBoard = async (scenario: (ctx: {
         const request = message.payload as { path: string; body?: string };
         const body = request.body ? JSON.parse(request.body) as Message : {};
         calls.push({ path: request.path, body });
-        const ok = (data: unknown) => respond({ status: 200, body: JSON.stringify({ ok: true, data }) });
+        const send = (payload: unknown, ok = true, error?: string) => {
+          const deliver = () => respond(payload, ok, error);
+          if (request.path === '/edit/board' && options.holdBoard) {
+            pendingBoardRelease = deliver;
+            return;
+          }
+          deliver();
+        };
+        const ok = (data: unknown) => send({ status: 200, body: JSON.stringify({ ok: true, data }) });
         if (request.path === '/edit/board-scopes') {
           const startAt = Number(body.startAt ?? 0);
           if (startAt >= 50) {
@@ -275,7 +290,7 @@ const runBoard = async (scenario: (ctx: {
           ok({ identifier: 'ORBIT-210', transitioned: true });
           return;
         }
-        respond({ status: 404, body: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No fixture route.' } }) });
+        send({ status: 404, body: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No fixture route.' } }) });
         return;
       }
       if (message.type === 'toast') {
@@ -296,7 +311,14 @@ const runBoard = async (scenario: (ctx: {
 
   try {
     child.eval(bundle);
-    await scenario({ child, rootNode, serviceCalls: calls, startedSessions, toasts, storage });
+    await scenario({
+      child, rootNode, serviceCalls: calls, startedSessions, toasts, storage,
+      releaseBoard: () => {
+        const deliver = pendingBoardRelease;
+        pendingBoardRelease = null;
+        deliver?.();
+      },
+    });
   } finally {
     closed = true;
     await child.happyDOM.close();
@@ -310,7 +332,7 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.textContent).toContain('To Do');
       expect(rootNode.textContent).toContain('In Progress');
       expect(rootNode.textContent).toContain('Done');
-      expect(rootNode.querySelector('.board-loading-spinner')?.classList.contains('oc-hidden')).toBe(true);
+      expect(rootNode.querySelector('.board-loading-spinner')?.classList.contains('board-spinner-idle')).toBe(true);
       expect(rootNode.querySelector('.board-status')?.textContent).toBe('');
       const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-filters .oc-sdk-select'));
       expect(selects).toHaveLength(2);
@@ -438,5 +460,44 @@ describe('Jira board page integration harness', () => {
 
       await flush();
     });
+  });
+
+  test('renders board skeleton columns and toolbar before board data loads', async () => {
+    const initialStorage = {
+      'jira-board-server': JSON.stringify({ issueUrl, providerId: 'ext-jira-datacenter' }),
+      'jira-board-scope': 'board-11',
+      'jira-board-scope-label': 'Orbit Scrum',
+      'jira-board-scope-project': 'ORBIT',
+      'jira-board-people': 'any',
+      'jira-board-query': '',
+      'jira-board-columns': JSON.stringify({
+        scopeId: 'board-11',
+        columns: [
+          { id: 'to-do', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] },
+          { id: 'in-progress', name: 'In Progress', statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'] },
+          { id: 'done', name: 'Done', statusIds: ['5'], statusNames: ['Done'], categories: ['done'] },
+        ],
+      }),
+    };
+    await runBoard(async ({ rootNode, releaseBoard }) => {
+      await waitFor(
+        () => rootNode.querySelector('.board-columns-skeleton .board-column-title')?.textContent === 'To Do',
+        'cached board skeleton columns',
+      );
+      expect(rootNode.querySelector('.board-heading')?.textContent).toBe('Jira Board');
+      expect(rootNode.querySelectorAll('.board-filters .oc-sdk-trigger')).toHaveLength(2);
+      expect(rootNode.querySelectorAll('.board-filters .oc-sdk-trigger')[0]?.textContent).toContain('Orbit Scrum');
+      expect(rootNode.querySelector('.board-search')).not.toBeNull();
+      expect(rootNode.querySelectorAll('.board-skeleton-card').length).toBeGreaterThan(0);
+      expect(Array.from(rootNode.querySelectorAll('.board-columns-skeleton .board-column-title')).map((node) => node.textContent))
+        .toEqual(['To Do', 'In Progress', 'Done']);
+      expect(rootNode.querySelectorAll('.board-card')).toHaveLength(0);
+      expect(rootNode.querySelector('.board-columns')?.getAttribute('aria-busy')).toBe('true');
+      releaseBoard();
+      await waitFor(() => rootNode.querySelector('.board-card') !== null, 'board card after release');
+      expect(rootNode.querySelector('.board-columns-skeleton')).toBeNull();
+      expect(rootNode.querySelector('.board-columns')?.getAttribute('aria-busy')).toBe('false');
+      expect(rootNode.querySelectorAll('.board-card')).toHaveLength(1);
+    }, { holdBoard: true, initialStorage });
   });
 });

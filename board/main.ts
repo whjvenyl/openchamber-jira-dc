@@ -60,6 +60,7 @@ if (!root) throw new Error('Missing #root');
 const BOARD_SCOPE_KEY = 'jira-board-scope';
 const BOARD_QUERY_KEY = 'jira-board-query';
 const BOARD_SERVER_KEY = 'jira-board-server';
+const BOARD_COLUMNS_KEY = 'jira-board-columns';
 const BOARD_SCOPE_LABEL_KEY = 'jira-board-scope-label';
 const BOARD_SCOPE_PROJECT_KEY = 'jira-board-scope-project';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
@@ -90,8 +91,9 @@ let scopeSeq = 0;
 let scopeQuery = '';
 let scopeSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let boardData: EditBoardData | null = null;
+let cachedColumns: EditBoardColumn[] = [];
 let boardByKey = new Map<string, EditBoardIssue>();
-let loading = false;
+let loading = true;
 let loadSeq = 0;
 let query = '';
 let searchReloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -146,6 +148,7 @@ const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
     selectedContainerId = id;
     selectedScopeLabel = scopeLabelFor(id);
     scopeProjectKey = null;
+    cachedColumns = [];
     void persistSetting(BOARD_SCOPE_PROJECT_KEY, '');
     updateSearchPreview();
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
@@ -183,9 +186,10 @@ searchInput.placeholder = 'Search or filter JQL…';
 searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL');
 toolbar.append(searchInput);
 
-const loadingSpinner = el('span', 'board-loading-spinner oc-hidden');
+const loadingSpinner = el('span', 'board-loading-spinner board-spinner-idle');
 loadingSpinner.setAttribute('role', 'status');
 loadingSpinner.setAttribute('aria-label', 'Refreshing board');
+loadingSpinner.setAttribute('aria-hidden', 'true');
 loadingSpinner.append(filledIcon(LOADER_ICON, 'board-spinner-icon'));
 const refreshBox = el('div');
 const newBox = el('div');
@@ -845,15 +849,46 @@ const paintCard = (issue: EditBoardIssue): HTMLElement => {
 };
 
 const paintBoard = (): void => {
-  loadingSpinner.classList.toggle('oc-hidden', !loading);
+  loadingSpinner.classList.toggle('board-spinner-idle', !loading);
+  loadingSpinner.setAttribute('aria-hidden', loading ? 'false' : 'true');
+  boardColumns.setAttribute('aria-busy', loading ? 'true' : 'false');
+  boardColumns.classList.remove('board-columns-skeleton');
   boardColumns.replaceChildren();
   boardColumns.classList.toggle('board-refreshing', loading && boardData !== null);
   if (loading && !boardData) {
-    const loadingState = el('div', 'board-loading-state');
-    loadingState.append(filledIcon(LOADER_ICON, 'board-loading-icon'));
-    boardColumns.append(loadingState);
+    boardColumns.classList.add('board-columns-skeleton');
+    const skeletonColumns: EditBoardColumn[] = cachedColumns.length > 0
+      ? cachedColumns
+      : [1, 2, 3].map((index) => ({
+        id: `skeleton-${index}`,
+        name: '',
+        statusIds: [],
+        statusNames: [],
+        categories: [],
+      }));
+    for (const column of skeletonColumns) {
+      const skeleton = el('div', 'board-column');
+      skeleton.setAttribute('aria-hidden', 'true');
+      const head = el('div', 'board-column-head');
+      if (column.name !== '') head.append(el('h2', 'board-column-title', column.name), el('span', 'board-skeleton-line board-skeleton-count'));
+      else head.append(el('span', 'board-skeleton-line board-skeleton-title'), el('span', 'board-skeleton-line board-skeleton-count'));
+      const list = el('div', 'board-column-list');
+      for (let cardIndex = 0; cardIndex < 2; cardIndex += 1) {
+        const card = el('div', 'board-skeleton-card');
+        card.append(
+          el('span', 'board-skeleton-line board-skeleton-key'),
+          el('span', 'board-skeleton-line board-skeleton-card-title'),
+          el('span', 'board-skeleton-line board-skeleton-card-title board-skeleton-short'),
+          el('span', 'board-skeleton-line board-skeleton-foot'),
+        );
+        list.append(card);
+      }
+      skeleton.append(head, list);
+      boardColumns.append(skeleton);
+    }
     return;
   }
+  boardColumns.classList.remove('board-columns-skeleton');
   if (!boardData) {
     const empty = el('div', 'board-empty');
     empty.append(el('p', undefined, errorMessage ?? 'Choose a Jira board, sprint or project to load.'));
@@ -959,6 +994,15 @@ async function loadBoard(fresh = false): Promise<void> {
     if (seq !== loadSeq) return;
     boardData = data;
     boardByKey = new Map(data.issues.map((issue) => [issue.identifier, issue]));
+    cachedColumns = data.columns.map((column) => ({
+      id: column.id,
+      name: column.name,
+      statusIds: [...column.statusIds],
+      statusNames: [...column.statusNames],
+      categories: [...column.categories],
+    }));
+    const columnsPayload = { scopeId: selectedContainerId, columns: cachedColumns };
+    void persistSetting(BOARD_COLUMNS_KEY, JSON.stringify(columnsPayload));
     scopeProjectKey = data.scope.projectKey ?? dominantProjectKey(data.issues.map((issue) => issue.identifier)) ?? scopeProjectKey;
     if (scopeProjectKey) void persistSetting(BOARD_SCOPE_PROJECT_KEY, scopeProjectKey);
   } catch (error) {
@@ -1041,18 +1085,42 @@ type StoredBoardSettings = {
 const readStoredBoardSettings = async (): Promise<StoredBoardSettings> => {
   const stored: StoredBoardSettings = { scope: '', scopeLabel: '', scopeProject: '', people: '', query: '' };
   try {
-    const [scopeValue, scopeLabelValue, scopeProjectValue, peopleValue, queryValue] = await Promise.all([
+    const [scopeValue, scopeLabelValue, scopeProjectValue, peopleValue, queryValue, columnsValue] = await Promise.all([
       host.storage.get(BOARD_SCOPE_KEY),
       host.storage.get(BOARD_SCOPE_LABEL_KEY),
       host.storage.get(BOARD_SCOPE_PROJECT_KEY),
       host.storage.get(BOARD_PEOPLE_KEY),
       host.storage.get(BOARD_QUERY_KEY),
+      host.storage.get(BOARD_COLUMNS_KEY),
     ]);
     if (typeof scopeValue === 'string') stored.scope = scopeValue;
     if (typeof scopeLabelValue === 'string') stored.scopeLabel = scopeLabelValue;
     if (typeof scopeProjectValue === 'string') stored.scopeProject = scopeProjectValue;
     if (typeof peopleValue === 'string') stored.people = peopleValue;
     if (typeof queryValue === 'string') stored.query = queryValue.slice(0, 300);
+    if (typeof columnsValue === 'string') {
+      try {
+        const parsed = JSON.parse(columnsValue) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const value = parsed as Record<string, unknown>;
+          if (value.scopeId === stored.scope && Array.isArray(value.columns)) {
+            cachedColumns = value.columns
+              .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry))
+              .filter((entry) => typeof entry.id === 'string' && typeof entry.name === 'string')
+              .map((entry) => ({
+                id: entry.id as string,
+                name: entry.name as string,
+                statusIds: Array.isArray(entry.statusIds) ? entry.statusIds.filter((item): item is string => typeof item === 'string') : [],
+                statusNames: Array.isArray(entry.statusNames) ? entry.statusNames.filter((item): item is string => typeof item === 'string') : [],
+                categories: Array.isArray(entry.categories) ? entry.categories.filter((item): item is string => typeof item === 'string') : [],
+              }))
+              .slice(0, 20);
+          }
+        }
+      } catch {
+        cachedColumns = [];
+      }
+    }
   } catch {
     // storage is optional
   }

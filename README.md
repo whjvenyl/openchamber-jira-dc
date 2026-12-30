@@ -78,8 +78,9 @@ Multiple account/server pairs can be connected and switched.
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
 - **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
-  with quick filters (My open, In progress, My bugs), recent searches per
-  account, people/state filters, search with issue-key autocomplete, read-only
+  with segmented quick filters (My open, In progress, My bugs), recent searches
+  per account, compact project/state/people selects, search with issue-key
+  autocomplete, read-only
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and
   label tags. Paste an issue key or Jira link into search to open it directly.
@@ -100,7 +101,10 @@ Multiple account/server pairs can be connected and switched.
   Jira Data Center and read only by the extension service; the panel calls the
   service's `/edit/meta` and `/edit/update` routes through `host.serviceRequest`.
   Comment posting uses the same secret editing token through `/edit/comment`
-  (Markdown → Jira wiki markup). The native board issue detail remains
+  (Markdown → Jira wiki markup). The project filter lists projects from Jira
+  when the editing token is set (`/edit/projects`) and falls back to projects
+  seen in loaded issues otherwise, then passes the selected project key as the
+  native `containerId` list scope. The native board issue detail remains
   read-only for fields until upstream `items.update` lands (openchamber#7647).
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and

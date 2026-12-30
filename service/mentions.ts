@@ -12,7 +12,7 @@ import { TOKENS_SETTING } from './editing/constants.ts';
 import { createEditingContext } from './editing/context.ts';
 import { EditingError } from './editing/types.ts';
 import { normalizeMentionServer, type MentionServers } from './mention-servers.ts';
-import { buildJql, escapeJqlString, isRecord, normalizeIssueKey, textOf } from './jira/rules.ts';
+import { escapeJqlString, isProjectKey, isRecord, normalizeIssueKey, normalizeProjectKey, textOf } from './jira/rules.ts';
 import { wikiToMarkdown } from './jira/wiki.ts';
 import type { JiraJsonRequester } from './editing/types.ts';
 
@@ -84,16 +84,102 @@ const knownServers = async (options: MentionsHandlerOptions): Promise<string[]> 
   return servers;
 };
 
-const jqlFor = (query: string): string => {
-  const trimmed = query.trim().slice(0, MAX_QUERY_CHARS);
-  if (trimmed === '') return 'ORDER BY updated DESC';
-  try {
-    const built = buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, query: trimmed }, []);
-    if (!built.matchesNothing && built.jql.trim() !== '') return built.jql;
-  } catch {
-    // Fall back to a plain text search when the query is not a usable JQL expression.
+type MentionState = 'open' | 'all' | 'done' | 'inprogress';
+type MentionQuery = {
+  state: MentionState;
+  conditions: string[];
+  text: string[];
+};
+
+const quoted = (value: string): string => `"${escapeJqlString(value)}"`;
+const personCondition = (field: 'assignee' | 'reporter', value: string): string => {
+  const lowered = value.toLowerCase();
+  if (lowered === 'me') return `${field} = currentUser()`;
+  if (lowered === 'none' || lowered === 'unassigned') return `${field} is EMPTY`;
+  return `${field} = ${quoted(value)}`;
+};
+
+const parseMentionQuery = (query: string, scoped: boolean): MentionQuery => {
+  const tokens = query.split(/[\s,]+/).map((token) => token.trim()).filter(Boolean).slice(0, 32);
+  if (!scoped) return { state: 'open', conditions: [], text: tokens };
+  const exactKey = tokens.length === 1 ? normalizeIssueKey(tokens[0]) : null;
+  if (exactKey) return { state: 'all', conditions: [`key = ${quoted(exactKey)}`], text: [] };
+  const parsed: MentionQuery = { state: 'open', conditions: [], text: [] };
+  for (const token of tokens) {
+    const colon = token.indexOf(':');
+    if (colon > 0) {
+      const key = token.slice(0, colon).toLowerCase();
+      const value = token.slice(colon + 1).trim();
+      const lowered = value.toLowerCase();
+      if (value !== '') {
+        if ((key === 'is' || key === 'state') && ['open', 'all', 'done', 'closed', 'inprogress', 'in-progress'].includes(lowered)) {
+          parsed.state = lowered === 'open' ? 'open'
+            : lowered === 'all' ? 'all'
+            : lowered === 'done' || lowered === 'closed' ? 'done'
+            : 'inprogress';
+          continue;
+        }
+        if (key === 'assignee') {
+          parsed.conditions.push(personCondition('assignee', value));
+          continue;
+        }
+        if (key === 'reporter') {
+          parsed.conditions.push(personCondition('reporter', value));
+          continue;
+        }
+        if (key === 'project' && isProjectKey(value)) {
+          parsed.conditions.push(`project = ${quoted(normalizeProjectKey(value) ?? value)}`);
+          continue;
+        }
+        if (key === 'status') {
+          parsed.conditions.push(`status = ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'type' || key === 'issuetype') {
+          parsed.conditions.push(`issuetype = ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'priority') {
+          parsed.conditions.push(`priority = ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'label' || key === 'labels') {
+          parsed.conditions.push(`labels = ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'title' || key === 'summary') {
+          parsed.conditions.push(`summary ~ ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'desc' || key === 'description') {
+          parsed.conditions.push(`description ~ ${quoted(value)}`);
+          continue;
+        }
+        if (key === 'text') {
+          parsed.text.push(value);
+          continue;
+        }
+        if ((key === 'key' || key === 'ticket') && normalizeIssueKey(value)) {
+          parsed.conditions.push(`key = ${quoted(normalizeIssueKey(value)!)}`);
+          continue;
+        }
+      }
+    }
+    const issueKey = normalizeIssueKey(token);
+    if (issueKey) parsed.conditions.push(`key = ${quoted(issueKey)}`);
+    else parsed.text.push(token);
   }
-  return `text ~ "${escapeJqlString(trimmed)}" ORDER BY updated DESC`;
+  return parsed;
+};
+
+const jqlFor = (query: string, scoped: boolean): string => {
+  const parsed = parseMentionQuery(query.slice(0, MAX_QUERY_CHARS), scoped);
+  const conditions = [...parsed.conditions];
+  if (parsed.state === 'open') conditions.unshift('statusCategory != Done');
+  else if (parsed.state === 'done') conditions.unshift('statusCategory = Done');
+  else if (parsed.state === 'inprogress') conditions.unshift('statusCategory = "In Progress"');
+  for (const term of parsed.text) conditions.push(`text ~ ${quoted(term)}`);
+  return `${conditions.length > 0 ? `${conditions.join(' AND ')} ` : ''}ORDER BY updated DESC`;
 };
 
 const itemFromIssue = (server: string, raw: unknown): MentionsItem | null => {
@@ -119,11 +205,15 @@ const itemFromIssue = (server: string, raw: unknown): MentionsItem | null => {
 const search = async (body: string, options: MentionsHandlerOptions): Promise<MentionsReply> => {
   const request = readJson(body);
   if (!request || typeof request.query !== 'string') return { status: 400, body: { error: 'invalid-request' } };
+  const rawQuery = request.query.trim();
+  const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
+  if (scope?.[1]?.toLowerCase() === 'pr') return { status: 200, body: { items: [] } };
+  const scoped = scope?.[1]?.toLowerCase() === 'jira';
   const servers = await knownServers(options);
   if (servers.length === 0) return { status: 200, body: { items: [] } };
 
   const ctx = createEditingContext({ readSettings: options.readSettings, ...(options.request ? { request: options.request } : {}) });
-  const jql = jqlFor(request.query.slice(0, MAX_QUERY_CHARS));
+  const jql = jqlFor(scoped ? (scope?.[2] ?? '') : rawQuery, scoped);
   const timeoutMs = Math.max(100, options.searchTimeoutMs ?? 1_800);
   const items: MentionsItem[] = [];
   const seen = new Set<string>();

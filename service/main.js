@@ -3274,7 +3274,7 @@ var createServiceServer = ({
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. Type @ for Jira issues; chips carry context. Selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
+- Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's tracker surfaces read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. Type @ for Jira issues; use jira: scope (jira:PROJ-123 or jira:is:open,login); chips carry context. Chat actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, projects and Jira Software boards with active sprints as group scopes. The Jira rail panel has quick filters plus saved views (scope/state/people/search per account in host storage), recent searches, grouped token-searching scope (Defined filters including Jira favourite filters, Boards, Active sprints, Projects), person pickers, search by issue key/link with autocomplete, natural-language JQL preview with Apply, and raw JQL passthrough when search starts with jql: (for example jql: project = PROJ ORDER BY created DESC).
 - Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill for workflow transitions, core metadata with Show more fields, Expand controls for long values/descriptions/comments, Markdown descriptions/comments, sub-issues, issue links, image attachments with lightbox and upload up to 4 MB, and Open in Jira.
 - Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview, Jira [~username] wiki mentions, staged file attachments up to 4 MB and editing/deleting your own comments; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. Action bar: Start agent, Add to chat (link/summary), branch copy and Open issue.
@@ -5977,16 +5977,100 @@ var knownServers = async (options) => {
   }
   return servers;
 };
-var jqlFor = (query) => {
-  const trimmed = query.trim().slice(0, MAX_QUERY_CHARS);
-  if (trimmed === "")
-    return "ORDER BY updated DESC";
-  try {
-    const built = buildJql({ state: "all", people: "any", priority: "all", containerId: null, query: trimmed }, []);
-    if (!built.matchesNothing && built.jql.trim() !== "")
-      return built.jql;
-  } catch {}
-  return `text ~ "${escapeJqlString(trimmed)}" ORDER BY updated DESC`;
+var quoted = (value) => `"${escapeJqlString(value)}"`;
+var personCondition = (field, value) => {
+  const lowered = value.toLowerCase();
+  if (lowered === "me")
+    return `${field} = currentUser()`;
+  if (lowered === "none" || lowered === "unassigned")
+    return `${field} is EMPTY`;
+  return `${field} = ${quoted(value)}`;
+};
+var parseMentionQuery = (query, scoped) => {
+  const tokens = query.split(/[\s,]+/).map((token) => token.trim()).filter(Boolean).slice(0, 32);
+  if (!scoped)
+    return { state: "open", conditions: [], text: tokens };
+  const exactKey = tokens.length === 1 ? normalizeIssueKey(tokens[0]) : null;
+  if (exactKey)
+    return { state: "all", conditions: [`key = ${quoted(exactKey)}`], text: [] };
+  const parsed = { state: "open", conditions: [], text: [] };
+  for (const token of tokens) {
+    const colon = token.indexOf(":");
+    if (colon > 0) {
+      const key = token.slice(0, colon).toLowerCase();
+      const value = token.slice(colon + 1).trim();
+      const lowered = value.toLowerCase();
+      if (value !== "") {
+        if ((key === "is" || key === "state") && ["open", "all", "done", "closed", "inprogress", "in-progress"].includes(lowered)) {
+          parsed.state = lowered === "open" ? "open" : lowered === "all" ? "all" : lowered === "done" || lowered === "closed" ? "done" : "inprogress";
+          continue;
+        }
+        if (key === "assignee") {
+          parsed.conditions.push(personCondition("assignee", value));
+          continue;
+        }
+        if (key === "reporter") {
+          parsed.conditions.push(personCondition("reporter", value));
+          continue;
+        }
+        if (key === "project" && isProjectKey(value)) {
+          parsed.conditions.push(`project = ${quoted(normalizeProjectKey(value) ?? value)}`);
+          continue;
+        }
+        if (key === "status") {
+          parsed.conditions.push(`status = ${quoted(value)}`);
+          continue;
+        }
+        if (key === "type" || key === "issuetype") {
+          parsed.conditions.push(`issuetype = ${quoted(value)}`);
+          continue;
+        }
+        if (key === "priority") {
+          parsed.conditions.push(`priority = ${quoted(value)}`);
+          continue;
+        }
+        if (key === "label" || key === "labels") {
+          parsed.conditions.push(`labels = ${quoted(value)}`);
+          continue;
+        }
+        if (key === "title" || key === "summary") {
+          parsed.conditions.push(`summary ~ ${quoted(value)}`);
+          continue;
+        }
+        if (key === "desc" || key === "description") {
+          parsed.conditions.push(`description ~ ${quoted(value)}`);
+          continue;
+        }
+        if (key === "text") {
+          parsed.text.push(value);
+          continue;
+        }
+        if ((key === "key" || key === "ticket") && normalizeIssueKey(value)) {
+          parsed.conditions.push(`key = ${quoted(normalizeIssueKey(value))}`);
+          continue;
+        }
+      }
+    }
+    const issueKey = normalizeIssueKey(token);
+    if (issueKey)
+      parsed.conditions.push(`key = ${quoted(issueKey)}`);
+    else
+      parsed.text.push(token);
+  }
+  return parsed;
+};
+var jqlFor = (query, scoped) => {
+  const parsed = parseMentionQuery(query.slice(0, MAX_QUERY_CHARS), scoped);
+  const conditions = [...parsed.conditions];
+  if (parsed.state === "open")
+    conditions.unshift("statusCategory != Done");
+  else if (parsed.state === "done")
+    conditions.unshift("statusCategory = Done");
+  else if (parsed.state === "inprogress")
+    conditions.unshift('statusCategory = "In Progress"');
+  for (const term of parsed.text)
+    conditions.push(`text ~ ${quoted(term)}`);
+  return `${conditions.length > 0 ? `${conditions.join(" AND ")} ` : ""}ORDER BY updated DESC`;
 };
 var itemFromIssue = (server, raw) => {
   if (!isRecord2(raw))
@@ -6011,11 +6095,16 @@ var search = async (body, options) => {
   const request = readJson(body);
   if (!request || typeof request.query !== "string")
     return { status: 400, body: { error: "invalid-request" } };
+  const rawQuery = request.query.trim();
+  const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
+  if (scope?.[1]?.toLowerCase() === "pr")
+    return { status: 200, body: { items: [] } };
+  const scoped = scope?.[1]?.toLowerCase() === "jira";
   const servers = await knownServers(options);
   if (servers.length === 0)
     return { status: 200, body: { items: [] } };
   const ctx = createEditingContext({ readSettings: options.readSettings, ...options.request ? { request: options.request } : {} });
-  const jql = jqlFor(request.query.slice(0, MAX_QUERY_CHARS));
+  const jql = jqlFor(scoped ? scope?.[2] ?? "" : rawQuery, scoped);
   const timeoutMs = Math.max(100, options.searchTimeoutMs ?? 1800);
   const items = [];
   const seen = new Set;

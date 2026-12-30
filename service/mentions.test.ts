@@ -81,7 +81,7 @@ describe('Jira issue mentions', () => {
     expect(app.calls[0]?.method).toBe('GET');
     expect(app.calls[0]?.headers.authorization).toBe('Bearer tok');
     const query = new URL(app.calls[0]!.url).searchParams;
-    expect(query.get('jql')).toBe('text ~ "login" ORDER BY updated DESC');
+    expect(query.get('jql')).toBe('statusCategory != Done AND text ~ "login" ORDER BY updated DESC');
     expect(query.get('maxResults')).toBe('20');
   });
 
@@ -102,7 +102,35 @@ describe('Jira issue mentions', () => {
     expect(reply.body.items).toHaveLength(20);
     expect(reply.body.items[0].title).toBe('PROJ-1 Fix login flow');
     expect(reply.body.items[19].title).toBe('OPS-5 Fix login flow');
-    expect(new URL(calls[0]!).searchParams.get('jql')).toBe('ORDER BY updated DESC');
+    expect(new URL(calls[0]!).searchParams.get('jql')).toBe('statusCategory != Done ORDER BY updated DESC');
+  });
+
+  test('applies the shared @ scope contract with comma-separated Jira filters', async () => {
+    const searchJql = async (query: string): Promise<{ jql: string; items: any[]; calls: number }> => {
+      const app = build();
+      const reply = await call(app.handler, MENTIONS_SEARCH_PATH, { query });
+      return {
+        jql: app.calls.length > 0 ? new URL(app.calls[0]!.url).searchParams.get('jql') ?? '' : '',
+        items: reply.body.items,
+        calls: app.calls.length,
+      };
+    };
+    const other = await searchJql('pr:is:open,blubber');
+    expect(other).toEqual({ jql: '', items: [], calls: 0 });
+    expect((await searchJql('PR:85')).calls).toBe(0);
+
+    expect((await searchJql('jira:is:open,ee')).jql)
+      .toBe('statusCategory != Done AND text ~ "ee" ORDER BY updated DESC');
+    expect((await searchJql('JIRA:PROJ-123')).jql)
+      .toBe('key = "PROJ-123" ORDER BY updated DESC');
+    expect((await searchJql('jira:is:all,project:orbit,assignee:me,ee')).jql)
+      .toBe('project = "ORBIT" AND assignee = currentUser() AND text ~ "ee" ORDER BY updated DESC');
+    expect((await searchJql('jira:assignee:unassigned,reporter:ada,status:Open,type:Bug,priority:High,label:auth,title:login,desc:flow')).jql)
+      .toBe('statusCategory != Done AND assignee is EMPTY AND reporter = "ada" AND status = "Open" AND issuetype = "Bug" AND priority = "High" AND labels = "auth" AND summary ~ "login" AND description ~ "flow" ORDER BY updated DESC');
+    expect((await searchJql('jira:is:done,key:OPS-9')).jql)
+      .toBe('statusCategory = Done AND key = "OPS-9" ORDER BY updated DESC');
+    expect((await searchJql('is:open,login')).jql)
+      .toBe('statusCategory != Done AND text ~ "is:open" AND text ~ "login" ORDER BY updated DESC');
   });
 
   test('discovers servers from the per-server token map and ignores malformed searches', async () => {

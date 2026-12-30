@@ -1,0 +1,22 @@
+// Model-facing guidance installed through the host service callback. The host
+// stores the text and reads it in sessions; the service keeps no state.
+
+export const JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
+
+Jira Data Center:
+- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account.
+- The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes.
+- Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
+- Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.
+- State changes use the issue's available workflow transition to the target status. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
+- A refused write marks the Jira account as needing attention on its card until a write succeeds or the account is reconnected.
+- The extension has no create/edit-issue or attachment API; use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
+- Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
+
+type InstructionHost = {
+  setInstructions: (directory: string | null, text: string) => Promise<{ saved: true }>;
+};
+
+export const installInstructions = async (host: InstructionHost): Promise<void> => {
+  await host.setInstructions(null, JIRA_INSTRUCTIONS);
+};

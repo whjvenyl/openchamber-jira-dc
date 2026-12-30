@@ -62,6 +62,11 @@ Multiple account/server pairs can be connected and switched.
 - **Account health**: a refused write (403) marks the account card as needing
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
+- **Native extension surfaces**: a Jira rail panel (assigned/created/any issues,
+  state/priority/search filters, detail peek, Link to chat and Open issue) reads
+  through `host.tracker`; the `/jira` command links an issue by key or search;
+  a session action opens the Jira panel; and agent instructions describe the
+  Jira surfaces and Data Center limits.
 
 ## Development
 

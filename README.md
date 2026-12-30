@@ -69,11 +69,13 @@ Multiple account/server pairs can be connected and switched.
   reconnect clears it.
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and
-  **Link Jira issues in message** message action attach keys found in chat; and
-  agent instructions describe the Jira surfaces and Data Center limits. The
-  extension does not add a duplicate rail panel: the issues board, composer
-  picker, chips and issue detail already cover listing, filtering, detail,
-  state changes and comments.
+  **Link Jira issues in message** message action attach keys found in chat; the
+  **Copy Jira branch name** selection action copies `feature/KEY-slug`; the
+  **Summarize Jira issue to chat** selection action appends the issue and its
+  newest comments to the composer; and agent instructions describe the Jira
+  surfaces and Data Center limits. The extension does not add a duplicate rail
+  panel: the issues board, composer picker, chips and issue detail already
+  cover listing, filtering, detail, state changes and comments.
 
 ## Development
 

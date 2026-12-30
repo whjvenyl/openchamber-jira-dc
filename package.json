@@ -93,6 +93,20 @@
           "icon": "link",
           "where": "message",
           "mode": "background"
+        },
+        {
+          "id": "copy-jira-branch",
+          "label": "Copy Jira branch name",
+          "icon": "git-branch",
+          "where": "selection",
+          "mode": "background"
+        },
+        {
+          "id": "summarize-jira-issue",
+          "label": "Summarize Jira issue to chat",
+          "icon": "chat-new",
+          "where": "selection",
+          "mode": "background"
         }
       ]
     }

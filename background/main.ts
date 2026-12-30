@@ -11,6 +11,7 @@ import {
   type HostReadyContext,
   type ResolveRequest,
 } from '@openchamber/sdk';
+import { branchHintFor, detectKeys, summarizeForChat } from './helpers.ts';
 
 const host = connectHost();
 let ready: HostReadyContext | null = null;
@@ -58,37 +59,55 @@ const resolveIssue = async (args: string): Promise<AttachIssueRequest> => {
   return chipOf(first);
 };
 
-const keysInText = (text: string): string[] => {
-  const matches = text.match(/\b[A-Za-z][A-Za-z0-9_]*-\d+\b/g) ?? [];
-  return [...new Set(matches.map((value) => value.toUpperCase()))].slice(0, 5);
-};
+const actionText = (item: GuestActionItem): string =>
+  'text' in item && typeof item.text === 'string' ? item.text : '';
 
 const runAction = async (item: GuestActionItem) => {
   await readyPromise;
-  if (item.action !== 'link-jira-issue' && item.action !== 'link-jira-issues-in-message') {
-    throw new Error(`Unknown Jira action "${item.action}".`);
+  const text = actionText(item);
+  if (item.action === 'link-jira-issue' || item.action === 'link-jira-issues-in-message') {
+    const keys = detectKeys(text).slice(0, 5);
+    if (keys.length === 0) throw new Error('No Jira issue key found. Select an issue key like PROJ-123.');
+    const attached: string[] = [];
+    const missing: string[] = [];
+    for (const key of keys) {
+      const result = await host.tracker.get(key);
+      if (!result.connected) throw notConnected();
+      if (!result.item) {
+        missing.push(key);
+        continue;
+      }
+      await host.attach(chipOf(result.item));
+      attached.push(result.item.identifier);
+    }
+    if (attached.length === 0) throw new Error(`No visible Jira issue found for ${missing.join(', ')}.`);
+    const suffix = missing.length > 0 ? ` (${missing.length} not found)` : '';
+    await host.toast({
+      kind: missing.length > 0 ? 'info' : 'success',
+      message: attached.length === 1 ? `Linked ${attached[0]}${suffix}` : `Linked ${attached.length} Jira issues${suffix}`,
+    });
+    return;
   }
-  const text = 'text' in item && typeof item.text === 'string' ? item.text : '';
-  const keys = keysInText(text);
-  if (keys.length === 0) throw new Error('No Jira issue key found. Select an issue key like PROJ-123.');
-  const attached: string[] = [];
-  const missing: string[] = [];
-  for (const key of keys) {
+  if (item.action === 'copy-jira-branch' || item.action === 'summarize-jira-issue') {
+    const keys = detectKeys(text);
+    if (keys.length === 0) throw new Error('No Jira issue key found. Select an issue key like PROJ-123.');
+    const key = keys[0];
+    if (!key) throw new Error('No Jira issue key found.');
     const result = await host.tracker.get(key);
     if (!result.connected) throw notConnected();
-    if (!result.item) {
-      missing.push(key);
-      continue;
+    if (!result.item) throw new Error(`Jira issue ${key} was not found or is not visible.`);
+    if (item.action === 'copy-jira-branch') {
+      const hint = branchHintFor(result.item);
+      await host.writeClipboard(hint);
+      await host.toast({ kind: 'success', message: `Copied ${hint}` });
+      return;
     }
-    await host.attach(chipOf(result.item));
-    attached.push(result.item.identifier);
+    const summary = summarizeForChat(result.item);
+    await host.compose({ text: summary, mode: 'append' });
+    await host.toast({ kind: 'success', message: `Added ${result.item.identifier} to the composer` });
+    return;
   }
-  if (attached.length === 0) throw new Error(`No visible Jira issue found for ${missing.join(', ')}.`);
-  const suffix = missing.length > 0 ? ` (${missing.length} not found)` : '';
-  await host.toast({
-    kind: missing.length > 0 ? 'info' : 'success',
-    message: attached.length === 1 ? `Linked ${attached[0]}${suffix}` : `Linked ${attached.length} Jira issues${suffix}`,
-  });
+  throw new Error(`Unknown Jira action "${item.action}".`);
 };
 
 host.onAction(async (item) => {

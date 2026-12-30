@@ -1,0 +1,33 @@
+import { createTrackerOutbound } from '@openchamber/sdk';
+
+import { createJiraTrackerProvider } from './provider.ts';
+import { createServiceServer } from './server.ts';
+
+// Host-side service entrypoint for the Jira Data Center tracker. Tests build
+// the request handler through createServiceServer() without starting this file.
+
+const port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? '');
+const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
+
+if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === '') {
+  process.stderr.write('The service needs OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN.\n');
+  process.exit(1);
+}
+
+let outbound: ReturnType<typeof createTrackerOutbound>;
+try {
+  outbound = createTrackerOutbound({ env: process.env });
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+}
+const provider = createJiraTrackerProvider({ outbound });
+const server = createServiceServer({ token, tracker: (body) => provider.handle(body) });
+server.listen(port, '127.0.0.1');
+
+const stop = () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2_000).unref();
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);

@@ -1,0 +1,71 @@
+import { describe, expect, test } from 'bun:test';
+import type { Server } from 'node:http';
+
+import { createServiceServer, MAX_BODY } from './server.ts';
+
+const token = 'svc-tok';
+const auth = { authorization: `Bearer ${token}` };
+
+const start = async (tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} })) => {
+  const bodies: string[] = [];
+  const server: Server = createServiceServer({
+    token,
+    tracker: async (body) => {
+      bodies.push(body);
+      return tracker(body);
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('server did not bind');
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = (path: string, init: RequestInit = {}) => fetch(`${base}${path}`, {
+    ...init,
+    headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
+  });
+  return {
+    bodies,
+    request,
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+  };
+};
+
+describe('Jira tracker service server', () => {
+  test('requires the bearer token and serves health and tracker routes', async () => {
+    const app = await start(async (body) => body === 'bad' ? null : { ok: true, data: { echo: body } });
+    try {
+      expect((await app.request('/health')).status).toBe(401);
+      const health = await app.request('/health', { headers: auth });
+      expect(health.status).toBe(200);
+      expect(await health.json()).toEqual({ ok: true });
+
+      const ok = await app.request('/tracker', { method: 'POST', headers: auth, body: '{"v":1}' });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ ok: true, data: { echo: '{"v":1}' } });
+      const invalid = await app.request('/tracker', { method: 'POST', headers: auth, body: 'bad' });
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+      expect((await app.request('/missing', { headers: auth })).status).toBe(404);
+      expect(app.bodies).toEqual(['{"v":1}', 'bad']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('rejects oversized bodies and maps handler failures', async () => {
+    const app = await start(async () => { throw new Error('boom'); });
+    try {
+      const tooBig = await app.request('/tracker', {
+        method: 'POST',
+        headers: auth,
+        body: 'x'.repeat(MAX_BODY + 1),
+      });
+      expect(tooBig.status).toBe(413);
+      const failed = await app.request('/tracker', { method: 'POST', headers: auth, body: '{}' });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).toMatchObject({ ok: false, error: { code: 'TRACKER_FAILED' } });
+    } finally {
+      await app.close();
+    }
+  });
+});

@@ -1,0 +1,84 @@
+{
+  "name": "openchamber-jira",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Jira Data Center tracker for OpenChamber",
+  "type": "module",
+  "scripts": {
+    "build": "openchamber-guest-bundle --node service/main.ts service/main.js",
+    "test": "bun test",
+    "check": "tsc --noEmit && bun test && openchamber-guest-check"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.12.1"
+    },
+    "id": "jira-datacenter",
+    "name": "Jira Data Center",
+    "icon": "icon.svg",
+    "contributes": {
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "provides": [
+          "tracker"
+        ]
+      },
+      "tracker": {
+        "wire": 1,
+        "label": "Jira Data Center",
+        "instances": {
+          "kind": "user",
+          "label": "Jira server URL",
+          "placeholder": "https://jira.example.com"
+        },
+        "auth": {
+          "token": {
+            "header": "authorization",
+            "scheme": "bearer"
+          }
+        },
+        "capabilities": {
+          "multipleAccounts": true,
+          "stateUpdate": true,
+          "children": true,
+          "labels": true,
+          "priority": true,
+          "fields": false,
+          "filters": {
+            "people": true,
+            "priority": true,
+            "saved": false
+          },
+          "projectMapping": true,
+          "sessionComments": true,
+          "comments": true
+        },
+        "stateFilters": [
+          "open",
+          "all",
+          "todo",
+          "in-progress",
+          "done"
+        ],
+        "identifier": "key-number",
+        "urls": {
+          "item": [
+            "/browse/{id}"
+          ]
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "happy-dom": "21.0.4"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.12.1"
+  }
+}

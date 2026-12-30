@@ -1,0 +1,70 @@
+# Jira Data Center for OpenChamber
+
+A Jira Data Center / Server tracker for [OpenChamber](https://openchamber.dev).
+
+This extension adds Jira to OpenChamber's tracker surfaces: a Jira tab on the
+Issues and PRs board, issue search and previews, state transitions, comments,
+session links, project mapping and session comments. It talks to Jira's REST API
+v2 using a personal access token through OpenChamber's outbound proxy; the
+service never sees the token.
+
+It targets **Jira Data Center and Server**, not Jira Cloud (REST API v3 / ADF).
+For Jira Cloud, use the separate `openchamber-jira` Cloud extension.
+
+## Install
+
+1. Download or clone this folder.
+2. In OpenChamber open **Settings → Extensions** and add the folder path (or a
+   built ZIP).
+3. Approve the extension's tracker service and outbound access.
+
+The extension requires OpenChamber **2.12.1** or newer.
+
+## Connect
+
+1. In Jira create a **Personal Access Token** for your user.
+2. Open **Settings → Integrations → Extension accounts → Jira Data Center**.
+3. Enter the Jira server URL (for example `https://jira.example.com`) and the
+   token, then connect.
+4. Pick the Jira project/container where the board or picker asks for one.
+
+Multiple account/server pairs can be connected and switched.
+
+## Current support
+
+- `auth.probe` / `auth.verify`: Jira Data Center and Server detection, account
+  identity, and a check that at least one project is browseable; Jira Cloud URLs
+  are refused.
+- **Issues board / picker**: JQL search with text, project, state, people
+  (`any`, `me`, `created`) and priority filters, with cursor pagination.
+- **Issue detail**: summary, description, state, priority, labels, assignee,
+  project, parent, subtasks with progress, and up to 100 comments.
+- **State changes**: workflow transitions by target status id; a failed screen
+  requirement surfaces Jira's error.
+- **Comments**: `comments.create` posts a comment and also serves session
+  comments.
+- **Projects**: `containers.list` maps Jira projects; `states.list` reads project
+  statuses; `items.liveSummaries` refreshes linked issue states.
+- **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
+  links.
+
+Not yet implemented:
+
+- Agile boards/sprints (Jira Software API).
+- Saved filter scopes (`filters.saved` is off; `filters.list` is empty).
+- Custom field rows such as sprint/story points/due date/components/fix version
+  (`fields` is off).
+- Markdown/wiki conversion for issue descriptions and comments; Jira DC text is
+  passed through as returned.
+
+## Development
+
+```bash
+bun install --frozen-lockfile
+bun run build      # bundles service/main.ts -> service/main.js
+bun test
+bun run check      # tsc + tests + openchamber-guest-check
+```
+
+The committed `service/main.js` is what OpenChamber runs; rebuild it after
+changing the service sources.

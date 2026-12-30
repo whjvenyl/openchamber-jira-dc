@@ -82,6 +82,13 @@ describe('Jira wiki markup conversion', () => {
     expect(back).toContain('| 1 | 2 |');
   });
 
+  test('normalizes spaced and nested wiki emphasis so Markdown renders it', () => {
+    expect(wikiToMarkdown('Lieferobjekt: * Generelle Strategie * Wieviele')).toBe('Lieferobjekt: **Generelle Strategie** Wieviele');
+    expect(wikiToMarkdown('jedes dieser: *_Was wird versendet?_* Schema')).toBe('jedes dieser: ***Was wird versendet?*** Schema');
+    expect(wikiToMarkdown('A _ spaced _ word and -struck- text')).toBe('A *spaced* word and ~~struck~~ text');
+    expect(wikiToMarkdown('* \n* real item')).toBe('- real item');
+  });
+
   test('resolves attachments and relative links against Jira', () => {
     const attachments = new Map([
       ['log.png', 'https://jira.example.com/secure/attachment/1/log.png'],

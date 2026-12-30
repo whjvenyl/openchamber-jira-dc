@@ -94,10 +94,23 @@ const inlineWikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}
     const label = attachmentUrl ? target : 'image';
     return stashInline(`[${label}](${url})`);
   });
-  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before: string, content: string) => `${before}**${content}**`);
-  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before: string, content: string) => `${before}*${content}*`);
-  text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before: string, content: string) => `${before}~~${content}~~`);
-  text = text.replace(/(^|\s)\+([^\s+][^+\n]*?)\+(?=\s|[.,;:!?]|$)/g, (_match, before: string, content: string) => `${before}<u>${content}</u>`);
+  const trimInline = (content: string): string => content.trim();
+  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before: string, content: string) => {
+    const core = trimInline(content);
+    return core === '' ? `${before}${content}` : `${before}**${core}**`;
+  });
+  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before: string, content: string) => {
+    const core = trimInline(content);
+    return core === '' ? `${before}${content}` : `${before}*${core}*`;
+  });
+  text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before: string, content: string) => {
+    const core = trimInline(content);
+    return core === '' ? `${before}${content}` : `${before}~~${core}~~`;
+  });
+  text = text.replace(/(^|\s)\+([^\s+][^+\n]*?)\+(?=\s|[.,;:!?]|$)/g, (_match, before: string, content: string) => {
+    const core = trimInline(content);
+    return core === '' ? `${before}${content}` : `${before}<u>${core}</u>`;
+  });
   text = text.replace(/\\n/g, '  \n');
 
   text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index: string) => inlineCode[Number(index)] ?? '');
@@ -204,11 +217,13 @@ const wikiBlocksToMarkdown = (lines: readonly string[], blocks: readonly StoredB
 
     const list = /^([*#]+)\s+(.*)$/.exec(line);
     if (list) {
+      const content = (list[2] ?? '').trim();
+      index += 1;
+      if (content === '') continue;
       const marker = list[1] ?? '*';
       const level = Math.max(0, marker.length - 1);
       const ordered = marker.endsWith('#');
-      out.push(`${'  '.repeat(level)}${ordered ? '1.' : '-'} ${inlineWikiToMarkdown(list[2] ?? '', options)}`);
-      index += 1;
+      out.push(`${'  '.repeat(level)}${ordered ? '1.' : '-'} ${inlineWikiToMarkdown(content, options)}`);
       continue;
     }
 

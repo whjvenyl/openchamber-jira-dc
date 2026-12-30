@@ -44,7 +44,6 @@ describe('Jira custom fields', () => {
       { id: 'fix-version', label: 'Fix version', value: '1.0' },
       { id: 'reporter', label: 'Reporter', value: 'Mona Lisa' },
       { id: 'created', label: 'Created', value: '2026-01-01 12:30 UTC' },
-      { id: 'updated', label: 'Updated', value: '2026-01-02 03:04 UTC' },
     ]);
     expect(itemRowsOf({ components: [] }, ids)).toEqual([]);
   });

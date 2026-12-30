@@ -66,8 +66,8 @@ Multiple account/server pairs can be connected and switched.
 - **Saved filter scopes**: the account's favourite Jira filters appear as a
   scope; the filter is applied in JQL and evaluated by Jira.
 - **Item rows**: type, epic name, sprint, story points, due date, components,
-  fix version, reporter, created and updated show on the issue list and detail
-  when the site or issue has the value.
+  fix version, reporter and created show on the issue list and detail when the
+  site or issue has the value (the host already shows updatedAt).
 - **Wiki markup**: Jira DC descriptions and comments are converted from wiki
   markup to Markdown, and comments written in OpenChamber are sent back as wiki
   markup.

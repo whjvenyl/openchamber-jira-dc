@@ -135,7 +135,6 @@ export const itemRowsOf = (issueFields: Record<string, unknown>, ids: SiteFieldI
   push('fix-version', 'Fix version', namesOf(issueFields.fixVersions));
   push('reporter', 'Reporter', personName(issueFields.reporter));
   push('created', 'Created', dateText(issueFields.created));
-  push('updated', 'Updated', dateText(issueFields.updated));
   return rows;
 };
 

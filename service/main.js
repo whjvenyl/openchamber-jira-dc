@@ -921,7 +921,6 @@ var itemRowsOf = (issueFields, ids) => {
   push("fix-version", "Fix version", namesOf(issueFields.fixVersions));
   push("reporter", "Reporter", personName(issueFields.reporter));
   push("created", "Created", dateText(issueFields.created));
-  push("updated", "Updated", dateText(issueFields.updated));
   return rows;
 };
 var CUSTOM_FIELD = /^customfield_\d+$/;
@@ -1045,10 +1044,23 @@ var inlineWikiToMarkdown = (input, options = {}) => {
     const label = attachmentUrl ? target : "image";
     return stashInline(`[${label}](${url})`);
   });
-  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before, content) => `${before}**${content}**`);
-  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before, content) => `${before}*${content}*`);
-  text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before, content) => `${before}~~${content}~~`);
-  text = text.replace(/(^|\s)\+([^\s+][^+\n]*?)\+(?=\s|[.,;:!?]|$)/g, (_match, before, content) => `${before}<u>${content}</u>`);
+  const trimInline = (content) => content.trim();
+  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before, content) => {
+    const core = trimInline(content);
+    return core === "" ? `${before}${content}` : `${before}**${core}**`;
+  });
+  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before, content) => {
+    const core = trimInline(content);
+    return core === "" ? `${before}${content}` : `${before}*${core}*`;
+  });
+  text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before, content) => {
+    const core = trimInline(content);
+    return core === "" ? `${before}${content}` : `${before}~~${core}~~`;
+  });
+  text = text.replace(/(^|\s)\+([^\s+][^+\n]*?)\+(?=\s|[.,;:!?]|$)/g, (_match, before, content) => {
+    const core = trimInline(content);
+    return core === "" ? `${before}${content}` : `${before}<u>${core}</u>`;
+  });
   text = text.replace(/\\n/g, `  
 `);
   text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index) => inlineCode[Number(index)] ?? "");
@@ -1161,11 +1173,14 @@ var wikiBlocksToMarkdown = (lines, blocks, depth, options) => {
     }
     const list = /^([*#]+)\s+(.*)$/.exec(line);
     if (list) {
+      const content = (list[2] ?? "").trim();
+      index += 1;
+      if (content === "")
+        continue;
       const marker = list[1] ?? "*";
       const level = Math.max(0, marker.length - 1);
       const ordered = marker.endsWith("#");
-      out.push(`${"  ".repeat(level)}${ordered ? "1." : "-"} ${inlineWikiToMarkdown(list[2] ?? "", options)}`);
-      index += 1;
+      out.push(`${"  ".repeat(level)}${ordered ? "1." : "-"} ${inlineWikiToMarkdown(content, options)}`);
       continue;
     }
     if (/^-{4,}$/.test(line.trim())) {

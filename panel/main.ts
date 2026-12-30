@@ -26,11 +26,7 @@ import {
   createPreviewCache,
   dedupeRecent,
   ageOf,
-  applyCommentMentions,
   childrenProgress,
-  insertMentionToken,
-  mentionQueryAtCaret,
-  commentsCountLabel,
   detailMetaRows,
   groupSelectOptions,
   hasActivePanelFilters,
@@ -66,14 +62,15 @@ import {
 } from './view.ts';
 import { previewJql } from './jql-assist.ts';
 import { openChoicePopover, type ChoiceOption } from './choice-popover.ts';
-import { openMentionPopup, type MentionOption, type MentionPopupHandle } from './mention-popup.ts';
 import { decorateMentionLinks, type MentionPerson } from './mention-chip.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
 import { installPanelStyle } from './styles.ts';
 import { createPanelClient } from './client.ts';
 import { createAttachmentController } from './attachments.ts';
-import { openCommandPalette, type PaletteItem } from './palette.ts';
+import { createCommentsController } from './comments.ts';
+import { openCommandPalette } from './palette.ts';
+import { buildPaletteItems } from './commands.ts';
 import { isTypingTarget } from './keyboard.ts';
 import {
   el,
@@ -146,14 +143,6 @@ let inlineMeta: EditMeta | null = null;
 let pencilEntries: Array<{ field: EditableField; button: HTMLButtonElement }> = [];
 const metaRequests = new Map<string, Promise<EditMeta | null>>();
 const metaFailed = new Set<string>();
-let commentDraft = '';
-const commentMentions = new Map<string, string>();
-let commentPosting = false;
-let commentError: string | null = null;
-let mentionState: { start: number; query: string; options: MentionOption[]; active: number } | null = null;
-let mentionPopup: MentionPopupHandle | null = null;
-let mentionSeq = 0;
-let mentionTimer: ReturnType<typeof setTimeout> | null = null;
 
 const chipOf = (item: GuestTrackerItemSummary) => ({
   providerId: item.provider,
@@ -1159,27 +1148,6 @@ const paintList = (): void => {
   moreButton.update({ disabled: !hasMore || loading, loading });
 };
 
-const postComment = async (item: GuestTrackerItem): Promise<void> => {
-  const body = applyCommentMentions(commentDraft.trim(), commentMentions).trim();
-  if (body === '' || commentPosting) return;
-  commentPosting = true;
-  commentError = null;
-  paintDetail();
-  try {
-    await api.comment(item, body);
-    commentDraft = '';
-    commentMentions.clear();
-    commentPosting = false;
-    previewCache.invalidate(item.identifier);
-    await host.toast({ kind: 'success', message: `Commented on ${item.identifier}` });
-    await selectItem(item.identifier);
-  } catch (error) {
-    commentPosting = false;
-    commentError = errorText(error);
-    paintDetail();
-  }
-};
-
 const inlineFieldLabel = (field: EditableField): string => {
   switch (field) {
     case 'summary': return 'Summary';
@@ -1692,58 +1660,6 @@ const ensureEditMeta = async (item: GuestTrackerItem): Promise<void> => {
   await pending;
 };
 
-const closeMentionMenu = (): void => {
-  if (mentionTimer) {
-    clearTimeout(mentionTimer);
-    mentionTimer = null;
-  }
-  mentionSeq += 1;
-  const popup = mentionPopup;
-  mentionPopup = null;
-  mentionState = null;
-  popup?.close();
-};
-
-const foldSearchText = (value: string): string =>
-  value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-
-const filterMentionOptions = (options: readonly PersonOption[], query: string): MentionOption[] => {
-  const needle = foldSearchText(query.trim());
-  return options
-    .filter((option) => {
-      if (needle === '') return true;
-      const text = foldSearchText(`${option.label} ${option.hint ?? ''} ${option.id.replace(/^user:/, '')}`);
-      return text.includes(needle);
-    })
-    .slice(0, 10)
-    .map((option) => ({ id: option.id, label: option.label, ...(option.hint ? { hint: option.hint } : {}) }));
-};
-
-const searchPeopleForMention = async (query: string): Promise<PersonOption[]> => {
-  const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
-  if (!issueUrl) return [];
-  const tokens = query.trim().split(/\s+/).filter((token) => token !== '');
-  const remoteQuery = tokens.length > 1
-    ? [...tokens].sort((left, right) => right.length - left.length)[0] ?? query.trim()
-    : query.trim();
-  if (remoteQuery === '') return [];
-  try {
-    const answer = await api.people({
-      issueUrl,
-      ...peopleProjectParam(),
-      query: remoteQuery,
-    });
-    const incoming = personOptionsFrom(answer.people);
-    if (incoming.length > 0) {
-      peopleCatalog = mergePersonOptions(peopleCatalog, incoming);
-      updatePeopleSelect();
-    }
-    return incoming;
-  } catch {
-    return [];
-  }
-};
-
 const resolveMentionPerson = (username: string): MentionPerson => {
   const lower = username.toLowerCase();
   const catalogPerson = peopleCatalog.find((option) => option.id.toLowerCase() === `user:${lower}`);
@@ -1756,64 +1672,31 @@ const resolveMentionPerson = (username: string): MentionPerson => {
   return { username, name: username, avatarUrl: null };
 };
 
-const insertMention = (textarea: HTMLTextAreaElement, option: MentionOption): void => {
-  if (!mentionState || !selected) return;
-  const username = option.id.startsWith('user:') ? option.id.slice(5) : option.id;
-  const caret = textarea.selectionStart ?? commentDraft.length;
-  const inserted = insertMentionToken(commentDraft, caret, mentionState.start, option.label);
-  commentMentions.set(option.label, username);
-  closeMentionMenu();
-  textarea.value = inserted.text;
-  textarea.focus();
-  textarea.setSelectionRange(inserted.caret, inserted.caret);
-  commentDraft = inserted.text;
-  textarea.dispatchEvent(new Event('input', { bubbles: true }));
-};
-
-const showMentionMenu = (textarea: HTMLTextAreaElement, start: number, query: string): void => {
-  const options = filterMentionOptions(peopleCatalog, query);
-  mentionState = { start, query, options, active: 0 };
-  if (!mentionPopup) {
-    mentionPopup = openMentionPopup({
-      anchor: textarea,
-      options,
-      activeIndex: 0,
-      emptyText: 'No people found',
-      onPick: (option) => insertMention(textarea, option),
-      onClose: () => {
-        mentionPopup = null;
-        mentionState = null;
-      },
-    });
-  } else {
-    mentionPopup.update(options, 0);
-  }
-  const seq = ++mentionSeq;
-  if (mentionTimer) clearTimeout(mentionTimer);
-  mentionTimer = setTimeout(async () => {
-    if (seq !== mentionSeq || !mentionState) return;
-    let incoming: PersonOption[] = [];
-    if (query === '') {
-      if (peopleCatalog.length === 0) {
-        incoming = await searchPeopleForMention('');
-        if (incoming.length === 0 && knownIssueUrl) {
-          await loadPeopleCatalog();
-        }
-      }
-    } else {
-      incoming = await searchPeopleForMention(query);
-    }
-    if (seq !== mentionSeq || !mentionState) return;
-    const merged = incoming.length > 0 ? mergePersonOptions(peopleCatalog, incoming) : peopleCatalog;
-    const nextOptions = filterMentionOptions(merged, mentionState.query);
-    mentionState.options = nextOptions;
-    mentionState.active = Math.min(mentionState.active, Math.max(0, nextOptions.length - 1));
-    mentionPopup?.update(nextOptions, mentionState.active);
-  }, 180);
-};
+const comments = createCommentsController({
+  api,
+  toast: (options) => host.toast(options),
+  getIssueUrl: () => selected?.url ?? items[0]?.url ?? knownIssueUrl,
+  getPeopleProject: () => peopleProjectParam(),
+  getPeopleCatalog: () => peopleCatalog,
+  loadPeopleCatalog: async () => {
+    await loadPeopleCatalog();
+  },
+  onPeopleFound: (incoming) => {
+    peopleCatalog = mergePersonOptions(peopleCatalog, incoming);
+    updatePeopleSelect();
+  },
+  getCurrentUser: () => currentUser,
+  getRecentPeople: () => recentPeople,
+  resolvePerson: (username) => resolveMentionPerson(username),
+  onRepaint: () => paintDetail(),
+  onPosted: async (item) => {
+    previewCache.invalidate(item.identifier);
+    await selectItem(item.identifier);
+  },
+});
 
 const paintDetail = (): void => {
-  closeMentionMenu();
+  comments.closeMentionMenu();
   const detailSeq = attachments.begin();
   pencilEntries = [];
   detailScroll.replaceChildren();
@@ -2002,116 +1885,7 @@ const paintDetail = (): void => {
     detailScroll.append(section);
   }
 
-  const comments = item.comments ?? [];
-  const section = el('section', 'oc-detail-section');
-  const title = el('h3', 'oc-detail-section-title', 'Comments');
-  if (comments.length > 0) title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
-  section.append(title);
-  if (comments.length === 0) {
-    section.append(el('p', 'oc-muted', 'No comments yet.'));
-  } else {
-    const commentList = el('div', 'oc-comments');
-    for (const comment of comments) {
-      const article = el('article', 'oc-comment');
-      const head = el('div', 'oc-comment-head');
-      head.append(personNode(comment.author?.name ?? 'Unknown', comment.author?.avatarUrl ?? null));
-      const time = ageOf(comment.createdAt ?? undefined);
-      if (time !== '') head.append(el('span', 'oc-comment-time', time));
-      article.append(head);
-      const body = el('div', 'oc-comment-body oc-md');
-      body.append(renderMarkdown(document, comment.body ?? ''));
-      decorateMentionLinks(body, resolveMentionPerson);
-      article.append(body);
-      commentList.append(article);
-    }
-    section.append(commentList);
-  }
-  if (connected) {
-    const form = el('div', 'oc-comment-form');
-    if (commentError) form.append(el('p', 'oc-edit-error', commentError));
-    const fieldWrap = el('div');
-    form.append(fieldWrap);
-    let postHandle: ReturnType<typeof mountButton>;
-    mountTextField(fieldWrap, {
-      label: 'Leave a comment',
-      value: commentDraft,
-      multiline: true,
-      rows: 3,
-      placeholder: 'Write a comment in Markdown — @ to mention',
-      helper: 'Markdown is converted to Jira wiki markup when posted.',
-      disabled: commentPosting,
-      onChange: (value) => {
-        commentDraft = value;
-        postHandle.update({ disabled: commentPosting || value.trim() === '' });
-      },
-    });
-    const mentionPreview = el('div', 'oc-mention-preview oc-hidden');
-    form.append(mentionPreview);
-    const paintCommentMentions = (): void => {
-      for (const name of [...commentMentions.keys()]) {
-        if (!commentDraft.includes(`@${name}`)) commentMentions.delete(name);
-      }
-      mentionPreview.replaceChildren();
-      if (commentMentions.size === 0) {
-        mentionPreview.classList.add('oc-hidden');
-        return;
-      }
-      mentionPreview.classList.remove('oc-hidden');
-      mentionPreview.append(el('span', 'oc-chip-label', 'Mentions'));
-      for (const [name, username] of commentMentions) {
-        const person = resolveMentionPerson(username);
-        const chip = el('span', 'oc-mention-chip');
-        chip.title = `${name} (${username})`;
-        chip.append(avatarNode(person.name, person.avatarUrl ?? null, 'oc-avatar-sm'), el('span', 'oc-mention-chip-name', `@${person.name}`));
-        mentionPreview.append(chip);
-      }
-    };
-    paintCommentMentions();
-    const commentTextarea = fieldWrap.querySelector('textarea');
-    if (commentTextarea) {
-      const area = commentTextarea;
-      area.addEventListener('input', () => {
-        paintCommentMentions();
-        const caret = area.selectionStart ?? commentDraft.length;
-        const match = mentionQueryAtCaret(commentDraft, caret);
-        if (!match) {
-          closeMentionMenu();
-          return;
-        }
-        showMentionMenu(area, match.start, match.query);
-      });
-      area.addEventListener('keydown', (event) => {
-        if (!mentionState) return;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          const count = mentionState.options.length;
-          if (count === 0) return;
-          const delta = event.key === 'ArrowDown' ? 1 : -1;
-          mentionState.active = (mentionState.active + delta + count) % count;
-          mentionPopup?.update(mentionState.options, mentionState.active);
-        } else if (event.key === 'Enter' || event.key === 'Tab') {
-          if (mentionState.options.length === 0) return;
-          event.preventDefault();
-          const option = mentionState.options[mentionState.active] ?? mentionState.options[0];
-          if (option) insertMention(area, option);
-        } else if (event.key === 'Escape') {
-          event.preventDefault();
-          closeMentionMenu();
-        }
-      });
-    }
-    const actions = el('div', 'oc-comment-actions');
-    postHandle = mountButton(actions, {
-      label: 'Post comment',
-      size: 'xs',
-      loading: commentPosting,
-      disabled: commentPosting || commentDraft.trim() === '',
-      onClick: () => void postComment(item),
-    });
-    form.append(actions);
-    section.append(form);
-  }
-  detailScroll.append(section);
+  detailScroll.append(comments.renderSection(item, connected));
 
   detailFooter.replaceChildren();
   detailFooter.classList.remove('oc-hidden');
@@ -2127,12 +1901,7 @@ const paintDetail = (): void => {
     variant: 'outline',
     size: 'xs',
     disabled: !connected,
-    onClick: () => {
-      if (!connected || !selected) return;
-      void host.attach(chipOf(selected)).catch(() => {
-        if (selected) void host.compose({ text: selected.url, mode: 'append' });
-      });
-    },
+    onClick: () => linkSelectedToChat(),
   });
   mountButton(detailFooter, {
     label: 'Summarize',
@@ -2269,10 +2038,7 @@ const reload = async (): Promise<void> => {
   inlineEdit = null;
   inlineError = null;
   inlineSaving = false;
-  commentDraft = '';
-  commentMentions.clear();
-  commentPosting = false;
-  commentError = null;
+  comments.reset();
   paintDetail();
   await read(false);
 };
@@ -2295,10 +2061,7 @@ const selectItem = async (identifier: string): Promise<void> => {
         inlineSaving = false;
         inlineMeta = null;
         inlineMetaKey = null;
-        commentDraft = '';
-        commentMentions.clear();
-        commentPosting = false;
-        commentError = null;
+        comments.reset();
       }
       if (!selected) {
         inlineEdit = null;
@@ -2323,7 +2086,7 @@ const closeDetailPane = (): void => {
   inlineEdit = null;
   inlineError = null;
   inlineSaving = false;
-  closeMentionMenu();
+  comments.closeMentionMenu();
   paintDetail();
   paintList();
   if (connected) listPane.classList.remove('oc-hidden');
@@ -2344,164 +2107,38 @@ const refreshIssues = (): void => {
   void reload();
 };
 
-const buildPaletteItems = (): PaletteItem[] => {
-  const entries: PaletteItem[] = [];
-  const push = (entry: PaletteItem): void => {
-    entries.push(entry);
-  };
-  const iconButtons = Array.from(quickActions.querySelectorAll<HTMLButtonElement>('button'));
-  if (connected) {
-    const refreshButton = iconButtons.find((button) => (button.getAttribute('aria-label') ?? button.title).toLowerCase().includes('refresh'));
-    push({
-      id: 'refresh',
-      label: 'Refresh issues',
-      hint: 'Reload the list',
-      group: 'Actions',
-      run: () => refreshButton ? refreshButton.click() : refreshIssues(),
-    });
-  }
-  for (const preset of PRESET_DEFS) {
-    push({
-      id: `preset:${preset.id}`,
-      label: preset.label,
-      hint: 'Quick filter',
-      group: 'Quick filters',
-      run: () => void applyPreset(preset.id),
-    });
-  }
-  if (currentFiltersActive()) {
-    push({
-      id: 'clear-filters',
-      label: 'Clear filters',
-      hint: 'Reset scope, state, people and search',
-      group: 'Actions',
-      run: () => clearAllFilters(),
-    });
-    if (!currentViewIsAlreadySaved()) {
-      push({
-        id: 'save-view',
-        label: 'Save view',
-        hint: 'Save the current filters',
-        group: 'Actions',
-        run: () => openSaveFilter(),
-      });
-    }
-  }
-  if (!selected) return entries;
-  const item = selected;
-  if (item.state?.name && connected) {
-    push({
-      id: 'change-state',
-      label: 'Change state',
-      hint: item.state.name,
-      group: 'Issue',
-      run: () => detailScroll.querySelector<HTMLButtonElement>('.oc-state-pill-button')?.click(),
-    });
-  }
-  const meta = selected && inlineMetaKey === selected.identifier ? inlineMeta : null;
-  const priorityLabel = meta?.priorityOptions.find((option) => option.id === meta.priority)?.name ?? '';
-  const fieldEntries: Array<{ field: EditableField; label: string; hint: string }> = [
-    { field: 'summary', label: 'Edit title', hint: 'Summary' },
-    { field: 'description', label: 'Edit description', hint: 'Markdown' },
-    { field: 'priority', label: 'Edit priority', hint: priorityLabel },
-    { field: 'assignee', label: 'Edit assignee', hint: meta?.assigneeLabel ?? '' },
-    { field: 'labels', label: 'Edit labels', hint: meta?.labels ?? '' },
-    { field: 'dueDate', label: 'Edit due date', hint: meta?.dueDate ?? '' },
-    { field: 'components', label: 'Edit components', hint: '' },
-    { field: 'fixVersions', label: 'Edit fix versions', hint: '' },
-    { field: 'storyPoints', label: 'Edit story points', hint: meta?.storyPoints?.value ?? '' },
-  ];
-  for (const entry of fieldEntries) {
-    const pencil = pencilEntries.find((candidate) => candidate.field === entry.field && !candidate.button.classList.contains('oc-hidden'));
-    if (!pencil || !connected) continue;
-    push({
-      id: `edit:${entry.field}`,
-      label: entry.label,
-      ...(entry.hint ? { hint: entry.hint } : {}),
-      group: 'Issue',
-      run: () => pencil.button.click(),
-    });
-  }
-  if (connected) {
-    push({
-      id: 'comment',
-      label: 'Add comment',
-      hint: 'Write below the thread',
-      group: 'Actions',
-      run: () => {
-        const textarea = detailScroll.querySelector<HTMLTextAreaElement>('.oc-comment-form textarea');
-        if (!textarea) return;
-        textarea.scrollIntoView?.({ block: 'nearest' });
-        textarea.focus();
-      },
-    });
-  }
-  push({
-    id: 'copy-link',
-    label: 'Copy issue link',
-    hint: item.identifier,
-    group: 'Actions',
-    run: () => void copyIssueLink(),
+const linkSelectedToChat = (): void => {
+  if (!connected || !selected) return;
+  void host.attach(chipOf(selected)).catch(() => {
+    if (selected) void host.compose({ text: selected.url, mode: 'append' });
   });
-  push({
-    id: 'copy-branch',
-    label: 'Copy branch name',
-    hint: branchHintFor(item),
-    group: 'Actions',
-    run: () => void copyBranch(),
-  });
-  if (connected) {
-    push({
-      id: 'start-work',
-      label: 'Start work',
-      hint: 'Create worktree and session',
-      group: 'Actions',
-      run: () => void startWork(),
-    });
-    push({
-      id: 'link-chat',
-      label: 'Link to chat',
-      hint: item.identifier,
-      group: 'Actions',
-      run: () => {
-        if (!connected || !selected) return;
-        void host.attach(chipOf(selected)).catch(() => {
-          if (selected) void host.compose({ text: selected.url, mode: 'append' });
-        });
-      },
-    });
-  }
-  push({
-    id: 'summarize',
-    label: 'Summarize issue to chat',
-    hint: item.identifier,
-    group: 'Actions',
-    run: () => void summarizeToChat(),
-  });
-  if (item.url) {
-    push({
-      id: 'open-jira',
-      label: 'Open in Jira',
-      hint: item.identifier,
-      group: 'Actions',
-      run: () => {
-        if (item.url) void host.openUrl(item.url);
-      },
-    });
-  }
-  push({
-    id: 'back',
-    label: 'Back to issue list',
-    hint: 'Escape',
-    group: 'Navigation',
-    run: () => closeDetailPane(),
-  });
-  return entries;
 };
 
 const openPalette = (): void => {
   if (paletteClose) return;
-  paletteClose = openCommandPalette(buildPaletteItems(), () => {
+  const paletteItems = buildPaletteItems({
+    connected,
+    quickActions,
+    detailScroll,
+    selected,
+    inlineMetaKey,
+    inlineMeta,
+    pencilEntries,
+    currentFiltersActive,
+    currentViewIsAlreadySaved,
+    refreshIssues,
+    applyPreset: (id) => void applyPreset(id),
+    clearAllFilters,
+    openSaveFilter,
+    copyIssueLink: () => void copyIssueLink(),
+    copyBranch: () => void copyBranch(),
+    startWork: () => void startWork(),
+    linkToChat: linkSelectedToChat,
+    summarizeToChat: () => void summarizeToChat(),
+    closeDetailPane,
+    openUrl: (url) => void host.openUrl(url),
+  });
+  paletteClose = openCommandPalette(paletteItems, () => {
     paletteClose = null;
   });
 };

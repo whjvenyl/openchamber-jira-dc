@@ -72,7 +72,7 @@ Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo o
 
 <p align="center">
   <strong>Jira Board page</strong><br>
-  <img src="docs/screenshots/board.png" width="720" height="480" alt="Jira Board page with grouped filters, workflow columns and linked agent badges">
+  <img src="docs/screenshots/board.png" width="720" height="480" alt="Jira Board page with grouped filters, workflow columns, selected issue detail drawer and linked agent badges">
 </p>
 
 Full-screen Jira Board with grouped Scope/People filters, workflow columns, card fields and linked agent statuses.

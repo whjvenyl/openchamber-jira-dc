@@ -351,7 +351,12 @@
     .db-card-foot .db-agent + .db-action { margin-inline-start: 0; }
     body.shot:not(.shot-board) #try-board { display: none !important; }
     body.shot-board #try { display: none !important; }
-    body.shot-board .board-window { width: 1080px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
+    body.shot-board .board-window { width: calc(100vw - 32px); height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
+    .db-body { flex: 1 1 auto; min-height: 0; display: flex; }
+    .db-detail { flex: 0 0 380px; max-width: 42%; min-height: 0; border-inline-start: 1px solid var(--border); background: #151515; }
+    .db-detail .detail-scroll { padding: 10px 12px 14px; }
+    .db-detail .detail-footer { padding: 8px 12px; }
+    .db-card.selected { border-color: #555; background: #1b1b1b; }
     body.shot:not(.shot-board) .select-popup { max-height: none; }
     body.shot:not(.shot-board) .create-overlay { align-items: center; padding: 10px; }
     .section-toggle, .comment-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; height: 28px; min-height: 36px; padding: 0 8px; margin-inline-start: -6px; margin-top: 4px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.45; white-space: nowrap; cursor: pointer; transition: color 0.15s ease; }
@@ -500,13 +505,6 @@
         <p>The full-screen Jira Board page uses grouped searchable Scope and People filters, JQL search and real workflow columns. Drag a card between columns, filter by people or search for an issue key.</p>
       </div>
       <div class="board-window" id="board-window">
-        <div class="native-bar">
-          <span class="native-title"><img src="jira-mark.svg" alt="" /> Jira Board</span>
-          <span class="native-actions" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>
-            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-          </span>
-        </div>
         <div class="demo-board" id="demo-board"></div>
       </div>
     </section>
@@ -534,7 +532,7 @@
       </div>
       <div class="shots">
         <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
-        <figure class="wide"><img src="screenshots/board.png" alt="Jira Board page with grouped Scope and People filters, workflow columns and linked agent badges" loading="lazy" /><figcaption>Full-screen Jira Board with grouped filters, workflow columns, card fields and linked agent statuses.</figcaption></figure>
+        <figure class="wide"><img src="screenshots/board.png" alt="Jira Board page with grouped Scope and People filters, workflow columns, issue detail drawer and linked agent badges" loading="lazy" /><figcaption>Full-screen Jira Board with grouped filters, workflow columns, card fields and linked agent statuses.</figcaption></figure>
         <figure><img src="screenshots/scope-picker.png" alt="Grouped Scope picker with Defined filters, Boards, Active sprints and Projects" loading="lazy" /><figcaption>Grouped searchable Scope picker: defined filters first, then boards, active sprints and projects.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, custom fields, Markdown description, links, attachments, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
@@ -2527,7 +2525,7 @@
       'ORBIT-212': { label: 'Question', tone: 'warning', attention: true },
       'ORBIT-204': { label: 'Finished', tone: 'success', attention: false },
     };
-    const boardDemo = { scope: 'Orbit Scrum', people: 'any', query: '', open: null, dragging: null, focusSearch: false };
+    const boardDemo = { scope: 'Orbit Scrum', people: 'any', query: '', open: null, dragging: null, focusSearch: false, selectedId: null };
     const BOARD_COLUMNS = [
       { id: 'todo', name: 'To Do', category: 'todo' },
       { id: 'in-progress', name: 'In Progress', category: 'in-progress' },
@@ -2555,6 +2553,145 @@
       }
       return list;
     };
+    function renderBoardDetail(issue) {
+      const detail = detailOf(issue);
+      const pane = el('aside', 'detail-pane db-detail');
+      const scroll = el('div', 'detail-scroll');
+      pane.append(scroll);
+      const top = el('div', 'detail-top');
+      const back = el('button', 'back-btn', 'Back');
+      back.addEventListener('click', () => { boardDemo.selectedId = null; renderBoardDemo(); });
+      top.append(back);
+      const keyWrap = el('div', 'detail-key');
+      keyWrap.append(statePill(issue), el('span', 'detail-key-code', issue.id));
+      top.append(keyWrap);
+      const actions = el('div', 'detail-head-actions');
+      const open = el('button', 'icon-btn');
+      open.title = 'Open in Jira Data Center';
+      open.setAttribute('aria-label', 'Open in Jira Data Center');
+      open.innerHTML = OPEN_ICON;
+      actions.append(open);
+      top.append(actions);
+      scroll.append(top, el('h2', 'detail-title', issue.title));
+      const meta = el('div', 'detail-meta');
+      const rows = el('dl', 'detail-rows');
+      const addRow = (label, value) => {
+        rows.append(el('dt', '', label));
+        const dd = el('dd');
+        if (typeof value === 'string') dd.textContent = value;
+        else dd.append(value);
+        rows.append(dd);
+      };
+      const person = el('span', 'meta-value');
+      const personWrap = el('span', 'person');
+      personWrap.append(avatar(issue.assignee), el('span', '', issue.assignee));
+      person.append(personWrap);
+      addRow('Assignee', person);
+      const project = projects.find((entry) => entry.key === issue.project);
+      addRow('Project', project ? project.name : issue.project);
+      addRow('Priority', issue.priority || 'Medium');
+      addRow('Type', issue.id === 'ORBIT-210' ? 'Story' : 'Task');
+      addRow('Updated', issue.age || '12 m ago');
+      const labels = el('span', 'meta-value');
+      if ((issue.labels || []).length === 0) labels.append(el('span', 'muted', 'None'));
+      else {
+        const labelsWrap = el('span', 'labels');
+        for (const label of issue.labels) labelsWrap.append(el('span', 'label-chip', label));
+        labels.append(labelsWrap);
+      }
+      addRow('Labels', labels);
+      const branch = el('span', 'branch');
+      branch.append(
+        el('code', '', `feature/${issue.id}-${issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 44)}`),
+        el('button', 'mini-btn', 'Copy'),
+      );
+      addRow('Branch', branch);
+      meta.append(rows);
+      scroll.append(meta);
+      const descriptionSection = el('section', 'detail-description-section');
+      const descriptionHead = el('div', 'section-head-row');
+      descriptionHead.append(el('h3', 'section-title', 'Description'));
+      descriptionSection.append(descriptionHead);
+      const description = el('div', 'description');
+      description.innerHTML = markdownToHtml(detail.description || '');
+      descriptionSection.append(description);
+      scroll.append(descriptionSection);
+      for (const custom of issue.customFields || []) {
+        if (custom.kind !== 'textarea') continue;
+        const section = el('section', 'section rich-field');
+        const head = el('div', 'section-head-row');
+        head.append(el('h3', 'section-title', custom.name));
+        section.append(head);
+        const body = el('div', 'description');
+        body.innerHTML = markdownToHtml(custom.value || '');
+        section.append(body);
+        scroll.append(section);
+      }
+      if ((issue.attachments || []).length > 0) {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Attachments');
+        title.append(el('span', 'section-count', String(issue.attachments.length)));
+        section.append(title);
+        const list = el('div', 'attachments-list');
+        for (const attachment of issue.attachments.slice(0, 2)) {
+          const row = el('div', 'attachment-row');
+          const thumb = el('div', 'attachment-thumb');
+          if (attachment.preview) thumb.style.background = attachment.preview;
+          else thumb.textContent = (attachment.filename.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+          const info = el('div', 'attachment-info');
+          info.append(el('div', 'attachment-name', attachment.filename));
+          info.append(el('div', 'attachment-meta', [attachment.mime, formatBytes(attachment.size)].filter(Boolean).join(' · ')));
+          row.append(thumb, info, el('button', 'mini-btn', 'Open in Jira'));
+          list.append(row);
+        }
+        section.append(list);
+        scroll.append(section);
+      }
+      if ((detail.children || []).length > 0) {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Sub-issues');
+        const done = detail.children.filter((child) => child.state.category === 'done').length;
+        title.append(el('span', 'section-count', `${done}/${detail.children.length}`));
+        section.append(title);
+        const list = el('ul', 'children');
+        for (const child of detail.children) {
+          const item = el('li', 'child');
+          item.append(svgIcon(child.state.category), el('span', 'key', child.id), el('span', 'title', child.title), el('span', '', child.assignee));
+          list.append(item);
+        }
+        section.append(list);
+        scroll.append(section);
+      }
+      if ((issue.comments || []).length > 0) {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Comments');
+        title.append(el('span', 'section-count', String(issue.comments.length)));
+        section.append(title);
+        const list = el('div', 'comments');
+        for (const comment of issue.comments) {
+          const article = el('article', 'comment');
+          const avatarSlot = el('span', 'comment-avatar');
+          avatarSlot.append(avatar(comment.author));
+          article.append(avatarSlot);
+          const content = el('div', 'comment-content');
+          const head = el('div', 'comment-head');
+          head.append(el('span', 'comment-author', comment.author), el('span', 'comment-time', comment.time));
+          content.append(head);
+          const body = el('div', 'comment-body');
+          body.innerHTML = markdownToHtml(comment.body || '');
+          content.append(body);
+          article.append(content);
+          list.append(article);
+        }
+        section.append(list);
+        scroll.append(section);
+      }
+      const footer = el('div', 'detail-footer');
+      footer.append(el('button', 'btn default', 'Start agent…'), el('button', 'btn outline', 'Link to chat'), el('button', 'btn ghost', 'Summarize'));
+      pane.append(footer);
+      return pane;
+    }
+
     function renderBoardDemo() {
       const root = document.getElementById('demo-board');
       if (!root) return;
@@ -2669,8 +2806,18 @@
         if (cards.length === 0) list.append(el('div', 'db-col-empty', 'Drop a card here'));
         for (const issue of cards) {
           const session = boardDemoSessions[issue.id];
-          const card = el('article', `db-card${session?.attention ? ' attention' : ''}`);
+          const card = el('article', `db-card${session?.attention ? ' attention' : ''}${boardDemo.selectedId === issue.id ? ' selected' : ''}`);
           card.draggable = true;
+          card.tabIndex = 0;
+          card.setAttribute('role', 'button');
+          card.addEventListener('click', () => { boardDemo.selectedId = issue.id; boardDemo.open = null; renderBoardDemo(); });
+          card.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              boardDemo.selectedId = issue.id;
+              renderBoardDemo();
+            }
+          });
           card.addEventListener('dragstart', (event) => { boardDemo.dragging = issue.id; event.dataTransfer?.setData('text/plain', issue.id); });
           card.addEventListener('dragend', () => { boardDemo.dragging = null; });
           const top = el('div', 'db-card-top');
@@ -2725,7 +2872,13 @@
         });
         columns.append(columnEl);
       }
-      root.append(header, filters, columns);
+      const boardBody = el('div', 'db-body');
+      boardBody.append(columns);
+      if (boardDemo.selectedId) {
+        const selectedCard = boardDemoCards.find((issue) => issue.id === boardDemo.selectedId);
+        if (selectedCard) boardBody.append(renderBoardDetail(selectedCard));
+      }
+      root.append(header, filters, boardBody);
       if (boardDemo.focusSearch) {
         boardDemo.focusSearch = false;
         setTimeout(() => {
@@ -2751,6 +2904,7 @@
         boardDemo.query = '';
         boardDemo.people = 'any';
         boardDemo.scope = 'Orbit Scrum';
+        boardDemo.selectedId = 'ORBIT-210';
       } else if (shot === 'list') {
         state.view = 'list';
         state.project = 'ORBIT'; state.state = 'open'; state.people = 'any'; state.query = '';

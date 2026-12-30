@@ -31,7 +31,7 @@ describe('demo page, screenshots and README links', () => {
     const panelSizes = new Set(files.filter((file) => file !== 'board.png').map(dimensions));
     expect(panelSizes.size).toBe(1);
     expect([...panelSizes][0]).toBe('960x1800');
-    expect(dimensions('board.png')).toBe('2160x1440');
+    expect(dimensions('board.png')).toBe('2700x1800');
     expect(readme).toContain('width="240" height="450"');
     expect(readme).toContain('width="720" height="480"');
   });

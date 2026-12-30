@@ -144,6 +144,24 @@ const enrichColumns = (columns: EditBoardColumn[], issues: EditBoardIssue[]): Ed
   return next;
 };
 
+const dominantProjectKeyOf = (issues: readonly EditBoardIssue[]): string | null => {
+  const counts = new Map<string, number>();
+  for (const issue of issues) {
+    const prefix = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(issue.identifier)?.[1];
+    if (!prefix) continue;
+    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [key, count] of counts) {
+    if (count > bestCount) {
+      best = key;
+      bestCount = count;
+    }
+  }
+  return best;
+};
+
 const finalJql = (base: string, extra: unknown, defaultOrder = 'ORDER BY updated DESC'): string => {
   const raw = typeof extra === 'string' ? extra.trim().slice(0, 4_000) : '';
   const orderMatch = /\border\s+by\b([\s\S]*)$/i.exec(raw);
@@ -198,7 +216,9 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: 'board' }, columns, issues };
+      const location = isRecord(info) && isRecord(info.location) ? info.location : null;
+      const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: 'board', projectKey: scopeProjectKey }, columns, issues };
     }
 
     if (sprintMatch) {
@@ -206,8 +226,9 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const sprint = await api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
       const originBoard = isRecord(sprint) ? idOf(sprint.originBoardId) : '';
       const extra = queryJql.trim() === '' ? undefined : finalJql('', queryJql);
-      const [config, issuePayload] = await Promise.all([
+      const [config, info, issuePayload] = await Promise.all([
         originBoard !== '' ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
+        originBoard !== '' ? api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(originBoard)}`).catch(() => null) : Promise.resolve(null),
         api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
           query: {
             startAt: '0',
@@ -221,7 +242,9 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: 'sprint' }, columns, issues };
+      const location = isRecord(info) && isRecord(info.location) ? info.location : null;
+      const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: 'sprint', projectKey: scopeProjectKey }, columns, issues };
     }
 
     const projectKey = normalizeProjectKey(containerId);
@@ -244,6 +267,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
           id: containerId,
           name: truncate(containerName || fallbackName, 256),
           kind: filterId ? 'filter' : 'all',
+          projectKey: dominantProjectKeyOf(issues),
         },
         columns,
         issues,
@@ -285,7 +309,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
     });
     const projectName = containerName || projectKey;
     return {
-      scope: { id: projectKey, name: truncate(projectName, 256), kind: 'project' },
+      scope: { id: projectKey, name: truncate(projectName, 256), kind: 'project', projectKey },
       columns: enrichColumns(columns, issues),
       issues,
     };

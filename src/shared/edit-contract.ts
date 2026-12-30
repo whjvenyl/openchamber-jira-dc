@@ -143,7 +143,7 @@ export type EditBoardColumn = {
   categories: string[];
 };
 export type EditBoardData = {
-  scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' | 'filter' | 'all' };
+  scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' | 'filter' | 'all'; projectKey: string | null };
   columns: EditBoardColumn[];
   issues: EditBoardIssue[];
 };

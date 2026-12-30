@@ -234,7 +234,7 @@ const runBoard = async (scenario: (ctx: {
         }
         if (request.path === '/edit/board') {
           ok({
-            scope: { id: 'board-11', name: 'Orbit Scrum', kind: 'board' },
+            scope: { id: 'board-11', name: 'Orbit Scrum', kind: 'board', projectKey: 'ORBIT' },
             columns: [
               { id: 'to-do', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] },
               { id: 'in-progress', name: 'In Progress', statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'] },
@@ -373,6 +373,19 @@ describe('Jira board page integration harness', () => {
       await waitFor(
         () => serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql === 'assignee is EMPTY',
         'cleared search query',
+      );
+      searchInput.value = '210';
+      searchInput.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql === 'assignee is EMPTY AND (text ~ "210" OR key = "ORBIT-210")',
+        'numeric issue key search query',
+      );
+      expect(rootNode.querySelector('.board-jql-preview')?.textContent).toContain('key = "ORBIT-210"');
+      searchInput.value = '';
+      searchInput.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql === 'assignee is EMPTY',
+        'cleared numeric search',
       );
 
       const columns = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-column'));

@@ -9,6 +9,7 @@ import {
   dominantProjectKey,
   issueLinkKey,
   issueMatchesQuery,
+  numericIssueSearchJql,
   transitionForColumn,
 } from './model.ts';
 
@@ -107,5 +108,8 @@ describe('board helpers', () => {
     expect(dominantProjectKey(['PISANG-1', 'PISANG-2', 'OTHER-9'])).toBe('PISANG');
     expect(dominantProjectKey(['ORBIT-1', 'ENG-2'])).toBe('ORBIT');
     expect(dominantProjectKey(['not-a-key'])).toBeNull();
+    expect(numericIssueSearchJql('210', 'PISANG')).toBe('(text ~ "210" OR key = "PISANG-210")');
+    expect(numericIssueSearchJql('210', null)).toBeNull();
+    expect(numericIssueSearchJql('my bugs', 'PISANG')).toBeNull();
   });
 });

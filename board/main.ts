@@ -42,6 +42,7 @@ import {
   buildAgentPrompt,
   columnOfIssue,
   dominantProjectKey,
+  numericIssueSearchJql,
   agentStateOf,
   issueLinkKey,
   transitionForColumn,
@@ -65,6 +66,7 @@ if (!root) throw new Error('Missing #root');
 const BOARD_SCOPE_KEY = 'jira-board-scope';
 const BOARD_QUERY_KEY = 'jira-board-query';
 const BOARD_SCOPE_LABEL_KEY = 'jira-board-scope-label';
+const BOARD_SCOPE_PROJECT_KEY = 'jira-board-scope-project';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
 const BOARD_PEOPLE_KEY = 'jira-board-people';
 const LINK_PREFIX = 'jira-board-link:';
@@ -83,6 +85,7 @@ let scopeBoards: ProjectOption[] = [];
 let scopeSprints: ProjectOption[] = [];
 let scopeProjects: ProjectOption[] = [];
 const scopeById = new Map<string, EditContainer>();
+let scopeProjectKey: string | null = null;
 let selectedContainerId = '';
 let selectedScopeLabel = '';
 let hasMoreBoards = false;
@@ -146,6 +149,9 @@ const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
     if (id.startsWith('group:')) return;
     selectedContainerId = id;
     selectedScopeLabel = scopeLabelFor(id);
+    scopeProjectKey = null;
+    void persistSetting(BOARD_SCOPE_PROJECT_KEY, '');
+    updateSearchPreview();
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
     void persistSetting(BOARD_SCOPE_LABEL_KEY, selectedScopeLabel);
     closeDetail();
@@ -403,20 +409,25 @@ const peopleJql = (): string => {
   return '';
 };
 
+const searchPreviewFor = (value: string): ReturnType<typeof previewJql> | null => {
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  const numeric = numericIssueSearchJql(trimmed, scopeProjectKey);
+  if (numeric !== null) return { jql: numeric };
+  return previewJql(trimmed);
+};
+
 const queryJqlForBoard = (): string => {
   const parts: string[] = [];
   const people = peopleJql();
   if (people !== '') parts.push(people);
-  if (query.trim() !== '') {
-    const preview = previewJql(query);
-    if (!preview.warning && preview.jql !== '') parts.push(preview.jql);
-  }
+  const preview = searchPreviewFor(query);
+  if (preview && !preview.warning && preview.jql !== '') parts.push(preview.jql);
   return parts.join(' AND ');
 };
 
 const updateSearchPreview = (): void => {
-  const trimmed = query.trim();
-  const preview = trimmed === '' ? null : previewJql(trimmed);
+  const preview = searchPreviewFor(query);
   if (!preview || (preview.jql === '' && !preview.warning)) {
     searchPreviewBox.classList.add('oc-hidden');
     return;
@@ -1042,12 +1053,15 @@ async function loadBoard(): Promise<void> {
     if (seq !== loadSeq) return;
     boardData = data;
     boardByKey = new Map(data.issues.map((issue) => [issue.identifier, issue]));
+    scopeProjectKey = data.scope.projectKey ?? dominantProjectKey(data.issues.map((issue) => issue.identifier)) ?? scopeProjectKey;
+    if (scopeProjectKey) void persistSetting(BOARD_SCOPE_PROJECT_KEY, scopeProjectKey);
   } catch (error) {
     if (seq !== loadSeq) return;
     errorMessage = errorText(error);
   } finally {
     if (seq === loadSeq) {
       loading = false;
+      updateSearchPreview();
       paintStatus();
       paintBoard();
     }
@@ -1148,17 +1162,20 @@ const initializeBoard = async (): Promise<void> => {
     favouriteFilters = filterAnswer.filters.map((filter) => ({ id: filter.id, name: filter.name }));
     let storedScope = '';
     let storedScopeLabel = '';
+    let storedScopeProject = '';
     let storedPeople = '';
     let storedQuery = '';
     try {
-      const [scopeValue, scopeLabelValue, peopleValue, queryValue] = await Promise.all([
+      const [scopeValue, scopeLabelValue, scopeProjectValue, peopleValue, queryValue] = await Promise.all([
         host.storage.get(BOARD_SCOPE_KEY),
         host.storage.get(BOARD_SCOPE_LABEL_KEY),
+        host.storage.get(BOARD_SCOPE_PROJECT_KEY),
         host.storage.get(BOARD_PEOPLE_KEY),
         host.storage.get(BOARD_QUERY_KEY),
       ]);
       if (typeof scopeValue === 'string') storedScope = scopeValue;
       if (typeof scopeLabelValue === 'string') storedScopeLabel = scopeLabelValue;
+      if (typeof scopeProjectValue === 'string') storedScopeProject = scopeProjectValue;
       if (typeof peopleValue === 'string') storedPeople = peopleValue;
       if (typeof queryValue === 'string') storedQuery = queryValue.slice(0, 300);
     } catch {
@@ -1190,10 +1207,16 @@ const initializeBoard = async (): Promise<void> => {
       selectedContainerId = preferred.id;
       selectedScopeLabel = preferred.label;
     }
+    const initialContainer = selectedContainer();
+    scopeProjectKey = initialContainer
+      ? (initialContainer.kind === 'project' ? initialContainer.key : initialContainer.parent?.key ?? null)
+      : (storedScope === selectedContainerId && storedScopeProject !== '' ? storedScopeProject : null);
+    if (scopeProjectKey) void persistSetting(BOARD_SCOPE_PROJECT_KEY, scopeProjectKey);
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
     void persistSetting(BOARD_SCOPE_LABEL_KEY, selectedScopeLabel);
     void persistSetting(BOARD_PEOPLE_KEY, peopleFilter);
     void persistSetting(BOARD_QUERY_KEY, query);
+    updateSearchPreview();
     paintScopeSelect();
     paintPeopleSelect();
     void loadPeopleCatalog();
@@ -1207,8 +1230,8 @@ const initializeBoard = async (): Promise<void> => {
           ? (container.kind === 'project' ? container.key : container.parent?.key ?? null)
           : null;
         if (fromContainer) return fromContainer;
-        if (boardData && boardData.issues.length > 0) {
-          const key = dominantProjectKey(boardData.issues.map((issue) => issue.identifier));
+        if (boardData) {
+          const key = boardData.scope.projectKey ?? dominantProjectKey(boardData.issues.map((issue) => issue.identifier));
           if (key) return key;
         }
         const selectedProject = scopeProjects.find((option) => option.id === selectedContainerId);

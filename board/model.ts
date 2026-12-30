@@ -126,3 +126,12 @@ export const dominantProjectKey = (identifiers: readonly string[]): string | nul
   }
   return best;
 };
+// A bare issue number typed into board search should find that key in the
+// board's project, not only Jira text fields that happen to contain the number.
+export const numericIssueSearchJql = (query: string, projectKey: string | null): string | null => {
+  const trimmed = query.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  if (!projectKey) return null;
+  const key = `${projectKey.toUpperCase()}-${trimmed}`;
+  return `(text ~ "${trimmed}" OR key = "${key}")`;
+};

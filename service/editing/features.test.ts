@@ -320,7 +320,7 @@ describe('Jira editing service new capabilities', () => {
     }));
     expect(boardReply.status).toBe(200);
     const board = (boardReply.body as { data: Record<string, any> }).data;
-    expect(board.scope).toEqual({ id: 'board-11', name: 'Orbit Scrum', kind: 'board' });
+    expect(board.scope).toEqual({ id: 'board-11', name: 'Orbit Scrum', kind: 'board', projectKey: 'PROJ' });
     expect(board.columns.map((column: { name: string }) => column.name)).toEqual(['To Do', 'In Progress', 'Done']);
     expect(board.columns[1]).toMatchObject({
       statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'],
@@ -346,7 +346,7 @@ describe('Jira editing service new capabilities', () => {
     }));
     expect(sprintReply.status).toBe(200);
     const sprint = (sprintReply.body as { data: Record<string, any> }).data;
-    expect(sprint.scope).toEqual({ id: 'sprint-501', name: 'Orbit Sprint 12', kind: 'sprint' });
+    expect(sprint.scope).toEqual({ id: 'sprint-501', name: 'Orbit Sprint 12', kind: 'sprint', projectKey: 'PROJ' });
     expect(sprint.columns.map((column: { name: string }) => column.name)).toEqual(['To Do', 'In Progress', 'Done']);
 
     const projectReply = await editing.handle('/edit/board', JSON.stringify({
@@ -354,7 +354,7 @@ describe('Jira editing service new capabilities', () => {
     }));
     expect(projectReply.status).toBe(200);
     const project = (projectReply.body as { data: Record<string, any> }).data;
-    expect(project.scope).toEqual({ id: 'PROJ', name: 'Project One', kind: 'project' });
+    expect(project.scope).toEqual({ id: 'PROJ', name: 'Project One', kind: 'project', projectKey: 'PROJ' });
     expect(project.columns[0]).toMatchObject({ id: 'todo', statusIds: ['1'], categories: ['todo', 'backlog', 'triage'] });
     expect(project.issues[0]).toMatchObject({ identifier: 'PROJ-21', title: 'Search card' });
 
@@ -364,14 +364,14 @@ describe('Jira editing service new capabilities', () => {
     }));
     expect(filterReply.status).toBe(200);
     const filtered = (filterReply.body as { data: Record<string, any> }).data;
-    expect(filtered.scope).toEqual({ id: 'filter-10001', name: 'My open filter', kind: 'filter' });
+    expect(filtered.scope).toEqual({ id: 'filter-10001', name: 'My open filter', kind: 'filter', projectKey: 'PROJ' });
     const filterSearch = calls.filter((call) => call.url.includes('/rest/api/2/search')).at(-1);
     expect(new URL(String(filterSearch?.url)).searchParams.get('jql')).toBe('filter = 10001 AND (project = PROJ) ORDER BY created ASC');
 
     const allReply = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'all' }));
     expect(allReply.status).toBe(200);
     const all = (allReply.body as { data: Record<string, any> }).data;
-    expect(all.scope).toEqual({ id: 'all', name: 'All issues', kind: 'all' });
+    expect(all.scope).toEqual({ id: 'all', name: 'All issues', kind: 'all', projectKey: 'PROJ' });
     const allSearch = calls.filter((call) => call.url.includes('/rest/api/2/search')).at(-1);
     expect(new URL(String(allSearch?.url)).searchParams.get('jql')).toBe('ORDER BY updated DESC');
 

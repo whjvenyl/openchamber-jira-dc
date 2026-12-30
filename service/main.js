@@ -3916,6 +3916,24 @@ var enrichColumns = (columns, issues) => {
   }
   return next;
 };
+var dominantProjectKeyOf = (issues) => {
+  const counts = new Map;
+  for (const issue of issues) {
+    const prefix = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(issue.identifier)?.[1];
+    if (!prefix)
+      continue;
+    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+  }
+  let best = null;
+  let bestCount = 0;
+  for (const [key, count] of counts) {
+    if (count > bestCount) {
+      best = key;
+      bestCount = count;
+    }
+  }
+  return best;
+};
 var finalJql = (base, extra, defaultOrder = "ORDER BY updated DESC") => {
   const raw = typeof extra === "string" ? extra.trim().slice(0, 4000) : "";
   const orderMatch = /\border\s+by\b([\s\S]*)$/i.exec(raw);
@@ -3970,15 +3988,18 @@ var createBoardHandlers = (ctx) => {
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord4(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: "board" }, columns, issues };
+      const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
+      const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: "board", projectKey: scopeProjectKey }, columns, issues };
     }
     if (sprintMatch) {
       const sprintId = sprintMatch[1];
       const sprint = await api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
       const originBoard = isRecord4(sprint) ? idOf(sprint.originBoardId) : "";
       const extra = queryJql.trim() === "" ? undefined : finalJql("", queryJql);
-      const [config, issuePayload] = await Promise.all([
+      const [config, info, issuePayload] = await Promise.all([
         originBoard !== "" ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
+        originBoard !== "" ? api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(originBoard)}`).catch(() => null) : Promise.resolve(null),
         api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
           query: {
             startAt: "0",
@@ -3992,7 +4013,9 @@ var createBoardHandlers = (ctx) => {
       const configured = parseColumns(config);
       const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
       const name = (isRecord4(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: "sprint" }, columns, issues };
+      const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
+      const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: "sprint", projectKey: scopeProjectKey }, columns, issues };
     }
     const projectKey = normalizeProjectKey(containerId);
     if (filterMatch || containerId === "all") {
@@ -4013,7 +4036,8 @@ var createBoardHandlers = (ctx) => {
         scope: {
           id: containerId,
           name: truncate(containerName || fallbackName, 256),
-          kind: filterId ? "filter" : "all"
+          kind: filterId ? "filter" : "all",
+          projectKey: dominantProjectKeyOf(issues)
         },
         columns,
         issues
@@ -4059,7 +4083,7 @@ var createBoardHandlers = (ctx) => {
     });
     const projectName = containerName || projectKey;
     return {
-      scope: { id: projectKey, name: truncate(projectName, 256), kind: "project" },
+      scope: { id: projectKey, name: truncate(projectName, 256), kind: "project", projectKey },
       columns: enrichColumns(columns, issues),
       issues
     };

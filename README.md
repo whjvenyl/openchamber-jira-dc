@@ -80,14 +80,17 @@ Multiple account/server pairs can be connected and switched.
 - **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
   with quick filters (My open, In progress, My bugs), recent searches per
   account, people/state filters, search with issue-key autocomplete, read-only
-  natural-language JQL preview with Apply, a paged issue list, and an issue
-  peek modeled on OpenChamber's native tracker preview: state pill and key in
-  the header, copy-link and open-in-Jira icon actions, metadata rows (parent,
-  assignee with avatar, project, priority, custom fields, updated, labels as
-  chips, branch hint), rendered Markdown description, clickable sub-issues with
-  progress, a comment thread with avatars and rendered Markdown, and a pinned
-  action bar (Start work, Edit issue, Link to chat, Summarize) that stays
-  visible while long issues scroll. Reads use `host.tracker`, so the read
+  natural-language JQL preview with Apply, and a paged issue list whose rows
+  carry the state glyph, title, key, assignee avatar/name, age, priority and
+  label tags. Paste an issue key or Jira link into search to open it directly.
+  The issue peek is modeled on OpenChamber's native tracker preview: state pill
+  and key in the header, refresh/copy-link/open-in-Jira icon actions, metadata
+  rows (parent, assignee with avatar, project, priority, custom fields, updated,
+  labels as chips, branch hint), rendered Markdown description, clickable
+  sub-issues with progress, a comment thread with avatars, rendered Markdown,
+  an empty "No comments yet." state and a **Leave a comment** Markdown box, and
+  a pinned action bar (Start work, Edit issue, Link to chat, Summarize) that
+  stays visible while long issues scroll. Reads use `host.tracker`, so the read
   credential never reaches the page.
 - **Issue field editing from the panel**: Edit issue supports summary,
   description (Markdown ↔ Jira wiki markup), assignee, priority, labels, due
@@ -96,8 +99,9 @@ Multiple account/server pairs can be connected and switched.
   **Personal access token for editing** stored under Settings → Extensions →
   Jira Data Center and read only by the extension service; the panel calls the
   service's `/edit/meta` and `/edit/update` routes through `host.serviceRequest`.
-  The native board issue detail remains read-only for fields until upstream
-  `items.update` lands (openchamber#7647).
+  Comment posting uses the same secret editing token through `/edit/comment`
+  (Markdown → Jira wiki markup). The native board issue detail remains
+  read-only for fields until upstream `items.update` lands (openchamber#7647).
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and
   **Link Jira issues in message** message action attach keys found in chat; the

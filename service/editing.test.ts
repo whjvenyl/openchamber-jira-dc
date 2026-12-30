@@ -49,6 +49,9 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {})
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
       return json(options.updateBody ?? {}, options.updateStatus ?? 204);
     }
+    if (method === 'POST' && path.endsWith('/issue/PROJ-1/comment')) {
+      return json(options.updateBody ?? { id: '10001' }, options.updateStatus ?? 201);
+    }
     return json({ message: 'unexpected' }, 500);
   };
   const editing = createJiraEditing({
@@ -144,6 +147,24 @@ describe('Jira panel editing service', () => {
     expect(reply.status).toBe(400);
     expect(reply.body).toMatchObject({ ok: false, error: { code: 'JIRA_REJECTED' } });
     expect((reply.body as { error: { message: string } }).error.message).toContain('Story Points (customfield_10002): must be a number');
+  });
+
+  test('posts Markdown comments converted to Jira wiki markup', async () => {
+    const { calls, editing } = fakeJira();
+    const reply = await editing.handle('/edit/comment', JSON.stringify({
+      identifier: 'PROJ-1',
+      issueUrl,
+      body: ' **Looks good** [link](https://example.com) ',
+    }));
+    expect(reply).toEqual({ status: 200, body: { ok: true, data: { identifier: 'PROJ-1', commentId: '10001' } } });
+    const post = calls.find((call) => call.method === 'POST');
+    expect(post?.url).toBe('https://jira.example.com/jira/rest/api/2/issue/PROJ-1/comment');
+    expect(JSON.parse(post?.body ?? '{}')).toEqual({ body: '*Looks good* [link|https://example.com]' });
+    expect(post?.headers.authorization).toBe('Bearer tok');
+
+    const empty = await editing.handle('/edit/comment', JSON.stringify({ identifier: 'PROJ-1', issueUrl, body: '   ' }));
+    expect(empty.status).toBe(400);
+    expect(empty.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

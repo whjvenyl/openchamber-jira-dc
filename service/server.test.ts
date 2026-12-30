@@ -63,6 +63,8 @@ describe('Jira tracker service server', () => {
       const meta = await app.request('/edit/meta', { method: 'POST', headers: auth, body: '{"identifier":"PROJ-1"}' });
       expect(meta.status).toBe(200);
       expect(await meta.json()).toEqual({ ok: true, data: { path: '/edit/meta', body: '{"identifier":"PROJ-1"}' } });
+      const comment = await app.request('/edit/comment', { method: 'POST', headers: auth, body: '{"body":"hi"}' });
+      expect(comment.status).toBe(200);
       expect((await app.request('/edit/meta', { method: 'POST', body: '{}' })).status).toBe(401);
     } finally {
       await app.close();

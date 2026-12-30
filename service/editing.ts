@@ -512,6 +512,20 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
     return { identifier: key, updated: true };
   };
 
+  const comment = async (input: unknown): Promise<{ identifier: string; commentId: string }> => {
+    const { key, server } = parseTarget(input);
+    const token = await readToken();
+    const markdown = isRecord(input) && typeof input.body === 'string' ? input.body.trim() : '';
+    if (markdown === '') throw new EditingError('A comment cannot be empty.', 400, 'INVALID');
+    const body = markdownToWiki(markdown).trim() || markdown;
+    const created = await api(server, token, 'POST', `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, {
+      body: { body },
+    });
+    const commentId = isRecord(created) && created.id !== undefined && created.id !== null ? String(created.id) : '';
+    if (commentId === '') throw new EditingError('Jira created the comment but answered no id.', 502, 'JIRA_MALFORMED');
+    return { identifier: key, commentId };
+  };
+
   const errorReply = (error: unknown): EditingReply => {
     if (error instanceof EditingError) {
       return { status: error.status, body: { ok: false, error: { message: error.message, code: error.code } } };
@@ -532,6 +546,10 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
         if (path === '/edit/update') {
           const input = JSON.parse(rawBody) as unknown;
           return { status: 200, body: { ok: true, data: await update(input) } };
+        }
+        if (path === '/edit/comment') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await comment(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: 'Unknown Jira edit route.', code: 'NOT_FOUND' } } };
       } catch (error) {

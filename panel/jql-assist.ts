@@ -3,6 +3,7 @@
 // read-only preview and Apply button.
 
 import { parseNaturalJql } from '../service/jira.ts';
+import { issueKeyFromInput } from './view.ts';
 
 export type PreviewJqlResult = {
   jql: string;
@@ -14,8 +15,9 @@ const PREVIEW_PRIORITIES = ['Highest', 'Urgent', 'Critical', 'High', 'Medium', '
 export const previewJql = (nl: string): PreviewJqlResult => {
   if (typeof nl !== 'string' || nl.trim() === '') return { jql: '', warning: 'No keywords recognized' };
   const trimmed = nl.trim();
-  if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(trimmed)) {
-    return { jql: `key = "${trimmed.toUpperCase()}"` };
+  const key = issueKeyFromInput(trimmed);
+  if (key !== null) {
+    return { jql: `key = "${key}"` };
   }
   const parsed = parseNaturalJql(trimmed, PREVIEW_PRIORITIES);
   if (!parsed.matched || parsed.conditions.length === 0) {

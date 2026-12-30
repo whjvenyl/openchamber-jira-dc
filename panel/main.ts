@@ -14,7 +14,6 @@ import {
   mountButton,
   mountCheckbox,
   mountEmpty,
-  mountList,
   mountSearchField,
   mountSelect,
   mountSpinner,
@@ -29,12 +28,12 @@ import {
   childrenProgress,
   commentsCountLabel,
   detailMetaRows,
+  issueKeyFromInput,
   stateLook,
   PEOPLE_OPTIONS,
   PRESET_DEFS,
   presetToFilters,
   recentKey,
-  rowOf,
   shouldStoreRecent,
   stateOptionsOf,
 } from './view.ts';
@@ -109,6 +108,9 @@ let editSaving = false;
 let editError: string | null = null;
 let editMeta: EditMeta | null = null;
 let editDraft: EditDraft | null = null;
+let commentDraft = '';
+let commentPosting = false;
+let commentError: string | null = null;
 
 const el = (tag: string, className?: string, text?: string): HTMLElement => {
   const node = document.createElement(tag);
@@ -202,22 +204,26 @@ const statePill = (category: string | null | undefined, name: string): HTMLEleme
   return pill;
 };
 
-const avatarFallback = (name: string): HTMLElement => el('span', 'oc-avatar-fallback', name.trim().slice(0, 1).toUpperCase() || '?');
+const avatarFallback = (name: string, className?: string): HTMLElement => el(
+  'span',
+  className ? `oc-avatar-fallback ${className}` : 'oc-avatar-fallback',
+  name.trim().slice(0, 1).toUpperCase() || '?',
+);
+
+const avatarNode = (name: string, avatarUrl: string | null, className?: string): HTMLElement => {
+  if (!avatarUrl) return avatarFallback(name, className);
+  const image = document.createElement('img');
+  image.className = className ? `oc-avatar ${className}` : 'oc-avatar';
+  image.src = avatarUrl;
+  image.alt = '';
+  image.loading = 'lazy';
+  image.addEventListener('error', () => image.replaceWith(avatarFallback(name, className)), { once: true });
+  return image;
+};
 
 const personNode = (name: string, avatarUrl: string | null): HTMLElement => {
   const wrap = el('span', 'oc-person');
-  if (avatarUrl) {
-    const image = document.createElement('img');
-    image.className = 'oc-avatar';
-    image.src = avatarUrl;
-    image.alt = '';
-    image.loading = 'lazy';
-    image.addEventListener('error', () => image.replaceWith(avatarFallback(name)), { once: true });
-    wrap.append(image);
-  } else {
-    wrap.append(avatarFallback(name));
-  }
-  wrap.append(el('span', 'oc-person-name', name));
+  wrap.append(avatarNode(name, avatarUrl), el('span', 'oc-person-name', name));
   return wrap;
 };
 
@@ -304,9 +310,21 @@ style.textContent = `
   .oc-spinner { padding: 2px 12px 6px; }
   .oc-error { margin: 0; padding: 0 12px 6px; color: var(--oc-error-text); font-size: 12px; overflow-wrap: anywhere; }
   .oc-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
-  .oc-list-scroll .oc-sdk-row { border-radius: var(--oc-radius); padding-inline: 6px; }
-  .oc-list-scroll .oc-sdk-row-lead { flex: 0 0 auto; width: auto; max-width: 120px; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
-  .oc-list-scroll .oc-sdk-row-meta, .oc-list-scroll .oc-sdk-row-sub { color: var(--oc-muted); }
+  .oc-issue-list { display: flex; flex-direction: column; gap: 2px; outline: none; }
+  .oc-issue-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: 0; border-radius: var(--oc-radius); padding: 7px 8px; background: transparent; color: var(--oc-fg); font: inherit; text-align: left; cursor: pointer; }
+  .oc-issue-row:hover { background: var(--oc-hover); }
+  .oc-issue-row[aria-selected="true"], .oc-issue-row[data-active="true"] { background: var(--oc-selection); }
+  .oc-issue-row:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: -1.5px; }
+  .oc-issue-state { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+  .oc-issue-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+  .oc-issue-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .oc-issue-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; font-size: 11px; color: var(--oc-muted); }
+  .oc-issue-key { font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
+  .oc-issue-assignee { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 130px; }
+  .oc-issue-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oc-issue-meta { white-space: nowrap; }
+  .oc-issue-label { display: inline-flex; align-items: center; gap: 3px; max-width: 90px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .oc-list-empty { padding: 18px 10px; text-align: center; color: var(--oc-muted); font-size: 12px; }
   .oc-more { padding: 4px 12px 10px; }
   .oc-detail-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   .oc-detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 14px; display: flex; flex-direction: column; gap: 12px; }
@@ -328,6 +346,7 @@ style.textContent = `
   .oc-person { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
   .oc-avatar { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; background: var(--oc-muted-surface); }
   .oc-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; flex: none; background: var(--oc-muted-surface); font-size: 9px; line-height: 1; color: var(--oc-muted); }
+  .oc-avatar.oc-avatar-sm, .oc-avatar-fallback.oc-avatar-sm { width: 14px; height: 14px; font-size: 8px; }
   .oc-labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
   .oc-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .oc-label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--oc-muted); flex: none; }
@@ -372,6 +391,9 @@ style.textContent = `
   .oc-comment-head .oc-person-name { font-weight: 600; color: var(--oc-fg); }
   .oc-comment-time { flex: none; }
   .oc-comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
+  .oc-comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+  .oc-comment-form .oc-sdk-field { gap: 4px; }
+  .oc-comment-actions { display: flex; align-items: center; gap: 8px; }
   .oc-detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--oc-border); padding: 8px 12px; background: var(--oc-bg); }
   .oc-detail-footer .oc-sdk-btn { flex: 1 1 auto; }
   .oc-edit-form { display: flex; flex-direction: column; gap: 10px; }
@@ -392,6 +414,7 @@ style.textContent = `
     .oc-detail-footer { padding-inline: 10px; }
     .oc-detail-footer .oc-sdk-btn { flex: 1 1 40%; }
     .oc-comment-body { padding-inline-start: 0; }
+    .oc-issue-row { padding: 8px 6px; }
     .oc-status-card { padding-inline: 10px; }
     .oc-suggest { font-size: 13px; }
     .oc-suggest-row { min-height: 34px; }
@@ -499,17 +522,38 @@ applyButton = mountButton(jqlPreviewActions, {
 
 searchField = mountSearchField(searchWrap, {
   value: search,
-  placeholder: 'Search text, key, or natural language',
+  placeholder: 'Search, or paste an issue ID or link',
   label: 'Search Jira issues',
   onChange: (value) => {
     search = value;
-    query = value.trim() === '' ? null : value.trim();
+    const key = issueKeyFromInput(value);
+    query = value.trim() === '' ? null : (key ?? value.trim());
     scheduleSuggest(value);
     updatePreview(value);
     scheduleRecentPersist(value);
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => void reload(), 180);
   },
+});
+
+const searchInput = searchWrap.querySelector('input');
+searchInput?.addEventListener('paste', (event) => {
+  const clipboard = (event as ClipboardEvent).clipboardData;
+  const key = issueKeyFromInput(clipboard?.getData('text') ?? '');
+  if (key === null) return;
+  event.preventDefault();
+  search = key;
+  query = key;
+  searchField.update({ value: key });
+  suggestBox.classList.add('oc-hidden');
+  updatePreview(key);
+  scheduleRecentPersist(key);
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+  }
+  previewCache.clear();
+  void selectItem(key);
 });
 
 const spinnerBox = el('div', 'oc-spinner oc-hidden');
@@ -521,13 +565,57 @@ listPane.append(errorLine);
 
 const listScroll = el('div', 'oc-list-scroll');
 listPane.append(listScroll);
-const listCard = el('div');
-listScroll.append(listCard);
-const list = mountList(listCard, {
-  ariaLabel: 'Jira issues',
-  items: [],
-  emptyText: 'No issues match these filters.',
-  onSelect: (id) => void selectItem(id),
+const listBox = el('div', 'oc-issue-list');
+listBox.setAttribute('role', 'listbox');
+listBox.setAttribute('aria-label', 'Jira issues');
+listBox.tabIndex = 0;
+listScroll.append(listBox);
+let activeRowId: string | null = null;
+
+const setActiveRow = (id: string | null): void => {
+  activeRowId = id;
+  let activeNode: HTMLElement | null = null;
+  for (const child of Array.from(listBox.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    const on = child.dataset.id === id;
+    child.dataset.active = on ? 'true' : 'false';
+    if (on) activeNode = child;
+  }
+  if (activeNode) {
+    listBox.setAttribute('aria-activedescendant', activeNode.id);
+    activeNode.scrollIntoView?.({ block: 'nearest' });
+  } else {
+    listBox.removeAttribute('aria-activedescendant');
+  }
+};
+
+const priorityText = (priority: string): string => `${priority.charAt(0).toUpperCase()}${priority.slice(1)}`;
+
+listBox.addEventListener('keydown', (event) => {
+  if (items.length === 0) return;
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
+  const currentId = activeRowId ?? selected?.identifier ?? items[0]?.identifier ?? null;
+  let index = items.findIndex((item) => item.identifier === currentId);
+  if (index < 0) index = 0;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    index = Math.min(items.length - 1, index + 1);
+    setActiveRow(items[index]?.identifier ?? null);
+    return;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    index = Math.max(0, index - 1);
+    setActiveRow(items[index]?.identifier ?? null);
+    return;
+  }
+  if (event.key === 'Enter' && event.target === listBox) {
+    const item = items[index];
+    if (item) {
+      event.preventDefault();
+      void selectItem(item.identifier);
+    }
+  }
 });
 
 const moreBox = el('div', 'oc-more oc-hidden');
@@ -561,8 +649,9 @@ const paintRecent = (): void => {
       variant: 'ghost',
       size: 'xs',
       onClick: () => {
-        search = value;
-        query = value;
+        const key = issueKeyFromInput(value);
+        search = key ?? value;
+        query = key ?? value;
         searchField.update({ value: search });
         updatePreview(search);
         void reload();
@@ -741,10 +830,52 @@ const paintStatus = (): void => {
 };
 
 const paintList = (): void => {
-  list.update({
-    items: items.map((item) => rowOf(item)),
-    selectedId: selected?.identifier ?? null,
-  });
+  const selectedId = selected?.identifier ?? null;
+  listBox.replaceChildren();
+  if (items.length === 0) {
+    listBox.append(el('div', 'oc-list-empty', 'No issues match these filters.'));
+  } else {
+    for (const item of items) {
+      const row = el('button', 'oc-issue-row') as HTMLButtonElement;
+      row.type = 'button';
+      row.id = `jira-row-${item.identifier}`;
+      row.dataset.id = item.identifier;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', item.identifier === selectedId ? 'true' : 'false');
+      row.tabIndex = -1;
+      row.title = `${item.identifier} · ${item.title}`;
+      const glyph = stateGlyphSvg(item.state?.category, 'oc-issue-state');
+      glyph.setAttribute('aria-label', item.state?.name ?? 'Issue');
+      const main = el('span', 'oc-issue-main');
+      main.append(el('span', 'oc-issue-title', item.title));
+      const sub = el('span', 'oc-issue-sub');
+      sub.append(el('span', 'oc-issue-key', item.identifier));
+      if (item.assignee?.name) {
+        const assignee = el('span', 'oc-issue-assignee');
+        assignee.append(
+          avatarNode(item.assignee.name, item.assignee.avatarUrl, 'oc-avatar-sm'),
+          el('span', 'oc-issue-assignee-name', item.assignee.name),
+        );
+        sub.append(assignee);
+      }
+      const age = ageOf(item.updatedAt);
+      if (age !== '') sub.append(el('span', 'oc-issue-meta', age));
+      if (item.priority && item.priority !== 'none') sub.append(el('span', 'oc-issue-meta', priorityText(item.priority)));
+      for (const label of (item.labels ?? []).slice(0, 2)) {
+        const tag = el('span', 'oc-issue-label');
+        tag.append(el('span', 'oc-label-dot'), el('span', undefined, label.name));
+        sub.append(tag);
+      }
+      main.append(sub);
+      row.append(glyph, main);
+      row.addEventListener('click', () => void selectItem(item.identifier));
+      listBox.append(row);
+    }
+  }
+  const desiredActive = activeRowId && items.some((item) => item.identifier === activeRowId)
+    ? activeRowId
+    : selectedId;
+  setActiveRow(desiredActive);
   moreBox.classList.toggle('oc-hidden', !hasMore);
   moreButton.update({ disabled: !hasMore || loading, loading });
 };
@@ -982,6 +1113,30 @@ const paintEdit = (): void => {
   footerButtons(true);
 };
 
+const postComment = async (item: GuestTrackerItem): Promise<void> => {
+  const body = commentDraft.trim();
+  if (body === '' || commentPosting) return;
+  commentPosting = true;
+  commentError = null;
+  paintDetail();
+  try {
+    await serviceCall<{ identifier: string; commentId: string }>('/edit/comment', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+      body,
+    });
+    commentDraft = '';
+    commentPosting = false;
+    previewCache.clear();
+    await host.toast({ kind: 'success', message: `Commented on ${item.identifier}` });
+    await selectItem(item.identifier);
+  } catch (error) {
+    commentPosting = false;
+    commentError = errorText(error);
+    paintDetail();
+  }
+};
+
 const paintDetail = (): void => {
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
@@ -1101,11 +1256,13 @@ const paintDetail = (): void => {
   }
 
   const comments = item.comments ?? [];
-  if (comments.length > 0) {
-    const section = el('section', 'oc-detail-section');
-    const title = el('h3', 'oc-detail-section-title', 'Comments');
-    title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
-    section.append(title);
+  const section = el('section', 'oc-detail-section');
+  const title = el('h3', 'oc-detail-section-title', 'Comments');
+  if (comments.length > 0) title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
+  section.append(title);
+  if (comments.length === 0) {
+    section.append(el('p', 'oc-muted', 'No comments yet.'));
+  } else {
     const commentList = el('div', 'oc-comments');
     for (const comment of comments) {
       const article = el('article', 'oc-comment');
@@ -1120,8 +1277,38 @@ const paintDetail = (): void => {
       commentList.append(article);
     }
     section.append(commentList);
-    detailScroll.append(section);
   }
+  if (connected) {
+    const form = el('div', 'oc-comment-form');
+    if (commentError) form.append(el('p', 'oc-edit-error', commentError));
+    const fieldWrap = el('div');
+    form.append(fieldWrap);
+    let postHandle: ReturnType<typeof mountButton>;
+    mountTextField(fieldWrap, {
+      label: 'Leave a comment',
+      value: commentDraft,
+      multiline: true,
+      rows: 3,
+      placeholder: 'Write a comment in Markdown',
+      helper: 'Markdown is converted to Jira wiki markup when posted.',
+      disabled: commentPosting,
+      onChange: (value) => {
+        commentDraft = value;
+        postHandle.update({ disabled: commentPosting || value.trim() === '' });
+      },
+    });
+    const actions = el('div', 'oc-comment-actions');
+    postHandle = mountButton(actions, {
+      label: 'Post comment',
+      size: 'xs',
+      loading: commentPosting,
+      disabled: commentPosting || commentDraft.trim() === '',
+      onClick: () => void postComment(item),
+    });
+    form.append(actions);
+    section.append(form);
+  }
+  detailScroll.append(section);
 
   detailFooter.replaceChildren();
   detailFooter.classList.remove('oc-hidden');
@@ -1269,11 +1456,15 @@ const reload = async (): Promise<void> => {
   selected = null;
   editMode = false;
   editError = null;
+  commentDraft = '';
+  commentPosting = false;
+  commentError = null;
   paintDetail();
   await read(false);
 };
 
 const selectItem = async (identifier: string): Promise<void> => {
+  const previousId = selected?.identifier ?? null;
   editMode = false;
   editError = null;
   paintList();
@@ -1285,6 +1476,11 @@ const selectItem = async (identifier: string): Promise<void> => {
       paintStatus();
     } else {
       selected = answer.item;
+      if (selected && selected.identifier !== previousId) {
+        commentDraft = '';
+        commentPosting = false;
+        commentError = null;
+      }
       if (!selected) showError(`Jira issue ${identifier} was not found or is not visible.`);
     }
   } catch (error) {

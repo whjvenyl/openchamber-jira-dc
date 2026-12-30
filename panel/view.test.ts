@@ -5,6 +5,7 @@ import {
   createPreviewCache,
   dedupeRecent,
   detailMetaRows,
+  issueKeyFromInput,
   stateLook,
   commentsCountLabel,
   childrenProgress,
@@ -83,6 +84,18 @@ describe('Jira rail panel helpers', () => {
     expect(shouldStoreRecent('My open')).toBe(false);
     expect(dedupeRecent(['a', 'b', 'c'], 'b')).toEqual(['b', 'a', 'c']);
     expect(dedupeRecent(['a', 'b', 'c'], 'd')).toEqual(['d', 'a', 'b']);
+  });
+
+  test('extracts issue keys from bare keys and pasted Jira URLs only', () => {
+    expect(issueKeyFromInput('PROJ-1')).toBe('PROJ-1');
+    expect(issueKeyFromInput('  proj-12  ')).toBe('PROJ-12');
+    expect(issueKeyFromInput('https://jira.example.com/jira/browse/ENG-42')).toBe('ENG-42');
+    expect(issueKeyFromInput('https://jira.example.com/jira/browse/PISA-210/')).toBe('PISA-210');
+    expect(issueKeyFromInput('https://jira.example.com/secure/IssueNavigator.jspa?selectedIssue=OPS-7')).toBe('OPS-7');
+    expect(issueKeyFromInput('https://evil.example.com/other/PROJ-1')).toBeNull();
+    expect(issueKeyFromInput('login timeout')).toBeNull();
+    expect(issueKeyFromInput('javascript:alert(1)')).toBeNull();
+    expect(issueKeyFromInput('')).toBeNull();
   });
 
   test('caches tracker previews and treats a disconnected answer as null', async () => {

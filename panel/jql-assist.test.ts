@@ -15,6 +15,7 @@ describe('Jira panel natural-language JQL preview', () => {
 
   test('previews an issue key and falls back to text search for plain text', () => {
     expect(previewJql('proj-123')).toEqual({ jql: 'key = "PROJ-123"' });
+    expect(previewJql('https://jira.example.com/jira/browse/eng-42')).toEqual({ jql: 'key = "ENG-42"' });
     expect(previewJql('login timeout')).toEqual({ jql: 'text ~ "login timeout"' });
     expect(previewJql('say "hi"')).toEqual({ jql: 'text ~ "say \\"hi\\""' });
     expect(previewJql('   ')).toEqual({ jql: '', warning: 'No keywords recognized' });

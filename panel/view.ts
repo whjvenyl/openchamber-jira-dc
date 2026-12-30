@@ -35,6 +35,31 @@ export const ageOf = (updatedAt: string | null | undefined, now: number = Date.n
   return `${months} mo ago`;
 };
 
+
+const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]*-[0-9]+$/;
+
+// Accepts a bare issue key or a pasted Jira issue URL (/browse/KEY or
+// ?selectedIssue=KEY). Returns the normalized key, or null for normal search.
+export const issueKeyFromInput = (value: string): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  if (ISSUE_KEY.test(trimmed)) return trimmed.toUpperCase();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password) return null;
+  const browse = /\/browse\/([A-Za-z][A-Za-z0-9_]*-[0-9]+)\/?$/i.exec(url.pathname);
+  if (browse?.[1] && ISSUE_KEY.test(browse[1])) return browse[1].toUpperCase();
+  const selected = url.searchParams.get('selectedIssue');
+  if (selected && ISSUE_KEY.test(selected)) return selected.toUpperCase();
+  return null;
+};
+
 export type PanelRow = {
   id: string;
   title: string;

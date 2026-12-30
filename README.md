@@ -84,10 +84,16 @@ Multiple account/server pairs can be connected and switched.
   **Summarize Jira issue to chat** selection action appends the issue and its
   newest comments to the composer; the **Start session from Jira issue**
   selection action creates a new worktree/branch and session with the issue
-  attached; and agent instructions describe the Jira surfaces and Data Center
-  limits. The extension does not add a duplicate rail panel: the issues board,
-  composer picker, chips and issue detail already cover listing, filtering,
-  detail, state changes and comments.
+  attached; the **Work Status** section shows Jira issues linked to the current
+  session and the count of open issues assigned to you; and agent instructions
+  describe the Jira surfaces and Data Center limits. The extension does not add
+  a duplicate rail panel: the issues board, composer picker, chips and issue
+  detail already cover listing, filtering, detail, state changes and comments.
+- **Pinned projects**: Settings → Extensions → Jira Data Center accepts
+  comma-separated project keys that always appear first in the board/picker
+  group menu, even when a site has more than the 500-container cap.
+- **Account setup**: the connect card links directly to Jira's Personal Access
+  Tokens page.
 
 ## Development
 

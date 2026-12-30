@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const setup = (
   handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>,
-  options: { avatarFetch?: AvatarFetcher } = {},
+  options: { avatarFetch?: AvatarFetcher; readSettings?: () => Promise<Record<string, string>> } = {},
 ) => {
   const calls: SourceControlOutboundRequest[] = [];
   const outbound: TrackerOutbound = {
@@ -25,7 +25,11 @@ const setup = (
       return handler(request);
     },
   };
-  const provider = createJiraTrackerProvider({ outbound, avatarFetch: options.avatarFetch ?? (async () => null) });
+  const provider = createJiraTrackerProvider({
+    outbound,
+    avatarFetch: options.avatarFetch ?? (async () => null),
+    ...(options.readSettings ? { readSettings: options.readSettings } : {}),
+  });
   const ask = async (method: string, input: Record<string, unknown> = {}, callSession: Record<string, unknown> = session): Promise<TrackerProviderResult> => {
     const raw = await provider.handle(JSON.stringify({
       v: 1,
@@ -756,6 +760,31 @@ describe('Jira Data Center tracker provider', () => {
     expect(item.comments.length).toBeLessThan(40);
     expect(item.comments.at(-1).id).toBe('40');
     expect(item.comments[0].id).not.toBe('1');
+  });
+
+  test('puts pinned projects first in containers from the extension settings', async () => {
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/project/search') {
+        return json({
+          startAt: 0, maxResults: 100, total: 3, isLast: true,
+          values: [
+            { id: '1', key: 'PROJ', name: 'Project One' },
+            { id: '2', key: 'ABC', name: 'Alpha' },
+            { id: '3', key: 'PISA', name: 'PISA' },
+          ],
+        });
+      }
+      if (request.path === '/rest/api/2/project/recent') return json([{ id: '1', key: 'PROJ', name: 'Project One' }]);
+      if (request.path === '/rest/api/2/search') return json({ issues: [] });
+      if (request.path === '/rest/agile/1.0/board') return json({}, 404);
+      return json({}, 404);
+    }, {
+      readSettings: async () => ({ 'pinned-projects': 'pisa, abc' }),
+    });
+    const containers = await app.ask('containers.list');
+    assertShape('containers.list', containers);
+    expect(containers.ok && (containers.data as { containers: Array<{ id: string }> }).containers.map((c) => c.id))
+      .toEqual(['PISA', 'ABC', 'PROJ']);
   });
 
   test('returns malformed-answer and outbound failures as tracker errors', async () => {

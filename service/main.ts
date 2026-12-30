@@ -23,7 +23,7 @@ try {
   process.exit(1);
 }
 const host = createServiceHost({ env: process.env });
-const provider = createJiraTrackerProvider({ outbound });
+const provider = createJiraTrackerProvider({ outbound, readSettings: () => host.readSettings() });
 const server = createServiceServer({ token, tracker: (body) => provider.handle(body) });
 void installInstructions(host).catch(() => {});
 server.listen(port, '127.0.0.1');

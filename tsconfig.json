@@ -27,6 +27,7 @@
   },
   "include": [
     "service/**/*.ts",
-    "background/**/*.ts"
+    "background/**/*.ts",
+    "status/**/*.ts"
   ]
 }

@@ -55,6 +55,7 @@ import {
   mapStatusCategory,
   normalizeIssueKey,
   normalizeProjectKey,
+  parseProjectKeyList,
   queryMentionsPriority,
   textOf,
   truncate,
@@ -320,12 +321,22 @@ type Handlers = {
   [M in TrackerProviderMethod]: (call: Call, input: TrackerProviderInputs[M]) => Promise<TrackerProviderDataByMethod[M]>;
 };
 
-const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher): Handlers => {
+const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher, readSettings?: () => Promise<Record<string, string>>): Handlers => {
   const priorityCache = new Map<string, { names: string[]; expiresAt: number }>();
   const issueProjectCache = new Map<string, { projects: JiraProject[]; expiresAt: number }>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
   const fieldSearchCache = new Map<string, { name: string | null; expiresAt: number }>();
   const agile = createJiraAgile(client);
+
+  const pinnedProjects = async (): Promise<string[]> => {
+    if (!readSettings) return [];
+    try {
+      const settings = await readSettings();
+      return parseProjectKeyList(settings['pinned-projects']);
+    } catch {
+      return [];
+    }
+  };
 
   const loadAgileContainers = async (call: Call, budget: number): Promise<TrackerProviderContainer[]> => {
     if (budget <= 0) return [];
@@ -932,6 +943,7 @@ const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher): Handler
       const recent = await recentProjects(call);
       const viewed = await viewedProjects(call);
       const activity = await activityProjects(call);
+      const pinnedRanks = new Map((await pinnedProjects()).map((key, index) => [key, index]));
       type Entry = { container: TrackerProviderContainer; recentRank: number | null; activityRank: number | null; mine: boolean; archived: boolean };
       const entries = new Map<string, Entry>();
       const remember = (project: JiraProject, recentRank: number | null, activityRank: number | null) => {
@@ -957,6 +969,13 @@ const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher): Handler
       projects.forEach((project) => remember(project, null, null));
       const sorted = [...entries.values()]
         .sort((left, right) => {
+          const leftPinned = pinnedRanks.get(left.container.id) ?? null;
+          const rightPinned = pinnedRanks.get(right.container.id) ?? null;
+          if (leftPinned !== null || rightPinned !== null) {
+            if (leftPinned === null) return 1;
+            if (rightPinned === null) return -1;
+            if (leftPinned !== rightPinned) return leftPinned - rightPinned;
+          }
           if (left.recentRank !== null || right.recentRank !== null) {
             if (left.recentRank === null) return 1;
             if (right.recentRank === null) return -1;
@@ -1061,9 +1080,13 @@ const HEALTH_METHODS: ReadonlySet<TrackerProviderMethod> = new Set<TrackerProvid
   'comments.create',
 ]);
 
-export const createJiraTrackerProvider = (options: { outbound: TrackerOutbound; avatarFetch?: AvatarFetcher }): JiraTrackerProvider => {
+export const createJiraTrackerProvider = (options: {
+  outbound: TrackerOutbound;
+  avatarFetch?: AvatarFetcher;
+  readSettings?: () => Promise<Record<string, string>>;
+}): JiraTrackerProvider => {
   const client = createJiraClient(options.outbound);
-  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes);
+  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes, options.readSettings);
   const healthNotes = new Map<string, string>();
 
   const answer = async (request: TrackerProviderRequest): Promise<TrackerProviderResult> => {

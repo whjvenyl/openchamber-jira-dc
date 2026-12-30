@@ -11,7 +11,7 @@ Jira Data Center:
 - State changes use the issue's available workflow transition to the target status. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
 - A refused write marks the Jira account as needing attention on its card until a write succeeds or the account is reconnected.
 - The extension has no create/edit-issue or attachment API; use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
-- Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
+- Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you. Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
 
 type InstructionHost = {
   setInstructions: (directory: string | null, text: string) => Promise<{ saved: true }>;

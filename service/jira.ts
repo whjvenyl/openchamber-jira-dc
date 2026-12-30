@@ -112,6 +112,21 @@ export const normalizeProjectKey = (value: unknown): string | null => {
   return isProjectKey(key) ? key : null;
 };
 
+/** Parse the comma/space-separated pinned project keys setting. */
+export const parseProjectKeyList = (value: unknown): string[] => {
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const token of value.split(/[\s,;]+/)) {
+    const key = normalizeProjectKey(token);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+    if (keys.length >= 100) break;
+  }
+  return keys;
+};
+
 export const failureCode = (status: number): string => {
   if (status === 401) return 'JIRA_UNAUTHORIZED';
   if (status === 403) return 'JIRA_FORBIDDEN';

@@ -10,6 +10,7 @@ import {
   normalizeIssueKey,
   normalizeProjectKey,
   parseNaturalJql,
+  parseProjectKeyList,
   priorityFilterNames,
   queryMentionsPriority,
   refusalMessage,
@@ -37,6 +38,7 @@ describe('Jira Data Center helpers', () => {
     expect(normalizeIssueKey(' proj-42 ')).toBe('PROJ-42');
     expect(normalizeIssueKey('42')).toBeNull();
     expect(normalizeProjectKey(' proj ')).toBe('PROJ');
+    expect(parseProjectKeyList('pisa, ENG; bad-key, PISA')).toEqual(['PISA', 'ENG']);
     expect(escapeJqlString('a"b\\c')).toBe('a\\"b\\\\c');
   });
 

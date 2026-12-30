@@ -455,6 +455,22 @@ var normalizeProjectKey = (value) => {
   const key = value.trim().toUpperCase();
   return isProjectKey(key) ? key : null;
 };
+var parseProjectKeyList = (value) => {
+  if (typeof value !== "string" || value.trim() === "")
+    return [];
+  const seen = new Set;
+  const keys = [];
+  for (const token of value.split(/[\s,;]+/)) {
+    const key = normalizeProjectKey(token);
+    if (!key || seen.has(key))
+      continue;
+    seen.add(key);
+    keys.push(key);
+    if (keys.length >= 100)
+      break;
+  }
+  return keys;
+};
 var failureCode = (status) => {
   if (status === 401)
     return "JIRA_UNAUTHORIZED";
@@ -1987,12 +2003,22 @@ var issueListOf = (payload) => {
   }
   return payload.issues.filter(isRecord);
 };
-var createHandlers = (client, avatarFetch) => {
+var createHandlers = (client, avatarFetch, readSettings) => {
   const priorityCache = new Map;
   const issueProjectCache = new Map;
   const fieldCache = new Map;
   const fieldSearchCache = new Map;
   const agile = createJiraAgile(client);
+  const pinnedProjects = async () => {
+    if (!readSettings)
+      return [];
+    try {
+      const settings = await readSettings();
+      return parseProjectKeyList(settings["pinned-projects"]);
+    } catch {
+      return [];
+    }
+  };
   const loadAgileContainers = async (call, budget) => {
     if (budget <= 0)
       return [];
@@ -2595,6 +2621,7 @@ var createHandlers = (client, avatarFetch) => {
       const recent = await recentProjects(call);
       const viewed = await viewedProjects(call);
       const activity = await activityProjects(call);
+      const pinnedRanks = new Map((await pinnedProjects()).map((key, index) => [key, index]));
       const entries = new Map;
       const remember = (project, recentRank, activityRank) => {
         const container = containerOf(project);
@@ -2621,6 +2648,16 @@ var createHandlers = (client, avatarFetch) => {
       activity.forEach((project, index) => remember(project, null, index));
       projects.forEach((project) => remember(project, null, null));
       const sorted = [...entries.values()].sort((left, right) => {
+        const leftPinned = pinnedRanks.get(left.container.id) ?? null;
+        const rightPinned = pinnedRanks.get(right.container.id) ?? null;
+        if (leftPinned !== null || rightPinned !== null) {
+          if (leftPinned === null)
+            return 1;
+          if (rightPinned === null)
+            return -1;
+          if (leftPinned !== rightPinned)
+            return leftPinned - rightPinned;
+        }
         if (left.recentRank !== null || right.recentRank !== null) {
           if (left.recentRank === null)
             return 1;
@@ -2732,7 +2769,7 @@ var HEALTH_METHODS = new Set([
 ]);
 var createJiraTrackerProvider = (options) => {
   const client = createJiraClient(options.outbound);
-  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes);
+  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes, options.readSettings);
   const healthNotes = new Map;
   const answer = async (request) => {
     const call = {
@@ -2858,7 +2895,7 @@ Jira Data Center:
 - State changes use the issue's available workflow transition to the target status. If a transition screen requires fields, Jira's refusal names the fields; finish that step in Jira.
 - A refused write marks the Jira account as needing attention on its card until a write succeeds or the account is reconnected.
 - The extension has no create/edit-issue or attachment API; use OpenChamber's issue surfaces for what the tracker exposes, and report unsupported actions instead of guessing.
-- Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
+- Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you. Jira Data Center does not support the Cloud ADF API; this extension uses REST API v2.`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
 };
@@ -2880,7 +2917,7 @@ try {
   process.exit(1);
 }
 var host = createServiceHost({ env: process.env });
-var provider = createJiraTrackerProvider({ outbound });
+var provider = createJiraTrackerProvider({ outbound, readSettings: () => host.readSettings() });
 var server = createServiceServer({ token, tracker: (body) => provider.handle(body) });
 installInstructions(host).catch(() => {});
 server.listen(port, "127.0.0.1");

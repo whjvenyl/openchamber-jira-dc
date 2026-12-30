@@ -61,6 +61,10 @@ describe('Jira Data Center helpers', () => {
       .toContain('key = "PROJ-7"');
     expect(() => buildJql({ state: 'bogus', people: 'any', priority: 'all', containerId: null }, [])).toThrow('unknown state filter');
     expect(() => buildJql({ state: 'open', people: 'any', priority: 'all', containerId: 'bad key' }, [])).toThrow('not a Jira project key');
+    expect(buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: '10001' }, []).jql)
+      .toContain('filter = "10001"');
+    expect(() => buildJql({ state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: 'abc' }, []))
+      .toThrow('saved filter id is a number');
   });
 
   test('turns Jira refusals into readable messages', () => {

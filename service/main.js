@@ -453,6 +453,11 @@ var buildJql = (input, priorityNames) => {
     throw new Error(`unknown priority filter "${String(input.priority)}"`);
   }
   const conditions = [];
+  if (input.savedFilter !== undefined && input.savedFilter !== null) {
+    if (!/^\d+$/.test(input.savedFilter))
+      throw new Error("A saved filter id is a number.");
+    conditions.push(`filter = "${input.savedFilter}"`);
+  }
   if (input.containerId !== null) {
     if (!PROJECT_KEY.test(input.containerId))
       throw new Error(`"${input.containerId}" is not a Jira project key.`);
@@ -591,6 +596,480 @@ var createJiraClient = (outbound) => {
 };
 var jiraTextOf = textOf;
 
+// service/fields.ts
+var EMPTY_SITE_FIELDS = { sprint: null, storyPoints: null, epicLink: null };
+var fieldDefs = (payload) => {
+  if (!Array.isArray(payload))
+    return [];
+  const result = [];
+  for (const raw of payload) {
+    if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "")
+      continue;
+    const schema = isRecord(raw.schema) ? raw.schema : {};
+    result.push({
+      id: raw.id,
+      name: typeof raw.name === "string" ? raw.name.trim() : "",
+      custom: typeof schema.custom === "string" ? schema.custom : "",
+      type: typeof schema.type === "string" ? schema.type : "",
+      customField: /^customfield_\d+$/.test(raw.id)
+    });
+  }
+  return result;
+};
+var bySchema = (fields, prefix) => fields.find((field) => field.custom.startsWith(prefix))?.id ?? null;
+var byExactName = (fields, names, preferNumeric = false) => {
+  const wanted = new Set(names.map((name) => name.toLowerCase()));
+  const matches = fields.filter((field) => field.customField && wanted.has(field.name.toLowerCase()));
+  if (preferNumeric) {
+    const numeric = matches.find((field) => field.type === "number");
+    if (numeric)
+      return numeric.id;
+  }
+  return (matches.find((field) => !preferNumeric || field.type === "string") ?? matches[0])?.id ?? null;
+};
+var parseSiteFieldIds = (payload) => {
+  const fields = fieldDefs(payload);
+  const sprint = bySchema(fields, "com.pyxis.greenhopper.jira:gh-sprint") ?? bySchema(fields, "com.pyxis.greenhopper.jira:jsw-sprint") ?? byExactName(fields, ["Sprint"]);
+  const storyPoints = bySchema(fields, "com.pyxis.greenhopper.jira:jsw-story-points") ?? bySchema(fields, "com.pyxis.greenhopper.jira:gh-estimate") ?? bySchema(fields, "com.pyxis.greenhopper.jira:gh-story-points") ?? byExactName(fields, ["Story Points", "Story points", "Story-Points", "Story Point Estimate"], true);
+  const epicLink = bySchema(fields, "com.pyxis.greenhopper.jira:gh-epic-link") ?? byExactName(fields, ["Epic Link"]);
+  return { sprint, storyPoints, epicLink };
+};
+var rowFieldsFor = (ids) => [
+  "duedate",
+  "components",
+  "fixVersions",
+  ...ids.sprint ? [ids.sprint] : [],
+  ...ids.storyPoints ? [ids.storyPoints] : []
+];
+var valueText = (value) => {
+  if (typeof value === "string")
+    return textOf(value.trim());
+  if (typeof value === "number" && Number.isFinite(value))
+    return String(value);
+  return null;
+};
+var namesOf = (value) => {
+  if (Array.isArray(value)) {
+    const names = value.flatMap((entry) => {
+      if (typeof entry === "string") {
+        const text = textOf(entry.trim());
+        return text === null ? [] : [text];
+      }
+      if (isRecord(entry)) {
+        const name = valueText(entry.name);
+        return name === null ? [] : [name];
+      }
+      return [];
+    });
+    return names.length > 0 ? names.join(", ") : null;
+  }
+  if (isRecord(value))
+    return valueText(value.name);
+  return valueText(value);
+};
+var itemRowsOf = (issueFields, ids) => {
+  const rows = [];
+  const push = (id, label, value) => {
+    const text = value === null ? null : value.trim();
+    if (text === null || text === "")
+      return;
+    rows.push({ id, label, value: truncate(text, 1024) });
+  };
+  if (ids.sprint)
+    push("sprint", "Sprint", namesOf(issueFields[ids.sprint]));
+  if (ids.storyPoints)
+    push("story-points", "Story points", valueText(issueFields[ids.storyPoints]));
+  push("due-date", "Due date", valueText(issueFields.duedate));
+  push("components", "Components", namesOf(issueFields.components));
+  push("fix-version", "Fix version", namesOf(issueFields.fixVersions));
+  return rows;
+};
+
+// service/wiki.ts
+var PLACEHOLDER = (index) => `\x00WIKI${index}\x00`;
+var INLINE_PLACEHOLDER = (index) => `\x00WI${index}\x00`;
+var escapeMarkdownCell = (value) => value.replace(/\|/g, "\\|");
+var parseMacroHeader = (raw) => {
+  const trimmed = raw.trim().replace(/^\{/, "").replace(/\}$/, "");
+  const colon = trimmed.indexOf(":");
+  const name = (colon < 0 ? trimmed : trimmed.slice(0, colon)).trim().toLowerCase();
+  const params = {};
+  if (colon >= 0) {
+    for (const part of trimmed.slice(colon + 1).split("|")) {
+      const equal = part.indexOf("=");
+      if (equal < 0) {
+        const key = part.trim().toLowerCase();
+        if (key !== "")
+          params[key] = "";
+      } else {
+        params[part.slice(0, equal).trim().toLowerCase()] = part.slice(equal + 1).trim();
+      }
+    }
+  }
+  return { name, params };
+};
+var codeLanguageOf = (header) => {
+  const { params } = parseMacroHeader(header);
+  const bare = Object.keys(params).find((key) => key !== "title" && key !== "linenumbers" && key !== "collapse" && key !== "theme");
+  if (bare && params[bare] === "")
+    return bare.replace(/[^a-z0-9+#-]/gi, "");
+  const title = params.title;
+  if (title && /^[a-z0-9+#-]+$/i.test(title))
+    return title;
+  return "";
+};
+var inlineWikiToMarkdown = (input) => {
+  const inlineCode = [];
+  const stashInline = (text) => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
+  let text = input.replace(/\{\{([^{}]+)\}\}/g, (_match, code) => {
+    const safe = code.replace(/`/g, "\\`");
+    return stashInline(`\`${safe}\``);
+  });
+  text = text.replace(/\{color:[^}]*\}([\s\S]*?)\{color\}/gi, "$1");
+  text = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, (_match, label, target) => {
+    const url = target.trim();
+    return stashInline(`[${label.trim()}](${url})`);
+  });
+  text = text.replace(/\[~([^\]]+)\]/g, (_match, user) => `@${user.trim()}`);
+  text = text.replace(/\[([^\]]+)\]/g, (_match, body) => {
+    const value = body.trim();
+    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value))
+      return value;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith("/")) {
+      return `[${value}](${value})`;
+    }
+    return value;
+  });
+  text = text.replace(/!([^!\s]+)!/g, (_match, url) => `[image](${url})`);
+  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before, content) => `${before}**${content}**`);
+  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before, content) => `${before}*${content}*`);
+  text = text.replace(/(^|\s)-([^\s-][^-\n]*?)-(?=\s|[.,;:!?]|$)/g, (_match, before, content) => `${before}~~${content}~~`);
+  text = text.replace(/(^|\s)\+([^\s+][^+\n]*?)\+(?=\s|[.,;:!?]|$)/g, (_match, before, content) => `${before}<u>${content}</u>`);
+  text = text.replace(/\\n/g, `  
+`);
+  text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index) => inlineCode[Number(index)] ?? "");
+  return text;
+};
+var splitTableCells = (line) => {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|"))
+    return null;
+  const header = trimmed.startsWith("||");
+  const separator = header ? "||" : "|";
+  let body = trimmed;
+  if (body.startsWith(separator))
+    body = body.slice(separator.length);
+  if (body.endsWith(separator))
+    body = body.slice(0, -separator.length);
+  return body.split(separator).map((cell) => cell.trim());
+};
+var convertTable = (lines) => {
+  const rows = lines.map(splitTableCells).filter((cells) => cells !== null);
+  if (rows.length === 0)
+    return lines.join(`
+`);
+  const width = Math.max(...rows.map((row) => row.length));
+  const normalized = rows.map((row) => [...row, ...Array(width - row.length).fill("")]);
+  const firstIsHeader = lines[0]?.trim().startsWith("||") ?? false;
+  const header = firstIsHeader ? normalized[0] ?? [] : Array(width).fill("");
+  const data = firstIsHeader ? normalized.slice(1) : normalized;
+  const format = (row) => `| ${row.map((cell) => escapeMarkdownCell(inlineWikiToMarkdown(cell))).join(" | ")} |`;
+  return [format(header), `| ${Array(width).fill("---").join(" | ")} |`, ...data.map(format)].join(`
+`);
+};
+var collectMacro = (lines, start, name) => {
+  const opening = lines[start] ?? "";
+  if (!new RegExp(`^\\{${name}(?::[^}]*)?\\}$`, "i").test(opening.trim()))
+    return null;
+  const content = [];
+  for (let index = start + 1;index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (new RegExp(`^\\{${name}\\}$`, "i").test(line.trim())) {
+      return { content, header: opening.trim(), next: index + 1 };
+    }
+    content.push(line);
+  }
+  return { content, header: opening.trim(), next: lines.length };
+};
+var wikiBlocksToMarkdown = (lines, blocks, depth) => {
+  const out = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    const blockMatch = /^\u0000WIKI(\d+)\u0000$/.exec(line.trim());
+    if (blockMatch) {
+      out.push(blocks[Number(blockMatch[1])] ?? "");
+      index += 1;
+      continue;
+    }
+    const quote = collectMacro(lines, index, "quote");
+    if (quote) {
+      const inner = depth < 4 ? wikiToMarkdownDepth(quote.content.join(`
+`), blocks, depth + 1) : quote.content.join(`
+`);
+      out.push(...inner.split(`
+`).map((value) => value === "" ? ">" : `> ${value}`));
+      index = quote.next;
+      continue;
+    }
+    let macroHandled = false;
+    for (const macro of ["panel", "expand"]) {
+      const found = collectMacro(lines, index, macro);
+      if (!found)
+        continue;
+      const { params } = parseMacroHeader(found.header);
+      const title = params.title ?? params.name ?? "";
+      if (title !== "")
+        out.push(`**${inlineWikiToMarkdown(title)}**`);
+      if (depth < 4)
+        out.push(...wikiToMarkdownDepth(found.content.join(`
+`), blocks, depth + 1).split(`
+`));
+      else
+        out.push(...found.content);
+      index = found.next;
+      macroHandled = true;
+      break;
+    }
+    if (macroHandled)
+      continue;
+    const quoteLine = /^bq\.\s?(.*)$/.exec(line);
+    if (quoteLine) {
+      out.push(`> ${inlineWikiToMarkdown(quoteLine[1] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    const heading = /^h([1-6])\.\s+(.*)$/.exec(line);
+    if (heading) {
+      const level = Number(heading[1]);
+      out.push(`${"#".repeat(level)} ${inlineWikiToMarkdown(heading[2] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    if (line.trim().startsWith("|")) {
+      const tableLines = [];
+      while (index < lines.length && (lines[index] ?? "").trim().startsWith("|")) {
+        tableLines.push(lines[index] ?? "");
+        index += 1;
+      }
+      out.push(convertTable(tableLines));
+      continue;
+    }
+    const list = /^([*#]+)\s+(.*)$/.exec(line);
+    if (list) {
+      const marker = list[1] ?? "*";
+      const level = Math.max(0, marker.length - 1);
+      const ordered = marker.endsWith("#");
+      out.push(`${"  ".repeat(level)}${ordered ? "1." : "-"} ${inlineWikiToMarkdown(list[2] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    if (/^-{4,}$/.test(line.trim())) {
+      out.push("---");
+      index += 1;
+      continue;
+    }
+    out.push(inlineWikiToMarkdown(line));
+    index += 1;
+  }
+  return out;
+};
+var wikiToMarkdownDepth = (input, blocks, depth) => {
+  const normalized = input.replace(/\r\n?/g, `
+`).replace(/\t/g, "    ");
+  const lines = normalized.split(`
+`);
+  return wikiBlocksToMarkdown(lines, blocks, depth).join(`
+`);
+};
+var wikiToMarkdown = (input) => {
+  if (input.trim() === "")
+    return "";
+  const normalized = input.replace(/\r\n?/g, `
+`).replace(/\t/g, "    ");
+  const blocks = [];
+  let text = normalized;
+  const stashBlock = (value) => {
+    blocks.push(value);
+    return PLACEHOLDER(blocks.length - 1);
+  };
+  text = text.replace(/\{code([^}]*)\}([\s\S]*?)\{code\}/gi, (_match, header, content) => {
+    const rawHeader = header.startsWith(":") ? `code${header}` : `code${header}`;
+    const language = codeLanguageOf(rawHeader);
+    const body = content.replace(/^\n+|\n+$/g, "");
+    return `
+${stashBlock(`\`\`\`${language}
+${body}
+\`\`\``)}
+`;
+  });
+  text = text.replace(/\{noformat\}([\s\S]*?)\{noformat\}/gi, (_match, content) => {
+    const body = content.replace(/^\n+|\n+$/g, "");
+    return `
+${stashBlock(`\`\`\`
+${body}
+\`\`\``)}
+`;
+  });
+  return wikiToMarkdownDepth(text, blocks, 0).replace(/\n{3,}/g, `
+
+`).trim();
+};
+var inlineMarkdownToWiki = (input) => {
+  const inlineCode = [];
+  const stashInline = (text) => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
+  let text = input.replace(/`([^`\n]+)`/g, (_match, code) => stashInline(`{{${code}}}`));
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_match, _alt, url) => `!${url}!`);
+  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label, url) => {
+    const clean = label.trim();
+    return clean === url || clean === "" ? `[${url}]` : `[${clean}|${url}]`;
+  });
+  text = text.replace(/<((?:https?:\/\/)[^>]+)>/g, (_match, url) => `[${url}]`);
+  text = text.replace(/~~([^~\n]+)~~/g, (_match, content) => `-${content}-`);
+  text = text.replace(/<u>([^<\n]+)<\/u>/g, (_match, content) => `+${content}+`);
+  text = text.replace(/\*\*\*([^*\n]+)\*\*\*/g, (_match, content) => stashInline(`*_${content}_*`));
+  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, (_match, before, content) => `${before}_${content}_`);
+  text = text.replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, (_match, before, content) => `${before}_${content}_`);
+  text = text.replace(/\*\*([^*\n]+)\*\*/g, (_match, content) => `*${content}*`);
+  text = text.replace(/__([^_\n]+)__/g, (_match, content) => `*${content}*`);
+  text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index) => inlineCode[Number(index)] ?? "");
+  return text;
+};
+var splitMarkdownTableRow = (line) => {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") || !trimmed.endsWith("|"))
+    return null;
+  return trimmed.slice(1, -1).split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+};
+var isTableSeparator = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+var markdownLinesToWiki = (lines, blocks) => {
+  const out = [];
+  let index = 0;
+  let inQuote = false;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    const blockMatch = /^\u0000WIKI(\d+)\u0000$/.exec(line.trim());
+    if (blockMatch) {
+      if (inQuote) {
+        out.push("{quote}");
+        inQuote = false;
+      }
+      out.push(blocks[Number(blockMatch[1])] ?? "");
+      index += 1;
+      continue;
+    }
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (quote) {
+      if (!inQuote) {
+        out.push("{quote}");
+        inQuote = true;
+      }
+      out.push(inlineMarkdownToWiki(quote[1] ?? ""));
+      index += 1;
+      continue;
+    }
+    if (inQuote) {
+      out.push("{quote}");
+      inQuote = false;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      const level = (heading[1] ?? "#").length;
+      out.push(`h${level}. ${inlineMarkdownToWiki(heading[2] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    if (line.trim().startsWith("|") && (isTableSeparator(line) || lines[index + 1] && isTableSeparator(lines[index + 1] ?? ""))) {
+      const tableLines = [];
+      while (index < lines.length && (lines[index] ?? "").trim().startsWith("|")) {
+        tableLines.push(lines[index] ?? "");
+        index += 1;
+      }
+      let headerEmitted = false;
+      for (const tableLine of tableLines) {
+        if (isTableSeparator(tableLine))
+          continue;
+        const cells = splitMarkdownTableRow(tableLine);
+        if (!cells)
+          continue;
+        const marker = headerEmitted ? "|" : "||";
+        const rendered = cells.map((cell) => inlineMarkdownToWiki(cell)).join(marker);
+        out.push(`${marker}${rendered}${marker}`);
+        headerEmitted = true;
+      }
+      continue;
+    }
+    if (isTableSeparator(line)) {
+      index += 1;
+      continue;
+    }
+    const unordered = /^(\s*)[-*+]\s+(.*)$/.exec(line);
+    if (unordered) {
+      const indent = Math.floor((unordered[1] ?? "").replace(/\t/g, "  ").length / 2);
+      out.push(`${"*".repeat(Math.min(6, indent + 1))} ${inlineMarkdownToWiki(unordered[2] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    const ordered = /^(\s*)\d+[.)]\s+(.*)$/.exec(line);
+    if (ordered) {
+      const indent = Math.floor((ordered[1] ?? "").replace(/\t/g, "  ").length / 2);
+      out.push(`${"#".repeat(Math.min(6, indent + 1))} ${inlineMarkdownToWiki(ordered[2] ?? "")}`);
+      index += 1;
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      out.push("----");
+      index += 1;
+      continue;
+    }
+    out.push(inlineMarkdownToWiki(line));
+    index += 1;
+  }
+  if (inQuote)
+    out.push("{quote}");
+  return out;
+};
+var markdownToWiki = (input) => {
+  if (input.trim() === "")
+    return "";
+  const normalized = input.replace(/\r\n?/g, `
+`).replace(/\t/g, "    ");
+  const blocks = [];
+  const stashBlock = (value) => {
+    blocks.push(value);
+    return PLACEHOLDER(blocks.length - 1);
+  };
+  let text = normalized.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_match, language, content) => {
+    const lang = language.trim().replace(/[^a-z0-9+#-]/gi, "");
+    const body = content.replace(/\n$/, "");
+    const macro = lang === "" ? `{code}
+${body}
+{code}` : `{code:${lang}}
+${body}
+{code}`;
+    return `
+${stashBlock(macro)}
+`;
+  });
+  text = text.replace(/(^|\n)((?:    .*\n?)+)/g, (match, _before, block) => {
+    const lines = block.split(`
+`).filter((line) => line.startsWith("    ")).map((line) => line.slice(4));
+    if (lines.length === 0)
+      return match;
+    return `
+${stashBlock(`{noformat}
+${lines.join(`
+`)}
+{noformat}`)}
+`;
+  });
+  return markdownLinesToWiki(text.split(`
+`), blocks).join(`
+`).replace(/\n{3,}/g, `
+
+`).trim();
+};
+
 // service/provider.ts
 var ISSUE_FIELDS = "summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype";
 var LIST_FIELDS = "summary,status,priority,labels,assignee,project,updated";
@@ -599,15 +1078,31 @@ var COMMENT_MAX = 100;
 var PRIORITY_CACHE_TTL_MS = 5 * 60 * 1000;
 var itemUrl = (instance, key) => `${instance.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`;
 var seg = encodeURIComponent;
-var personOf = (person) => {
+var absoluteJiraUrl = (instance, raw) => {
+  if (raw === null)
+    return null;
+  try {
+    const base = instance.trim() === "" ? null : new URL(instance.endsWith("/") ? instance : `${instance}/`);
+    const url = base ? new URL(raw, base) : new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      return null;
+    return url.href.length <= 2048 ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+var avatarUrlOf = (instance, person) => {
+  const avatars = isRecord(person.avatarUrls) ? person.avatarUrls : {};
+  const raw = textOf(avatars["48x48"]) ?? textOf(avatars["32x32"]) ?? textOf(avatars["24x24"]) ?? textOf(avatars["16x16"]);
+  return absoluteJiraUrl(instance, raw);
+};
+var personOf = (instance, person) => {
   if (!isRecord(person))
     return null;
   const name = textOf(person.displayName) ?? textOf(person.emailAddress) ?? jiraTextOf(person.name);
-  const avatars = isRecord(person.avatarUrls) ? person.avatarUrls : {};
-  const avatar = textOf(avatars["48x48"]) ?? textOf(avatars["24x24"]);
   return {
     name: name === null ? null : truncate(name, 256),
-    avatarUrl: avatar === null ? null : truncate(avatar, 2048)
+    avatarUrl: avatarUrlOf(instance, person)
   };
 };
 var stateOf = (status) => {
@@ -628,7 +1123,7 @@ var containerOf = (project) => {
     return null;
   const key = textOf(project.key);
   const id = key ?? textOf(project.id) ?? (typeof project.id === "number" ? String(project.id) : null);
-  const name = textOf(project.name);
+  const name = textOf(project.name)?.trim() ?? null;
   if (!id || !name)
     return null;
   return { id, key, name: truncate(name, 256), kind: "project" };
@@ -651,7 +1146,7 @@ var labelsOf = (labels) => {
   }
   return result;
 };
-var summaryOf = (instance, issue, includeParent = false) => {
+var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE_FIELDS) => {
   if (!isRecord(issue))
     return null;
   const key = textOf(issue.key) ?? (typeof issue.id === "number" || typeof issue.id === "string" ? String(issue.id) : null);
@@ -659,7 +1154,7 @@ var summaryOf = (instance, issue, includeParent = false) => {
     return null;
   const fields = isRecord(issue.fields) ? issue.fields : {};
   const labels = labelsOf(fields.labels);
-  const parent = includeParent && isRecord(fields.parent) ? summaryOf(instance, fields.parent, false) : null;
+  const parent = includeParent && isRecord(fields.parent) ? summaryOf(instance, fields.parent, false, siteFields) : null;
   const summary = {
     id: truncate(key, 1024),
     identifier: truncate(key, 128),
@@ -667,11 +1162,14 @@ var summaryOf = (instance, issue, includeParent = false) => {
     url: itemUrl(instance, key),
     state: stateOf(isRecord(fields.status) ? fields.status : undefined),
     priority: isRecord(fields.priority) ? mapPriorityName(fields.priority.name) : "none",
-    assignee: personOf(isRecord(fields.assignee) ? fields.assignee : null),
+    assignee: personOf(instance, isRecord(fields.assignee) ? fields.assignee : null),
     container: containerOf(isRecord(fields.project) ? fields.project : null)
   };
   if (labels.length > 0)
     summary.labels = labels;
+  const rows = itemRowsOf(fields, siteFields);
+  if (rows.length > 0)
+    summary.fields = rows;
   const updatedAt = textOf(fields.updated);
   if (updatedAt)
     summary.updatedAt = updatedAt;
@@ -679,18 +1177,19 @@ var summaryOf = (instance, issue, includeParent = false) => {
     summary.parent = parent;
   return summary;
 };
-var commentOf = (comment) => {
+var commentOf = (instance, comment) => {
   if (!isRecord(comment))
     return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
   if (!id)
     return null;
-  const body = textOf(comment.body) ?? "";
+  const rawBody = textOf(comment.body) ?? "";
+  const body = wikiToMarkdown(rawBody);
   return {
     id: truncate(id, 1024),
     body: truncate(body, 65536),
     createdAt: textOf(comment.created),
-    author: personOf(isRecord(comment.author) ? comment.author : null)
+    author: personOf(instance, isRecord(comment.author) ? comment.author : null)
   };
 };
 var priorityNamesOf = (payload) => {
@@ -711,6 +1210,8 @@ var issueListOf = (payload) => {
 };
 var createHandlers = (client) => {
   const priorityCache = new Map;
+  const issueProjectCache = new Map;
+  const fieldCache = new Map;
   const priorityNames = async (call) => {
     const cached = priorityCache.get(call.instance);
     if (cached && cached.expiresAt > Date.now())
@@ -718,6 +1219,90 @@ var createHandlers = (client) => {
     const names = priorityNamesOf(await client.request(call, "GET", "/rest/api/2/priority"));
     priorityCache.set(call.instance, { names, expiresAt: Date.now() + PRIORITY_CACHE_TTL_MS });
     return names;
+  };
+  const siteFields = async (call) => {
+    const cached = fieldCache.get(call.instance);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.ids;
+    let ids = EMPTY_SITE_FIELDS;
+    try {
+      const payload = await client.request(call, "GET", "/rest/api/2/field");
+      ids = parseSiteFieldIds(payload);
+    } catch {
+      ids = EMPTY_SITE_FIELDS;
+    }
+    const found = ids.sprint !== null || ids.storyPoints !== null || ids.epicLink !== null;
+    fieldCache.set(call.instance, { ids, expiresAt: Date.now() + (found ? PRIORITY_CACHE_TTL_MS : 60000) });
+    return ids;
+  };
+  const listProjects = async (call) => {
+    const collected = [];
+    let startAt = 0;
+    for (let page = 0;page < 100; page += 1) {
+      const answer = await client.request(call, "GET", "/rest/api/2/project/search", {
+        query: { startAt: String(startAt), maxResults: "100" }
+      });
+      if (!isRecord(answer) || !Array.isArray(answer.values)) {
+        throw new CallError("Jira answered an invalid project list.", 502, { code: "JIRA_MALFORMED" });
+      }
+      const values = answer.values.filter(isRecord);
+      collected.push(...values);
+      const total = typeof answer.total === "number" && Number.isFinite(answer.total) && answer.total >= 0 ? answer.total : null;
+      startAt += values.length;
+      if (values.length === 0)
+        break;
+      if (total !== null ? startAt >= total : answer.isLast === true)
+        break;
+      if (total === null && answer.isLast === undefined && values.length < 100)
+        break;
+    }
+    return collected;
+  };
+  const issueProjects = async (call, key, jql) => {
+    const cacheKey = `${call.instance}\x00${key}`;
+    const cached = issueProjectCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.projects;
+    try {
+      const answer = await client.request(call, "GET", "/rest/api/2/search", {
+        query: { jql, maxResults: "100", fields: "project" }
+      });
+      if (!isRecord(answer) || !Array.isArray(answer.issues))
+        return [];
+      const projects = [];
+      for (const issue of answer.issues.filter(isRecord)) {
+        const fields = isRecord(issue.fields) ? issue.fields : {};
+        if (isRecord(fields.project))
+          projects.push(fields.project);
+      }
+      issueProjectCache.set(cacheKey, { projects, expiresAt: Date.now() + 5 * 60 * 1000 });
+      return projects;
+    } catch {
+      return [];
+    }
+  };
+  const viewedProjects = (call) => issueProjects(call, "viewed", "lastViewed >= -180d ORDER BY lastViewed DESC");
+  const activityProjects = (call) => issueProjects(call, "activity", "(assignee = currentUser() OR reporter = currentUser() OR creator = currentUser()) ORDER BY updated DESC");
+  const recentProjects = async (call) => {
+    try {
+      const answer = await client.request(call, "GET", "/rest/api/2/project/recent");
+      const values = Array.isArray(answer) ? answer : isRecord(answer) && Array.isArray(answer.values) ? answer.values : [];
+      return values.filter(isRecord);
+    } catch {
+      return [];
+    }
+  };
+  const projectOwnedBy = (project, call) => {
+    const account = call.account;
+    const lead = isRecord(project.lead) ? project.lead : null;
+    if (!account || !lead)
+      return false;
+    const ids = [account.id, account.login].filter((value) => typeof value === "string" && value.trim() !== "").map((value) => value.trim().toLowerCase());
+    for (const value of [lead.key, lead.name, lead.accountId]) {
+      if (typeof value === "string" && ids.includes(value.trim().toLowerCase()))
+        return true;
+    }
+    return false;
   };
   const hasBrowseableProject = async (call) => {
     try {
@@ -733,23 +1318,27 @@ var createHandlers = (client) => {
     return projects.length > 0;
   };
   const loadItem = async (call, key, withComments) => {
+    const ids = await siteFields(call);
+    const extra = rowFieldsFor(ids);
+    const requestedFields = extra.length > 0 ? `${ISSUE_FIELDS},${extra.join(",")}` : ISSUE_FIELDS;
     const issue = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg(key)}`, {
-      query: { fields: ISSUE_FIELDS }
+      query: { fields: requestedFields }
     }));
     if (!issue || !isRecord(issue))
       return null;
-    const summary = summaryOf(call.instance, issue, true);
+    const summary = summaryOf(call.instance, issue, true, ids);
     if (!summary)
       return null;
     const fields = isRecord(issue.fields) ? issue.fields : {};
+    const description = textOf(fields.description);
     const item = {
       ...summary,
-      description: textOf(fields.description) ?? null
+      description: description === null ? null : truncate(wikiToMarkdown(description), 65536)
     };
     const children = [];
     const seen = new Set;
     for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) : []) {
-      const mapped = summaryOf(call.instance, child, false);
+      const mapped = summaryOf(call.instance, child, false, ids);
       if (!mapped || seen.has(mapped.id))
         continue;
       seen.add(mapped.id);
@@ -772,7 +1361,7 @@ var createHandlers = (client) => {
         query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const comments = rawComments.filter(isRecord).map((comment) => commentOf(comment)).filter((comment) => comment !== null).reverse();
+      const comments = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment)).filter((comment) => comment !== null).reverse();
       if (comments.length > 0)
         item.comments = comments;
     }
@@ -829,10 +1418,9 @@ var createHandlers = (client) => {
       const name = textOf(me.displayName);
       if (name)
         account.name = truncate(name, 256);
-      const avatars = isRecord(me.avatarUrls) ? me.avatarUrls : {};
-      const avatarUrl = textOf(avatars["48x48"]) ?? textOf(avatars["24x24"]);
+      const avatarUrl = avatarUrlOf(call.instance, me);
       if (avatarUrl)
-        account.avatarUrl = truncate(avatarUrl, 2048);
+        account.avatarUrl = avatarUrl;
       return { account };
     },
     "auth.status": async () => ({ account: null }),
@@ -846,8 +1434,12 @@ var createHandlers = (client) => {
         if (!containerId)
           throw new CallError(`"${String(input.containerId)}" is not a Jira project key.`, 400, { code: "INVALID" });
       }
+      let savedFilter = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
-        throw new CallError("Jira saved filters are not supported by this extension.", 400, { code: "INVALID" });
+        const raw = typeof input.savedFilter === "string" ? input.savedFilter.trim() : "";
+        if (!/^\d+$/.test(raw))
+          throw new CallError("A saved filter id is a number.", 400, { code: "INVALID" });
+        savedFilter = raw;
       }
       let startAt = 0;
       const rawCursor = typeof input.cursor === "string" ? input.cursor.trim() : "";
@@ -865,6 +1457,7 @@ var createHandlers = (client) => {
         people,
         priority,
         containerId,
+        ...savedFilter !== null ? { savedFilter } : {},
         ...typeof input.query === "string" && input.query.trim() !== "" ? { query: input.query } : {}
       };
       let jql;
@@ -876,17 +1469,19 @@ var createHandlers = (client) => {
       } catch (error) {
         throw new CallError(error instanceof Error ? error.message : "Invalid Jira filter.", 400, { code: "INVALID" });
       }
+      const ids = await siteFields(call);
+      const extra = rowFieldsFor(ids);
       const answer = await client.request(call, "GET", "/rest/api/2/search", {
         query: {
           jql,
           startAt: String(startAt),
           maxResults: String(Math.min(PAGE_SIZE, TRACKER_PROVIDER_LIST_MAX)),
-          fields: LIST_FIELDS
+          fields: extra.length > 0 ? `${LIST_FIELDS},${extra.join(",")}` : LIST_FIELDS
         }
       });
       const issues = issueListOf(answer);
       const items = issues.flatMap((issue) => {
-        const summary = summaryOf(call.instance, issue, false);
+        const summary = summaryOf(call.instance, issue, false, ids);
         return summary ? [summary] : [];
       });
       const record = answer;
@@ -993,25 +1588,100 @@ var createHandlers = (client) => {
       return { states };
     },
     "containers.list": async (call) => {
-      const projects = projectsOf(await client.request(call, "GET", "/rest/api/2/project"));
-      const containers = [];
-      const seen = new Set;
-      for (const project of projects) {
-        const container = containerOf(project);
-        if (!container || seen.has(container.id))
-          continue;
-        seen.add(container.id);
-        containers.push(container);
+      let projects;
+      try {
+        projects = await listProjects(call);
+      } catch (error) {
+        if (!(error instanceof CallError) || error.status !== 404)
+          throw error;
+        projects = projectsOf(await client.request(call, "GET", "/rest/api/2/project"));
       }
-      containers.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      const recent = await recentProjects(call);
+      const viewed = await viewedProjects(call);
+      const activity = await activityProjects(call);
+      const entries = new Map;
+      const remember = (project, recentRank, activityRank) => {
+        const container = containerOf(project);
+        if (!container)
+          return;
+        const existing = entries.get(container.id);
+        if (existing) {
+          if (recentRank !== null && (existing.recentRank === null || recentRank < existing.recentRank))
+            existing.recentRank = recentRank;
+          if (activityRank !== null && (existing.activityRank === null || activityRank < existing.activityRank))
+            existing.activityRank = activityRank;
+          return;
+        }
+        entries.set(container.id, {
+          container,
+          recentRank,
+          activityRank,
+          mine: projectOwnedBy(project, call),
+          archived: project.archived === true
+        });
+      };
+      recent.forEach((project, index) => remember(project, index, null));
+      viewed.forEach((project, index) => remember(project, recent.length + index, null));
+      activity.forEach((project, index) => remember(project, null, index));
+      projects.forEach((project) => remember(project, null, null));
+      const containers = [...entries.values()].sort((left, right) => {
+        if (left.recentRank !== null || right.recentRank !== null) {
+          if (left.recentRank === null)
+            return 1;
+          if (right.recentRank === null)
+            return -1;
+          if (left.recentRank !== right.recentRank)
+            return left.recentRank - right.recentRank;
+        }
+        if (left.activityRank !== null || right.activityRank !== null) {
+          if (left.activityRank === null)
+            return 1;
+          if (right.activityRank === null)
+            return -1;
+          if (left.activityRank !== right.activityRank)
+            return left.activityRank - right.activityRank;
+        }
+        if (left.archived !== right.archived)
+          return left.archived ? 1 : -1;
+        if (left.mine !== right.mine)
+          return left.mine ? -1 : 1;
+        return left.container.name.localeCompare(right.container.name) || left.container.id.localeCompare(right.container.id);
+      }).map((entry) => entry.container);
       return { containers: containers.slice(0, TRACKER_PROVIDER_CONTAINERS_MAX) };
     },
-    "filters.list": async () => ({ filters: [] }),
+    "filters.list": async (call) => {
+      let payload;
+      try {
+        payload = await client.request(call, "GET", "/rest/api/2/filter/favourite");
+      } catch (error) {
+        if (!(error instanceof CallError) || error.status !== 404)
+          throw error;
+        payload = await client.request(call, "GET", "/rest/api/2/filter/my");
+      }
+      const values = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.values) ? payload.values : [];
+      const filters = [];
+      const seen = new Set;
+      for (const value of values.filter(isRecord)) {
+        const rawId = typeof value.id === "number" ? String(value.id) : textOf(value.id);
+        const name = textOf(value.name)?.trim() ?? null;
+        if (!rawId || !name)
+          continue;
+        const id = rawId.trim();
+        if (id === "" || seen.has(id))
+          continue;
+        seen.add(id);
+        filters.push({ id: truncate(id, 1024), name: truncate(name, 256) });
+        if (filters.length >= 100)
+          break;
+      }
+      return { filters };
+    },
     "comments.create": async (call, input) => {
       const key = normalizeIssueKey(input.identifier);
-      const body = typeof input.body === "string" ? input.body.trim() : "";
-      if (!key || body === "")
+      const markdown = typeof input.body === "string" ? input.body.trim() : "";
+      if (!key || markdown === "")
         throw new CallError("A valid issue key and comment body are required.", 400, { code: "INVALID" });
+      const body = markdownToWiki(markdown).trim() || markdown;
       const comment = await client.orNull(client.request(call, "POST", `/rest/api/2/issue/${seg(key)}/comment`, {
         body: { body }
       }));

@@ -45,11 +45,11 @@
           "children": true,
           "labels": true,
           "priority": true,
-          "fields": false,
+          "fields": true,
           "filters": {
             "people": true,
             "priority": true,
-            "saved": false
+            "saved": true
           },
           "projectMapping": true,
           "sessionComments": true,

@@ -54,6 +54,14 @@ import {
   textOf,
   truncate,
 } from './jira.ts';
+import {
+  EMPTY_SITE_FIELDS,
+  type SiteFieldIds,
+  itemRowsOf,
+  parseSiteFieldIds,
+  rowFieldsFor,
+} from './fields.ts';
+import { markdownToWiki, wikiToMarkdown } from './wiki.ts';
 
 const ISSUE_FIELDS = 'summary,status,priority,labels,assignee,reporter,project,updated,created,description,parent,subtasks,issuetype';
 const LIST_FIELDS = 'summary,status,priority,labels,assignee,project,updated';
@@ -64,14 +72,32 @@ const PRIORITY_CACHE_TTL_MS = 5 * 60 * 1_000;
 const itemUrl = (instance: string, key: string): string => `${instance.replace(/\/+$/, '')}/browse/${encodeURIComponent(key)}`;
 const seg = encodeURIComponent;
 
-const personOf = (person: JiraPerson | null | undefined): TrackerProviderPerson | null => {
+const absoluteJiraUrl = (instance: string, raw: string | null): string | null => {
+  if (raw === null) return null;
+  try {
+    const base = instance.trim() === '' ? null : new URL(instance.endsWith('/') ? instance : `${instance}/`);
+    const url = base ? new URL(raw, base) : new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.href.length <= 2_048 ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const avatarUrlOf = (instance: string, person: Record<string, unknown>): string | null => {
+  const avatars = isRecord(person.avatarUrls) ? person.avatarUrls : {};
+  const raw = textOf(avatars['48x48']) ?? textOf(avatars['32x32']) ?? textOf(avatars['24x24']) ?? textOf(avatars['16x16']);
+  // Jira answers relative /secure/useravatar paths. Resolve them against the
+  // Jira origin so the host does not request them from its own origin.
+  return absoluteJiraUrl(instance, raw);
+};
+
+const personOf = (instance: string, person: JiraPerson | null | undefined): TrackerProviderPerson | null => {
   if (!isRecord(person)) return null;
   const name = textOf(person.displayName) ?? textOf(person.emailAddress) ?? jiraTextOf(person.name);
-  const avatars = isRecord(person.avatarUrls) ? person.avatarUrls : {};
-  const avatar = textOf(avatars['48x48']) ?? textOf(avatars['24x24']);
   return {
     name: name === null ? null : truncate(name, 256),
-    avatarUrl: avatar === null ? null : truncate(avatar, 2_048),
+    avatarUrl: avatarUrlOf(instance, person),
   };
 };
 
@@ -91,7 +117,7 @@ const containerOf = (project: JiraProject | null | undefined): TrackerProviderCo
   if (!isRecord(project)) return null;
   const key = textOf(project.key);
   const id = key ?? textOf(project.id) ?? (typeof project.id === 'number' ? String(project.id) : null);
-  const name = textOf(project.name);
+  const name = textOf(project.name)?.trim() ?? null;
   if (!id || !name) return null;
   return { id, key, name: truncate(name, 256), kind: 'project' };
 };
@@ -111,13 +137,18 @@ const labelsOf = (labels: unknown): NonNullable<TrackerProviderItemSummary['labe
   return result;
 };
 
-const summaryOf = (instance: string, issue: JiraIssue, includeParent = false): TrackerProviderItemSummary | null => {
+const summaryOf = (
+  instance: string,
+  issue: JiraIssue,
+  includeParent = false,
+  siteFields: SiteFieldIds = EMPTY_SITE_FIELDS,
+): TrackerProviderItemSummary | null => {
   if (!isRecord(issue)) return null;
   const key = textOf(issue.key) ?? (typeof issue.id === 'number' || typeof issue.id === 'string' ? String(issue.id) : null);
   if (!key) return null;
   const fields = isRecord(issue.fields) ? issue.fields : {};
   const labels = labelsOf(fields.labels);
-  const parent = includeParent && isRecord(fields.parent) ? summaryOf(instance, fields.parent as JiraIssue, false) : null;
+  const parent = includeParent && isRecord(fields.parent) ? summaryOf(instance, fields.parent as JiraIssue, false, siteFields) : null;
   const summary: TrackerProviderItemSummary = {
     id: truncate(key, 1_024),
     identifier: truncate(key, 128),
@@ -125,26 +156,29 @@ const summaryOf = (instance: string, issue: JiraIssue, includeParent = false): T
     url: itemUrl(instance, key),
     state: stateOf(isRecord(fields.status) ? fields.status as JiraStatus : undefined),
     priority: isRecord(fields.priority) ? mapPriorityName(fields.priority.name) : 'none',
-    assignee: personOf(isRecord(fields.assignee) ? fields.assignee as JiraPerson : null),
+    assignee: personOf(instance, isRecord(fields.assignee) ? fields.assignee as JiraPerson : null),
     container: containerOf(isRecord(fields.project) ? fields.project as JiraProject : null),
   };
   if (labels.length > 0) summary.labels = labels;
+  const rows = itemRowsOf(fields, siteFields);
+  if (rows.length > 0) summary.fields = rows;
   const updatedAt = textOf(fields.updated);
   if (updatedAt) summary.updatedAt = updatedAt;
   if (parent) summary.parent = parent;
   return summary;
 };
 
-const commentOf = (comment: JiraComment): TrackerProviderComment | null => {
+const commentOf = (instance: string, comment: JiraComment): TrackerProviderComment | null => {
   if (!isRecord(comment)) return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
   if (!id) return null;
-  const body = textOf(comment.body) ?? '';
+  const rawBody = textOf(comment.body) ?? '';
+  const body = wikiToMarkdown(rawBody);
   return {
     id: truncate(id, 1_024),
     body: truncate(body, 65_536),
     createdAt: textOf(comment.created),
-    author: personOf(isRecord(comment.author) ? comment.author as JiraPerson : null),
+    author: personOf(instance, isRecord(comment.author) ? comment.author as JiraPerson : null),
   };
 };
 
@@ -180,6 +214,8 @@ type Handlers = {
 
 const createHandlers = (client: JiraClient): Handlers => {
   const priorityCache = new Map<string, { names: string[]; expiresAt: number }>();
+  const issueProjectCache = new Map<string, { projects: JiraProject[]; expiresAt: number }>();
+  const fieldCache = new Map<string, { ids: SiteFieldIds; expiresAt: number }>();
 
   const priorityNames = async (call: Call): Promise<string[]> => {
     const cached = priorityCache.get(call.instance);
@@ -187,6 +223,98 @@ const createHandlers = (client: JiraClient): Handlers => {
     const names = priorityNamesOf(await client.request<unknown>(call, 'GET', '/rest/api/2/priority'));
     priorityCache.set(call.instance, { names, expiresAt: Date.now() + PRIORITY_CACHE_TTL_MS });
     return names;
+  };
+
+  const siteFields = async (call: Call): Promise<SiteFieldIds> => {
+    const cached = fieldCache.get(call.instance);
+    if (cached && cached.expiresAt > Date.now()) return cached.ids;
+    let ids = EMPTY_SITE_FIELDS;
+    try {
+      const payload = await client.request<unknown>(call, 'GET', '/rest/api/2/field');
+      ids = parseSiteFieldIds(payload);
+    } catch {
+      ids = EMPTY_SITE_FIELDS;
+    }
+    const found = ids.sprint !== null || ids.storyPoints !== null || ids.epicLink !== null;
+    fieldCache.set(call.instance, { ids, expiresAt: Date.now() + (found ? PRIORITY_CACHE_TTL_MS : 60_000) });
+    return ids;
+  };
+
+  const listProjects = async (call: Call): Promise<JiraProject[]> => {
+    const collected: JiraProject[] = [];
+    let startAt = 0;
+    for (let page = 0; page < 100; page += 1) {
+      const answer = await client.request<unknown>(call, 'GET', '/rest/api/2/project/search', {
+        query: { startAt: String(startAt), maxResults: '100' },
+      });
+      if (!isRecord(answer) || !Array.isArray(answer.values)) {
+        throw new CallError('Jira answered an invalid project list.', 502, { code: 'JIRA_MALFORMED' });
+      }
+      const values = answer.values.filter(isRecord) as JiraProject[];
+      collected.push(...values);
+      const total = typeof answer.total === 'number' && Number.isFinite(answer.total) && answer.total >= 0 ? answer.total : null;
+      startAt += values.length;
+      if (values.length === 0) break;
+      if (total !== null ? startAt >= total : answer.isLast === true) break;
+      if (total === null && answer.isLast === undefined && values.length < 100) break;
+    }
+    return collected;
+  };
+
+  const issueProjects = async (call: Call, key: string, jql: string): Promise<JiraProject[]> => {
+    const cacheKey = `${call.instance}\0${key}`;
+    const cached = issueProjectCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.projects;
+    try {
+      const answer = await client.request<unknown>(call, 'GET', '/rest/api/2/search', {
+        query: { jql, maxResults: '100', fields: 'project' },
+      });
+      if (!isRecord(answer) || !Array.isArray(answer.issues)) return [];
+      const projects: JiraProject[] = [];
+      for (const issue of answer.issues.filter(isRecord)) {
+        const fields = isRecord(issue.fields) ? issue.fields : {};
+        if (isRecord(fields.project)) projects.push(fields.project as JiraProject);
+      }
+      issueProjectCache.set(cacheKey, { projects, expiresAt: Date.now() + 5 * 60 * 1_000 });
+      return projects;
+    } catch {
+      return [];
+    }
+  };
+
+  const viewedProjects = (call: Call): Promise<JiraProject[]> =>
+    issueProjects(call, 'viewed', 'lastViewed >= -180d ORDER BY lastViewed DESC');
+
+  const activityProjects = (call: Call): Promise<JiraProject[]> =>
+    issueProjects(
+      call,
+      'activity',
+      '(assignee = currentUser() OR reporter = currentUser() OR creator = currentUser()) ORDER BY updated DESC',
+    );
+
+  const recentProjects = async (call: Call): Promise<JiraProject[]> => {
+    try {
+      const answer = await client.request<unknown>(call, 'GET', '/rest/api/2/project/recent');
+      const values = Array.isArray(answer)
+        ? answer
+        : isRecord(answer) && Array.isArray(answer.values)
+          ? answer.values
+          : [];
+      return values.filter(isRecord) as JiraProject[];
+    } catch {
+      return [];
+    }
+  };
+
+  const projectOwnedBy = (project: JiraProject, call: Call): boolean => {
+    const account = call.account;
+    const lead = isRecord(project.lead) ? project.lead : null;
+    if (!account || !lead) return false;
+    const ids = [account.id, account.login].filter((value): value is string => typeof value === 'string' && value.trim() !== '').map((value) => value.trim().toLowerCase());
+    for (const value of [lead.key, lead.name, lead.accountId]) {
+      if (typeof value === 'string' && ids.includes(value.trim().toLowerCase())) return true;
+    }
+    return false;
   };
 
   const hasBrowseableProject = async (call: Call): Promise<boolean> => {
@@ -202,22 +330,26 @@ const createHandlers = (client: JiraClient): Handlers => {
   };
 
   const loadItem = async (call: Call, key: string, withComments: boolean): Promise<TrackerProviderItem | null> => {
+    const ids = await siteFields(call);
+    const extra = rowFieldsFor(ids);
+    const requestedFields = extra.length > 0 ? `${ISSUE_FIELDS},${extra.join(',')}` : ISSUE_FIELDS;
     const issue = await client.orNull(client.request<JiraIssue>(call, 'GET', `/rest/api/2/issue/${seg(key)}`, {
-      query: { fields: ISSUE_FIELDS },
+      query: { fields: requestedFields },
     }));
     if (!issue || !isRecord(issue)) return null;
-    const summary = summaryOf(call.instance, issue, true);
+    const summary = summaryOf(call.instance, issue, true, ids);
     if (!summary) return null;
     const fields = isRecord(issue.fields) ? issue.fields : {};
+    const description = textOf(fields.description);
     const item: TrackerProviderItem = {
       ...summary,
-      description: textOf(fields.description) ?? null,
+      description: description === null ? null : truncate(wikiToMarkdown(description), 65_536),
     };
 
     const children: TrackerProviderItemSummary[] = [];
     const seen = new Set<string>();
     for (const child of Array.isArray(fields.subtasks) ? fields.subtasks.filter(isRecord) as JiraIssue[] : []) {
-      const mapped = summaryOf(call.instance, child, false);
+      const mapped = summaryOf(call.instance, child, false, ids);
       if (!mapped || seen.has(mapped.id)) continue;
       seen.add(mapped.id);
       children.push(mapped);
@@ -240,7 +372,7 @@ const createHandlers = (client: JiraClient): Handlers => {
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
       const comments = rawComments
         .filter(isRecord)
-        .map((comment) => commentOf(comment as JiraComment))
+        .map((comment) => commentOf(call.instance, comment as JiraComment))
         .filter((comment): comment is TrackerProviderComment => comment !== null)
         .reverse();
       if (comments.length > 0) item.comments = comments;
@@ -300,9 +432,8 @@ const createHandlers = (client: JiraClient): Handlers => {
       const account: TrackerProviderAccountData['account'] = { id, login };
       const name = textOf(me.displayName);
       if (name) account.name = truncate(name, 256);
-      const avatars = isRecord(me.avatarUrls) ? me.avatarUrls : {};
-      const avatarUrl = textOf(avatars['48x48']) ?? textOf(avatars['24x24']);
-      if (avatarUrl) account.avatarUrl = truncate(avatarUrl, 2_048);
+      const avatarUrl = avatarUrlOf(call.instance, me as Record<string, unknown>);
+      if (avatarUrl) account.avatarUrl = avatarUrl;
       return { account };
     },
 
@@ -319,8 +450,11 @@ const createHandlers = (client: JiraClient): Handlers => {
         containerId = normalizeProjectKey(input.containerId);
         if (!containerId) throw new CallError(`"${String(input.containerId)}" is not a Jira project key.`, 400, { code: 'INVALID' });
       }
+      let savedFilter: string | null = null;
       if (input.savedFilter !== undefined && input.savedFilter !== null) {
-        throw new CallError('Jira saved filters are not supported by this extension.', 400, { code: 'INVALID' });
+        const raw = typeof input.savedFilter === 'string' ? input.savedFilter.trim() : '';
+        if (!/^\d+$/.test(raw)) throw new CallError('A saved filter id is a number.', 400, { code: 'INVALID' });
+        savedFilter = raw;
       }
       let startAt = 0;
       const rawCursor = typeof input.cursor === 'string' ? input.cursor.trim() : '';
@@ -336,6 +470,7 @@ const createHandlers = (client: JiraClient): Handlers => {
         people,
         priority,
         containerId,
+        ...(savedFilter !== null ? { savedFilter } : {}),
         ...(typeof input.query === 'string' && input.query.trim() !== '' ? { query: input.query } : {}),
       };
       let jql: string;
@@ -346,17 +481,19 @@ const createHandlers = (client: JiraClient): Handlers => {
       } catch (error) {
         throw new CallError(error instanceof Error ? error.message : 'Invalid Jira filter.', 400, { code: 'INVALID' });
       }
+      const ids = await siteFields(call);
+      const extra = rowFieldsFor(ids);
       const answer = await client.request<unknown>(call, 'GET', '/rest/api/2/search', {
         query: {
           jql,
           startAt: String(startAt),
           maxResults: String(Math.min(PAGE_SIZE, TRACKER_PROVIDER_LIST_MAX)),
-          fields: LIST_FIELDS,
+          fields: extra.length > 0 ? `${LIST_FIELDS},${extra.join(',')}` : LIST_FIELDS,
         },
       });
       const issues = issueListOf(answer);
       const items = issues.flatMap((issue) => {
-        const summary = summaryOf(call.instance, issue, false);
+        const summary = summaryOf(call.instance, issue, false, ids);
         return summary ? [summary] : [];
       });
       const record = answer as JiraSearch;
@@ -461,25 +598,92 @@ const createHandlers = (client: JiraClient): Handlers => {
     },
 
     'containers.list': async (call): Promise<TrackerProviderContainersData> => {
-      const projects = projectsOf(await client.request<unknown>(call, 'GET', '/rest/api/2/project'));
-      const containers: TrackerProviderContainer[] = [];
-      const seen = new Set<string>();
-      for (const project of projects) {
-        const container = containerOf(project);
-        if (!container || seen.has(container.id)) continue;
-        seen.add(container.id);
-        containers.push(container);
+      let projects: JiraProject[];
+      try {
+        projects = await listProjects(call);
+      } catch (error) {
+        if (!(error instanceof CallError) || error.status !== 404) throw error;
+        projects = projectsOf(await client.request<unknown>(call, 'GET', '/rest/api/2/project'));
       }
-      containers.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      const recent = await recentProjects(call);
+      const viewed = await viewedProjects(call);
+      const activity = await activityProjects(call);
+      type Entry = { container: TrackerProviderContainer; recentRank: number | null; activityRank: number | null; mine: boolean; archived: boolean };
+      const entries = new Map<string, Entry>();
+      const remember = (project: JiraProject, recentRank: number | null, activityRank: number | null) => {
+        const container = containerOf(project);
+        if (!container) return;
+        const existing = entries.get(container.id);
+        if (existing) {
+          if (recentRank !== null && (existing.recentRank === null || recentRank < existing.recentRank)) existing.recentRank = recentRank;
+          if (activityRank !== null && (existing.activityRank === null || activityRank < existing.activityRank)) existing.activityRank = activityRank;
+          return;
+        }
+        entries.set(container.id, {
+          container,
+          recentRank,
+          activityRank,
+          mine: projectOwnedBy(project, call),
+          archived: project.archived === true,
+        });
+      };
+      recent.forEach((project, index) => remember(project, index, null));
+      viewed.forEach((project, index) => remember(project, recent.length + index, null));
+      activity.forEach((project, index) => remember(project, null, index));
+      projects.forEach((project) => remember(project, null, null));
+      const containers = [...entries.values()]
+        .sort((left, right) => {
+          if (left.recentRank !== null || right.recentRank !== null) {
+            if (left.recentRank === null) return 1;
+            if (right.recentRank === null) return -1;
+            if (left.recentRank !== right.recentRank) return left.recentRank - right.recentRank;
+          }
+          if (left.activityRank !== null || right.activityRank !== null) {
+            if (left.activityRank === null) return 1;
+            if (right.activityRank === null) return -1;
+            if (left.activityRank !== right.activityRank) return left.activityRank - right.activityRank;
+          }
+          if (left.archived !== right.archived) return left.archived ? 1 : -1;
+          if (left.mine !== right.mine) return left.mine ? -1 : 1;
+          return left.container.name.localeCompare(right.container.name) || left.container.id.localeCompare(right.container.id);
+        })
+        .map((entry) => entry.container);
       return { containers: containers.slice(0, TRACKER_PROVIDER_CONTAINERS_MAX) };
     },
 
-    'filters.list': async (): Promise<TrackerProviderDataByMethod['filters.list']> => ({ filters: [] }),
+    'filters.list': async (call): Promise<TrackerProviderDataByMethod['filters.list']> => {
+      let payload: unknown;
+      try {
+        payload = await client.request<unknown>(call, 'GET', '/rest/api/2/filter/favourite');
+      } catch (error) {
+        if (!(error instanceof CallError) || error.status !== 404) throw error;
+        payload = await client.request<unknown>(call, 'GET', '/rest/api/2/filter/my');
+      }
+      const values = Array.isArray(payload)
+        ? payload
+        : isRecord(payload) && Array.isArray(payload.values)
+          ? payload.values
+          : [];
+      const filters: TrackerProviderDataByMethod['filters.list']['filters'] = [];
+      const seen = new Set<string>();
+      for (const value of values.filter(isRecord)) {
+        const rawId = typeof value.id === 'number' ? String(value.id) : textOf(value.id);
+        const name = textOf(value.name)?.trim() ?? null;
+        if (!rawId || !name) continue;
+        const id = rawId.trim();
+        if (id === '' || seen.has(id)) continue;
+        seen.add(id);
+        filters.push({ id: truncate(id, 1_024), name: truncate(name, 256) });
+        if (filters.length >= 100) break;
+      }
+      return { filters };
+    },
 
     'comments.create': async (call, input): Promise<TrackerProviderDataByMethod['comments.create']> => {
       const key = normalizeIssueKey(input.identifier);
-      const body = typeof input.body === 'string' ? input.body.trim() : '';
-      if (!key || body === '') throw new CallError('A valid issue key and comment body are required.', 400, { code: 'INVALID' });
+      const markdown = typeof input.body === 'string' ? input.body.trim() : '';
+      if (!key || markdown === '') throw new CallError('A valid issue key and comment body are required.', 400, { code: 'INVALID' });
+      const body = markdownToWiki(markdown).trim() || markdown;
       const comment = await client.orNull(client.request<unknown>(call, 'POST', `/rest/api/2/issue/${seg(key)}/comment`, {
         body: { body },
       }));

@@ -47,15 +47,17 @@ Multiple account/server pairs can be connected and switched.
   statuses; `items.liveSummaries` refreshes linked issue states.
 - **Tracker identity**: key-number identifiers (`PROJ-123`) and `/browse/{id}`
   links.
+- **Saved filter scopes**: the account's favourite Jira filters appear as a
+  scope; the filter is applied in JQL and evaluated by Jira.
+- **Custom field rows**: sprint, story points, due date, components and fix
+  version show on the issue list and detail when the site has the field.
+- **Wiki markup**: Jira DC descriptions and comments are converted from wiki
+  markup to Markdown, and comments written in OpenChamber are sent back as wiki
+  markup.
 
 Not yet implemented:
 
 - Agile boards/sprints (Jira Software API).
-- Saved filter scopes (`filters.saved` is off; `filters.list` is empty).
-- Custom field rows such as sprint/story points/due date/components/fix version
-  (`fields` is off).
-- Markdown/wiki conversion for issue descriptions and comments; Jira DC text is
-  passed through as returned.
 
 ## Development
 

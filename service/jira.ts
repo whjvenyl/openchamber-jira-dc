@@ -9,6 +9,7 @@ export type JiraListFilters = {
   priority: 'all' | TrackerProviderPriority;
   containerId: string | null;
   query?: string;
+  savedFilter?: string | null;
 };
 
 export const truncate = (value: string, max: number): string => (value.length <= max ? value : value.slice(0, max));
@@ -182,6 +183,10 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
     throw new Error(`unknown priority filter "${String(input.priority)}"`);
   }
   const conditions: string[] = [];
+  if (input.savedFilter !== undefined && input.savedFilter !== null) {
+    if (!/^\d+$/.test(input.savedFilter)) throw new Error('A saved filter id is a number.');
+    conditions.push(`filter = "${input.savedFilter}"`);
+  }
   if (input.containerId !== null) {
     if (!PROJECT_KEY.test(input.containerId)) throw new Error(`"${input.containerId}" is not a Jira project key.`);
     conditions.push(`project = "${escapeJqlString(input.containerId)}"`);

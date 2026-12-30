@@ -1,0 +1,84 @@
+import { describe, expect, test } from 'bun:test';
+
+import { markdownToWiki, wikiToMarkdown } from './wiki.ts';
+
+describe('Jira wiki markup conversion', () => {
+  test('converts headings, inline marks, links, lists and tables to Markdown', () => {
+    const wiki = [
+      'h1. Heading',
+      'This is *bold* and _italic_ and {{mono}} and [OpenChamber|https://example.com].',
+      '* item one',
+      '** nested item',
+      '# numbered item',
+      '||Name||Value||',
+      '|one|two|',
+      '',
+      'See [PROJ-123] and [~mona].',
+    ].join('\n');
+    const markdown = wikiToMarkdown(wiki);
+    expect(markdown).toContain('# Heading');
+    expect(markdown).toContain('**bold**');
+    expect(markdown).toContain('*italic*');
+    expect(markdown).toContain('`mono`');
+    expect(markdown).toContain('[OpenChamber](https://example.com)');
+    expect(markdown).toContain('- item one');
+    expect(markdown).toContain('  - nested item');
+    expect(markdown).toContain('1. numbered item');
+    expect(markdown).toContain('| Name | Value |');
+    expect(markdown).toContain('| --- | --- |');
+    expect(markdown).toContain('| one | two |');
+    expect(markdown).toContain('See PROJ-123 and @mona.');
+  });
+
+  test('converts code blocks, quotes, panels and images', () => {
+    const wiki = [
+      '{code:java}',
+      'int x = 1;',
+      '{code}',
+      '{quote}',
+      'quoted *text*',
+      '{quote}',
+      '{panel:title=Info}',
+      'inside _panel_',
+      '{panel}',
+      '!https://example.com/image.png!',
+    ].join('\n');
+    const markdown = wikiToMarkdown(wiki);
+    expect(markdown).toContain('```java\nint x = 1;\n```');
+    expect(markdown).toContain('> quoted **text**');
+    expect(markdown).toContain('**Info**');
+    expect(markdown).toContain('inside *panel*');
+    expect(markdown).toContain('[image](https://example.com/image.png)');
+  });
+
+  test('converts Markdown comments to Jira wiki markup', () => {
+    const markdown = [
+      '## Notes',
+      '**Bold** and *italic* and `code` and [OpenChamber](https://example.com).',
+      '- one',
+      '  - two',
+      '1. first',
+      '> quoted text',
+      '{unused}',
+    ].join('\n');
+    const wiki = markdownToWiki(markdown);
+    expect(wiki).toContain('h2. Notes');
+    expect(wiki).toContain('*Bold* and _italic_ and {{code}} and [OpenChamber|https://example.com]');
+    expect(wiki).toContain('* one');
+    expect(wiki).toContain('** two');
+    expect(wiki).toContain('# first');
+    expect(wiki).toContain('{quote}\nquoted text\n{quote}');
+  });
+
+  test('round-trips fenced code and tables', () => {
+    const markdown = '```ts\nconst x = 1;\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |';
+    const wiki = markdownToWiki(markdown);
+    expect(wiki).toContain('{code:ts}\nconst x = 1;\n{code}');
+    expect(wiki).toContain('||A||B||');
+    expect(wiki).toContain('|1|2|');
+    const back = wikiToMarkdown(wiki);
+    expect(back).toContain('```ts\nconst x = 1;\n```');
+    expect(back).toContain('| A | B |');
+    expect(back).toContain('| 1 | 2 |');
+  });
+});

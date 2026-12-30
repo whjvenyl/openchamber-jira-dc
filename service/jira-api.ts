@@ -42,11 +42,15 @@ export type JiraIssue = {
     labels?: unknown;
     assignee?: JiraPerson | null;
     reporter?: JiraPerson | null;
-    project?: { id?: unknown; key?: unknown; name?: unknown } | null;
+    project?: JiraProject | null;
     updated?: unknown;
     created?: unknown;
     parent?: JiraIssue | null;
     subtasks?: JiraIssue[];
+    duedate?: unknown;
+    components?: unknown;
+    fixVersions?: unknown;
+    [key: string]: unknown;
   };
 };
 
@@ -57,7 +61,13 @@ export type JiraSearch = {
   maxResults?: unknown;
 };
 
-export type JiraProject = { id?: unknown; key?: unknown; name?: unknown };
+export type JiraProject = {
+  id?: unknown;
+  key?: unknown;
+  name?: unknown;
+  archived?: unknown;
+  lead?: { key?: unknown; name?: unknown; accountId?: unknown } | null;
+};
 export type JiraTransition = { id?: unknown; name?: unknown; to?: JiraStatus };
 export type JiraTransitions = { transitions?: JiraTransition[] };
 export type JiraProjectStatuses = Array<{ id?: unknown; name?: unknown; statuses?: JiraStatus[] }>;

@@ -119,7 +119,7 @@ describe('Jira Data Center tracker provider', () => {
           name: 'mona',
           displayName: 'Mona Lisa',
           emailAddress: 'mona@example.com',
-          avatarUrls: { '48x48': `${instance}/avatar.png` },
+          avatarUrls: { '48x48': '/secure/useravatar?size=small&ownerId=mona&avatarId=1' },
         });
       }
       if (request.path === '/rest/api/2/project/search') return json({ values: [{ key: 'PROJ' }] });
@@ -134,7 +134,7 @@ describe('Jira Data Center tracker provider', () => {
           id: 'JIRAUSER1000',
           login: 'mona',
           name: 'Mona Lisa',
-          avatarUrl: `${instance}/avatar.png`,
+          avatarUrl: `${instance}/secure/useravatar?size=small&ownerId=mona&avatarId=1`,
         },
       },
     });
@@ -271,26 +271,47 @@ describe('Jira Data Center tracker provider', () => {
 
   test('lists containers, states and live summaries, and creates comments', async () => {
     const app = setup((request) => {
-      if (request.path === '/rest/api/2/project') return json([
-        { id: '10', key: 'PROJ', name: 'Project One' },
-        { id: '20', key: 'ABC', name: 'Alpha' },
+      if (request.path === '/rest/api/2/project/search') return json({
+        startAt: 0,
+        maxResults: 100,
+        total: 7,
+        isLast: true,
+        values: [
+          { id: '10', key: 'PROJ', name: 'Project One' },
+          { id: '20', key: 'ABC', name: 'Alpha' },
+          { id: '30', key: 'ARC', name: 'Archived One', archived: true },
+          { id: '40', key: 'MINE', name: ' My Project ', lead: { name: 'mona' } },
+          { id: '50', key: 'SPACE', name: ' Zeta' },
+          { id: '60', key: 'REC', name: 'Recent One' },
+          { id: '70', key: 'PISA', name: 'PISA' },
+        ],
+      });
+      if (request.path === '/rest/api/2/project/recent') return json([
+        { id: '60', key: 'REC', name: 'Recent One' },
       ]);
-      if (request.path === '/rest/api/2/project/PROJ/statuses') {
-        return json([
-          { id: '1', name: 'Bug', statuses: [{ id: '1', name: 'Open', statusCategory: { key: 'new' } }] },
-          { id: '2', name: 'Task', statuses: [{ id: '1', name: 'Open', statusCategory: { key: 'new' } }, { id: '2', name: 'Done', statusCategory: { key: 'done' } }] },
-        ]);
-      }
       if (request.path === '/rest/api/2/search') {
+        if (request.query?.jql?.includes('assignee = currentUser()')) {
+          return json({ issues: [{ fields: { project: { id: '70', key: 'PISA', name: 'PISA' } } }] });
+        }
+        if (request.query?.jql?.includes('lastViewed')) {
+          return json({ issues: [{ fields: { project: { id: '50', key: 'SPACE', name: ' Zeta' } } }] });
+        }
         return json({
           issues: [
             { ...issueFixture(), fields: { ...issueFixture().fields, status: { id: '2', name: 'Done', statusCategory: { key: 'done' } } } },
           ],
         });
       }
+      if (request.path === '/rest/api/2/project/PROJ/statuses') {
+        return json([
+          { id: '1', name: 'Bug', statuses: [{ id: '1', name: 'Open', statusCategory: { key: 'new' } }] },
+          { id: '2', name: 'Task', statuses: [{ id: '1', name: 'Open', statusCategory: { key: 'new' } }, { id: '2', name: 'Done', statusCategory: { key: 'done' } }] },
+        ]);
+      }
       if (request.path === '/rest/api/2/issue/PROJ-1/comment' && request.method === 'POST') return json({ id: '55' });
       if (request.path === '/rest/api/2/issue/PROJ-2/comment' && request.method === 'POST') return json({ message: 'gone' }, 404);
       if (request.path === '/rest/api/2/issue/PROJ-1/comment' && request.method === 'GET') return json({ comments: [] });
+      if (request.path === '/rest/api/2/filter/favourite') return json([]);
       return json({ message: 'unexpected' }, 500);
     });
 
@@ -300,8 +321,13 @@ describe('Jira Data Center tracker provider', () => {
       ok: true,
       data: {
         containers: [
+          { id: 'REC', key: 'REC', name: 'Recent One', kind: 'project' },
+          { id: 'SPACE', key: 'SPACE', name: 'Zeta', kind: 'project' },
+          { id: 'PISA', key: 'PISA', name: 'PISA', kind: 'project' },
+          { id: 'MINE', key: 'MINE', name: 'My Project', kind: 'project' },
           { id: 'ABC', key: 'ABC', name: 'Alpha', kind: 'project' },
           { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
+          { id: 'ARC', key: 'ARC', name: 'Archived One', kind: 'project' },
         ],
       },
     });
@@ -336,8 +362,113 @@ describe('Jira Data Center tracker provider', () => {
     expect(await app.ask('auth.status', {}, { instance: null, handle: 'h', account: null })).toEqual({ ok: true, data: { account: null } });
   });
 
+  test('lists saved filters and applies a saved filter scope', async () => {
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/filter/favourite') {
+        return json([
+          { id: 10001, name: 'My open' },
+          { id: '10002', name: ' Team ' },
+          { id: 10001, name: 'Duplicate' },
+          { id: 10003, name: '' },
+        ]);
+      }
+      if (request.path === '/rest/api/2/search') return json({ issues: [], total: 0 });
+      return json({}, 500);
+    });
+    const filters = await app.ask('filters.list');
+    assertShape('filters.list', filters);
+    expect(filters).toEqual({
+      ok: true,
+      data: { filters: [{ id: '10001', name: 'My open' }, { id: '10002', name: 'Team' }] },
+    });
+
+    const listed = await app.ask('items.list', {
+      state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: '10001',
+    });
+    assertShape('items.list', listed);
+    expect(listed.ok).toBe(true);
+    const search = app.calls.find((call) => call.path === '/rest/api/2/search');
+    expect(search?.query?.jql).toContain('filter = "10001"');
+
+    const invalid = await app.ask('items.list', {
+      state: 'all', people: 'any', priority: 'all', containerId: null, savedFilter: 'not-a-number',
+    });
+    expect(invalid).toMatchObject({ ok: false, error: { status: 400, code: 'INVALID' } });
+
+    const legacy = setup((request) => {
+      if (request.path === '/rest/api/2/filter/favourite') return json({}, 404);
+      if (request.path === '/rest/api/2/filter/my') return json([{ id: 7, name: 'Mine' }]);
+      return json({}, 500);
+    });
+    expect(await legacy.ask('filters.list')).toEqual({ ok: true, data: { filters: [{ id: '7', name: 'Mine' }] } });
+  });
+
+  test('renders custom field rows and converts wiki markup for descriptions and comments', async () => {
+    const fields = {
+      ...issueFixture().fields,
+      description: 'h3. Steps\n*bold* [link|https://example.com]',
+      customfield_10005: ['Sprint 4'],
+      customfield_10002: 5,
+      duedate: '2026-02-01',
+      components: [{ name: 'API' }],
+      fixVersions: [{ name: '1.0' }],
+    };
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/field') {
+        return json([
+          { id: 'customfield_10005', name: 'Sprint', schema: { custom: 'com.pyxis.greenhopper.jira:gh-sprint', type: 'array' } },
+          { id: 'customfield_10002', name: 'Story Points', schema: { custom: 'com.atlassian.jira.plugin.system.customfieldtypes:float', type: 'number' } },
+          { id: 'customfield_10006', name: 'Epic Link', schema: { custom: 'com.pyxis.greenhopper.jira:gh-epic-link', type: 'any' } },
+        ]);
+      }
+      if (request.path === '/rest/api/2/search') return json({ issues: [{ ...issueFixture(), fields }], total: 1 });
+      if (request.path === '/rest/api/2/issue/PROJ-1') return json({ ...issueFixture(), fields });
+      if (request.path === '/rest/api/2/issue/PROJ-1/comment') {
+        if (request.method === 'POST') return json({ id: '55' });
+        return json({
+          comments: [{
+            id: 7,
+            body: 'h2. Notes\n*[OpenChamber|https://example.com]*',
+            author: { displayName: 'Linus' },
+            created: '2026-01-03T00:00:00.000+0000',
+          }],
+        });
+      }
+      return json({}, 500);
+    });
+    const expectedRows = [
+      { id: 'sprint', label: 'Sprint', value: 'Sprint 4' },
+      { id: 'story-points', label: 'Story points', value: '5' },
+      { id: 'due-date', label: 'Due date', value: '2026-02-01' },
+      { id: 'components', label: 'Components', value: 'API' },
+      { id: 'fix-version', label: 'Fix version', value: '1.0' },
+    ];
+
+    const listed = await app.ask('items.list', { state: 'open', people: 'any', priority: 'all', containerId: null });
+    assertShape('items.list', listed);
+    expect(listed.ok && (listed.data as { items: any[] }).items[0].fields).toEqual(expectedRows);
+    const search = app.calls.find((call) => call.path === '/rest/api/2/search');
+    expect(search?.query?.fields).toContain('customfield_10005');
+    expect(search?.query?.fields).toContain('customfield_10002');
+    expect(search?.query?.fields).toContain('duedate');
+
+    const detail = await app.ask('items.get', { id: 'PROJ-1' });
+    assertShape('items.get', detail);
+    expect(detail.ok).toBe(true);
+    if (!detail.ok) return;
+    const item = (detail.data as { item: any }).item;
+    expect(item.fields).toEqual(expectedRows);
+    expect(item.description).toBe('### Steps\n**bold** [link](https://example.com)');
+    expect(item.comments[0].body).toBe('## Notes\n**[OpenChamber](https://example.com)**');
+
+    const comment = await app.ask('comments.create', { identifier: 'PROJ-1', body: '**Bold** [link](https://example.com)' });
+    expect(comment).toEqual({ ok: true, data: { comment: { id: '55' } } });
+    expect(app.calls.find((call) => call.method === 'POST' && call.path.includes('/comment'))?.body)
+      .toBe(JSON.stringify({ body: '*Bold* [link|https://example.com]' }));
+  });
+
   test('returns malformed-answer and outbound failures as tracker errors', async () => {
-    const malformed = setup((request) => request.path === '/rest/api/2/project' ? json('<html>') : json({}, 500));
+    const malformed = setup((request) => request.path === '/rest/api/2/project/search' ? json('<html>') : json({}, 500));
     expect(await malformed.ask('containers.list')).toEqual({
       ok: false,
       error: { message: 'Jira answered with something other than JSON.', status: 502, code: 'JIRA_MALFORMED' },

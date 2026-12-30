@@ -47,7 +47,6 @@ const pickType = (types: readonly CreateType[], requested: string): CreateType |
   if (raw === '') return types[0] ?? null;
   return types.find((type) => type.id === raw)
     ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase())
-    ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase())
     ?? null;
 };
 
@@ -75,13 +74,35 @@ export const createCreateHandlers = (ctx: EditingContext): Record<string, EditHa
       loadProjects(server, token),
       loadFieldCatalog(server, token),
     ]);
-    if (projects.length === 0) throw new EditingError('Jira returned no projects this account can create issues in.', 400, 'NO_PROJECTS');
     const requestedProject = isRecord(input) && typeof input.project === 'string' ? normalizeProjectKey(input.project) : null;
-    const project = requestedProject
-      ? projects.find((entry) => entry.key === requestedProject) ?? null
-      : projects[0] ?? null;
-    if (!project) throw new EditingError('That Jira project is not available to this editing token.', 400, 'INVALID');
-    const types = await loadTypes(server, token, project.key);
+    let project: EditProject | null = null;
+    let projectList = [...projects];
+    let types: CreateType[] | null = null;
+    if (requestedProject) {
+      project = projects.find((entry) => entry.key === requestedProject) ?? null;
+      if (project) {
+        types = await loadTypes(server, token, project.key);
+      } else {
+        // `/rest/api/2/project` can omit projects the token cannot browse or
+        // truncate a very large site. Ask createmeta directly for the project
+        // the issue came from before giving up on it.
+        try {
+          types = await loadTypes(server, token, requestedProject);
+          project = { key: requestedProject, name: requestedProject };
+          projectList = [...projects, project].sort((left, right) => left.key.localeCompare(right.key));
+        } catch (error) {
+          if (projects.length === 0) throw error;
+          project = projects[0] ?? null;
+          if (!project) throw error;
+          types = await loadTypes(server, token, project.key);
+        }
+      }
+    } else {
+      project = projects[0] ?? null;
+      if (!project) throw new EditingError('Jira returned no projects this account can create issues in.', 400, 'NO_PROJECTS');
+      types = await loadTypes(server, token, project.key);
+    }
+    if (!project || !types) throw new EditingError('Jira returned no projects this account can create issues in.', 400, 'NO_PROJECTS');
     const requestedType = isRecord(input) && typeof input.issueType === 'string' ? input.issueType : '';
     const selectedType = pickType(types, requestedType);
     if (!selectedType) throw new EditingError('That Jira issue type is not available in this project.', 400, 'INVALID');
@@ -121,7 +142,7 @@ export const createCreateHandlers = (ctx: EditingContext): Record<string, EditHa
 
     const issueTypes: EditOption[] = types.map((type) => ({ id: type.id, name: type.name }));
     return {
-      projects: projects.map((entry: EditProject) => ({ key: entry.key, name: entry.name })),
+      projects: projectList.map((entry: EditProject) => ({ key: entry.key, name: entry.name })),
       projectKey: project.key,
       issueTypes,
       issueTypeId: selectedType.id,

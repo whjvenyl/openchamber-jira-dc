@@ -4096,7 +4096,7 @@ var pickType = (types, requested) => {
   const raw = requested.trim();
   if (raw === "")
     return types[0] ?? null;
-  return types.find((type) => type.id === raw) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? null;
+  return types.find((type) => type.id === raw) ?? types.find((type) => type.name.toLowerCase() === raw.toLowerCase()) ?? null;
 };
 var createFieldName = (id, raw, names) => {
   const direct = isRecord2(raw) ? textOf(raw.name) : null;
@@ -4120,13 +4120,36 @@ var createCreateHandlers = (ctx) => {
       loadProjects(server, token),
       loadFieldCatalog(server, token)
     ]);
-    if (projects.length === 0)
-      throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
     const requestedProject = isRecord2(input) && typeof input.project === "string" ? normalizeProjectKey(input.project) : null;
-    const project = requestedProject ? projects.find((entry) => entry.key === requestedProject) ?? null : projects[0] ?? null;
-    if (!project)
-      throw new EditingError("That Jira project is not available to this editing token.", 400, "INVALID");
-    const types = await loadTypes(server, token, project.key);
+    let project = null;
+    let projectList = [...projects];
+    let types = null;
+    if (requestedProject) {
+      project = projects.find((entry) => entry.key === requestedProject) ?? null;
+      if (project) {
+        types = await loadTypes(server, token, project.key);
+      } else {
+        try {
+          types = await loadTypes(server, token, requestedProject);
+          project = { key: requestedProject, name: requestedProject };
+          projectList = [...projects, project].sort((left, right) => left.key.localeCompare(right.key));
+        } catch (error) {
+          if (projects.length === 0)
+            throw error;
+          project = projects[0] ?? null;
+          if (!project)
+            throw error;
+          types = await loadTypes(server, token, project.key);
+        }
+      }
+    } else {
+      project = projects[0] ?? null;
+      if (!project)
+        throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
+      types = await loadTypes(server, token, project.key);
+    }
+    if (!project || !types)
+      throw new EditingError("Jira returned no projects this account can create issues in.", 400, "NO_PROJECTS");
     const requestedType = isRecord2(input) && typeof input.issueType === "string" ? input.issueType : "";
     const selectedType = pickType(types, requestedType);
     if (!selectedType)
@@ -4169,7 +4192,7 @@ var createCreateHandlers = (ctx) => {
       fields.length = 80;
     const issueTypes = types.map((type) => ({ id: type.id, name: type.name }));
     return {
-      projects: projects.map((entry) => ({ key: entry.key, name: entry.name })),
+      projects: projectList.map((entry) => ({ key: entry.key, name: entry.name })),
       projectKey: project.key,
       issueTypes,
       issueTypeId: selectedType.id,

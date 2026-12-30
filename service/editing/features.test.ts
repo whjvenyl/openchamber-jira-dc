@@ -300,6 +300,96 @@ describe('Jira editing service new capabilities', () => {
     expect((missingRequired.body as { error: { message: string } }).error.message).toContain('Regions is required');
   });
 
+  test('loads create metadata for the requested project even when project list omits it, and falls back when create is refused', async () => {
+    const editingFor = (handler: JiraJsonRequester) => createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      request: handler,
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+    });
+    const app = editingFor(async (_method, url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      if (path.endsWith('/rest/api/2/field')) return json([]);
+      if (path.endsWith('/rest/api/2/project')) {
+        return json([{ id: '10', key: 'PROJ', name: 'Project One' }, { id: '11', key: 'ENG', name: 'Engineering' }]);
+      }
+      if (path.endsWith('/rest/api/2/issue/createmeta')) {
+        const projectKey = parsed.searchParams.get('projectKeys') ?? '';
+        if (projectKey === 'PISANG') {
+          return json({
+            projects: [{
+              key: 'PISANG',
+              name: 'Pisang',
+              issuetypes: [{
+                id: '10001', name: 'Task',
+                fields: { summary: { required: true, name: 'Summary', schema: { type: 'string' } } },
+              }],
+            }],
+          });
+        }
+        if (projectKey === 'PROJ') {
+          return json({
+            projects: [{
+              key: 'PROJ',
+              name: 'Project One',
+              issuetypes: [{
+                id: '10001', name: 'Task',
+                fields: { summary: { required: true, name: 'Summary', schema: { type: 'string' } } },
+              }],
+            }],
+          });
+        }
+        return json({ errorMessages: ['Project not found'] }, 404);
+      }
+      return json({}, 500);
+    });
+    const direct = await app.handle('/edit/create-meta', JSON.stringify({
+      issueUrl, project: 'PISANG', issueType: '10001',
+    }));
+    expect(direct.status).toBe(200);
+    const directData = (direct.body as { data: Record<string, any> }).data;
+    expect(directData.projectKey).toBe('PISANG');
+    expect(directData.projects).toEqual([
+      { key: 'ENG', name: 'Engineering' },
+      { key: 'PISANG', name: 'PISANG' },
+      { key: 'PROJ', name: 'Project One' },
+    ]);
+
+    const denied = editingFor(async (_method, url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      if (path.endsWith('/rest/api/2/field')) return json([]);
+      if (path.endsWith('/rest/api/2/project')) return json([{ id: '10', key: 'PROJ', name: 'Project One' }]);
+      if (path.endsWith('/rest/api/2/issue/createmeta')) {
+        if ((parsed.searchParams.get('projectKeys') ?? '') === 'PISANG') return json({ errorMessages: ['No create permission'] }, 403);
+        return json({
+          projects: [{
+            key: 'PROJ', name: 'Project One',
+            issuetypes: [{ id: '1', name: 'Task', fields: { summary: { required: true, name: 'Summary', schema: { type: 'string' } } } }],
+          }],
+        });
+      }
+      return json({}, 500);
+    });
+    const fallback = await denied.handle('/edit/create-meta', JSON.stringify({
+      issueUrl, project: 'PISANG',
+    }));
+    expect(fallback.status).toBe(200);
+    expect((fallback.body as { data: Record<string, any> }).data.projectKey).toBe('PROJ');
+
+    const none = editingFor(async (_method, url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/rest/api/2/field')) return json([]);
+      if (path.endsWith('/rest/api/2/project')) return json([]);
+      if (path.endsWith('/rest/api/2/issue/createmeta')) return json({ errorMessages: ['No create permission'] }, 403);
+      return json({}, 500);
+    });
+    const refused = await none.handle('/edit/create-meta', JSON.stringify({ issueUrl, project: 'PISANG' }));
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ ok: false, error: { code: 'EDIT_AUTH_FAILED' } });
+    expect((refused.body as { error: { message: string } }).error.message).toContain('No create permission');
+  });
+
   test('lists favourite filters and issue links through the editing token', async () => {
     const { editing } = fakeJira();
     const filters = await editing.handle('/edit/filters', JSON.stringify({ issueUrl }));

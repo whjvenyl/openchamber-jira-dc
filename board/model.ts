@@ -104,3 +104,25 @@ export const issueLinkKey = (issueUrl: string, identifier: string): string => {
   const suffix = host === '' ? identifier : `${host}:${identifier}`;
   return `jira-board-link:${suffix}`.slice(0, 120);
 };
+const ISSUE_PREFIX = /^([A-Z][A-Z0-9_]+)-\d+$/;
+
+// Pick the Jira project that owns the board's issues when the selected scope
+// does not expose a project (for example a board outside the current scope
+// page or a favourite-filter scope). Ties keep the first issue's project.
+export const dominantProjectKey = (identifiers: readonly string[]): string | null => {
+  const counts = new Map<string, number>();
+  for (const identifier of identifiers) {
+    const key = ISSUE_PREFIX.exec(identifier.trim().toUpperCase())?.[1] ?? null;
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [key, count] of counts) {
+    if (count > bestCount) {
+      best = key;
+      bestCount = count;
+    }
+  }
+  return best;
+};

@@ -6,6 +6,7 @@ import {
   agentStateOf,
   buildAgentPrompt,
   columnOfIssue,
+  dominantProjectKey,
   issueLinkKey,
   issueMatchesQuery,
   transitionForColumn,
@@ -103,5 +104,8 @@ describe('board helpers', () => {
     expect(issueMatchesQuery(issue(), 'mobile')).toBe(false);
     expect(issueLinkKey('https://jira.example.com/browse/ORBIT-210', 'ORBIT-210')).toBe('jira-board-link:jira.example.com:ORBIT-210');
     expect(issueLinkKey('not a url', 'ORBIT-210')).toBe('jira-board-link:ORBIT-210');
+    expect(dominantProjectKey(['PISANG-1', 'PISANG-2', 'OTHER-9'])).toBe('PISANG');
+    expect(dominantProjectKey(['ORBIT-1', 'ENG-2'])).toBe('ORBIT');
+    expect(dominantProjectKey(['not-a-key'])).toBeNull();
   });
 });

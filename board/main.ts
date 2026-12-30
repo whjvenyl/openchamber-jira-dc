@@ -41,6 +41,7 @@ import { createTransitionsController } from '../panel/features/transitions.ts';
 import {
   buildAgentPrompt,
   columnOfIssue,
+  dominantProjectKey,
   agentStateOf,
   issueLinkKey,
   transitionForColumn,
@@ -1202,7 +1203,16 @@ const initializeBoard = async (): Promise<void> => {
       getIssueUrl: () => baseIssueUrl,
       getDefaultProject: () => {
         const container = selectedContainer();
-        if (container) return container.kind === 'project' ? container.key : container.parent?.key ?? null;
+        const fromContainer = container
+          ? (container.kind === 'project' ? container.key : container.parent?.key ?? null)
+          : null;
+        if (fromContainer) return fromContainer;
+        if (boardData && boardData.issues.length > 0) {
+          const key = dominantProjectKey(boardData.issues.map((issue) => issue.identifier));
+          if (key) return key;
+        }
+        const selectedProject = scopeProjects.find((option) => option.id === selectedContainerId);
+        if (selectedProject) return selectedProject.id;
         return scopeProjects[0]?.id ?? null;
       },
       toast: (options) => host.toast(options),

@@ -290,7 +290,7 @@ export const buildJql = (input: JiraListFilters, priorityNames: readonly string[
         }
       } else {
         const escaped = escapeJqlString(query);
-        conditions.push(`(text ~ "${escaped}" OR key = "${escaped}")`);
+        conditions.push(`text ~ "${escaped}"`);
       }
     }
   }

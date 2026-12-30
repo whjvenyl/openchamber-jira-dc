@@ -78,6 +78,14 @@ describe('Jira Data Center helpers', () => {
     expect(buildJql({
       state: 'all', people: 'any', priority: 'all', containerId: null, query: 'open bug in login',
     }, []).jql).toContain('text ~ "open bug in login"');
+    const plainWord = buildJql({
+      state: 'open', people: 'any', priority: 'all', containerId: null, query: 'open',
+    }, []).jql;
+    expect(plainWord).toContain('text ~ "open"');
+    expect(plainWord).not.toContain('key = "open"');
+    expect(buildJql({
+      state: 'open', people: 'any', priority: 'all', containerId: null, query: 'PROJ-123',
+    }, []).jql).toContain('key = "PROJ-123"');
     expect(parseNaturalJql('my open issues').matched).toBe(true);
     expect(parseNaturalJql('PROJ-123').matched).toBe(false);
     expect(parseNaturalJql('done tasks in PROJ').conditions).toEqual([

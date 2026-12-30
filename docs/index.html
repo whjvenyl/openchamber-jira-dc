@@ -263,7 +263,14 @@
     .btn svg { width: 14px; height: 14px; flex: none; }
     .btn[disabled] { opacity: .5; pointer-events: none; }
     .detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); padding: 8px 12px; background: var(--panel); }
-    .detail-footer .btn { flex: 1 1 auto; }
+    .detail-footer > .btn { flex: 1 1 0; }
+    .chat-menu { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
+    .chat-menu > .btn { flex: 1 1 auto; }
+    .chat-menu-chevron { width: 12px !important; height: 12px !important; margin-inline-start: -1px; opacity: .75; }
+    .chat-menu-popup { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 70; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border: 1px solid #3a3a3a; border-radius: 10px; background: #1c1c1c; box-shadow: 0 12px 30px rgb(0 0 0 / 55%); }
+    .chat-menu-popup[hidden] { display: none; }
+    .chat-menu-item { width: 100%; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
+    .chat-menu-item:hover, .chat-menu-item:focus-visible { background: var(--hover); outline: none; }
     .edit-form { display: flex; flex-direction: column; gap: 10px; }
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 12px; font-weight: 500; }
@@ -764,6 +771,62 @@
       else if (look.icon === 'check') { add('circle', { cx: 12, cy: 12, r: 9 }); add('polyline', { points: '8 12.5 11 15.5 16 9' }); }
       else { add('circle', { cx: 12, cy: 12, r: 9 }); add('line', { x1: 9, y1: 9, x2: 15, y2: 15 }); add('line', { x1: 15, y1: 9, x2: 9, y2: 15 }); }
       return svg;
+    };
+    const createDetailFooter = () => {
+      const footer = el('div', 'detail-footer');
+      const start = el('button', 'btn default', 'Start agent…');
+      start.type = 'button';
+      const menu = el('div', 'chat-menu');
+      const trigger = el('button', 'btn outline');
+      trigger.type = 'button';
+      trigger.setAttribute('aria-haspopup', 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.append(el('span', '', 'Add to chat'));
+      trigger.insertAdjacentHTML('beforeend', '<svg class="chat-menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      const popup = el('div', 'chat-menu-popup');
+      popup.setAttribute('role', 'menu');
+      popup.hidden = true;
+      let outside = null;
+      const close = () => {
+        if (popup.hidden) return;
+        popup.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+        if (outside) document.removeEventListener('pointerdown', outside, true);
+        outside = null;
+      };
+      for (const label of ['Link issue to chat', 'Add summary to chat']) {
+        const item = el('button', 'chat-menu-item', label);
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.addEventListener('click', () => {
+          close();
+          trigger.focus();
+        });
+        popup.append(item);
+      }
+      trigger.addEventListener('click', () => {
+        if (!popup.hidden) {
+          close();
+          return;
+        }
+        popup.hidden = false;
+        trigger.setAttribute('aria-expanded', 'true');
+        outside = (event) => {
+          if (!(event.target instanceof Node) || !menu.contains(event.target)) close();
+        };
+        document.addEventListener('pointerdown', outside, true);
+        popup.querySelector('button')?.focus();
+      });
+      popup.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          close();
+          trigger.focus();
+        }
+      });
+      menu.append(trigger, popup);
+      footer.append(start, menu);
+      return footer;
     };
     const priorityText = (value) => value.charAt(0).toUpperCase() + value.slice(1);
     const formatBytes = (size) => {
@@ -2285,12 +2348,7 @@
       comments.append(form);
       scroll.append(comments);
 
-      const footer = el('div', 'detail-footer');
-      const start = el('button', 'btn default', 'Start agent…');
-      const link = el('button', 'btn outline', 'Link to chat');
-      const summarize = el('button', 'btn ghost', 'Summarize');
-      footer.append(start, link, summarize);
-      pane.append(footer);
+      pane.append(createDetailFooter());
       return pane;
     }
 
@@ -2709,9 +2767,7 @@
         section.append(list);
         scroll.append(section);
       }
-      const footer = el('div', 'detail-footer');
-      footer.append(el('button', 'btn default', 'Start agent…'), el('button', 'btn outline', 'Link to chat'), el('button', 'btn ghost', 'Summarize'));
-      pane.append(footer);
+      pane.append(createDetailFooter());
       return pane;
     }
 

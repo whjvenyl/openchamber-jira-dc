@@ -8,7 +8,7 @@ import type { PanelClient } from '../client/api.ts';
 import type { AttachmentController } from './attachments.ts';
 import type { CommentsController } from './comments.ts';
 import { createDetailDisclosureController, renderIssueDetail } from './detail.ts';
-import { createEditingController } from './editing.ts';
+import { createEditingController, type EditingController } from './editing.ts';
 import type { LinksController } from './links.ts';
 import type { TransitionsController } from './transitions.ts';
 
@@ -264,5 +264,88 @@ describe('issue detail progressive disclosure', () => {
     paint();
     expect(detailScroll.querySelector('.oc-description')?.classList.contains('oc-clamped')).toBe(true);
     expect(detailScroll.querySelector('.oc-detail-toggle')?.textContent).toBe('Show 5 more fields');
+  });
+
+  test('groups chat actions in an Add to chat menu and disposes it on repaint', () => {
+    const detailPane = document.createElement('div');
+    const listPane = document.createElement('div');
+    const detailScroll = document.createElement('div');
+    const detailFooter = document.createElement('div');
+    document.body.append(detailPane, listPane, detailScroll, detailFooter);
+    const calls: string[] = [];
+    const editing = {
+      inlineEdit: null,
+      inlineMetaKey: null,
+      inlineMeta: null,
+      beginPencils: () => {},
+      registerPencil: () => {},
+      renderInlineFieldEditor: () => document.createElement('div'),
+      syncPencilVisibility: () => {},
+      ensureEditMeta: async () => {},
+      openInlineEdit: async () => {},
+      openPopoverField: async () => {},
+    } as unknown as EditingController;
+    const comments = {
+      renderSection: () => document.createElement('div'),
+      closeMentionMenu: () => {},
+      reset: () => {},
+    } as unknown as CommentsController;
+    const attachments = { begin: () => 1, load: async () => {} } as unknown as AttachmentController;
+    const links = { load: async () => {} } as unknown as LinksController;
+    const transitions = { open: async () => {} } as unknown as TransitionsController;
+    const paint = (): void => {
+      renderIssueDetail({
+        selected: item,
+        connected: true,
+        editing,
+        comments,
+        transitions,
+        attachments,
+        links,
+        disclosure: createDetailDisclosureController(),
+        detailPane,
+        listPane,
+        detailScroll,
+        detailFooter,
+        resolveMentionPerson: (username) => ({ username, name: username, avatarUrl: null }),
+        openUrl: () => {},
+        onBack: () => {},
+        onSelect: () => {},
+        onRefresh: () => {},
+        onRepaint: paint,
+        onCopyIssueLink: () => {},
+        onCopyBranch: () => {},
+        onStartWork: () => {},
+        onLinkChat: () => calls.push('link'),
+        onSummarize: () => calls.push('summary'),
+      });
+    };
+    paint();
+    const directButtons = Array.from(detailFooter.children).filter((node) => node.classList.contains('oc-sdk-btn'));
+    expect(directButtons).toHaveLength(1);
+    expect(detailFooter.querySelector('.oc-detail-chat-menu .oc-sdk-btn')?.textContent).toContain('Add to chat');
+    expect(detailFooter.textContent).not.toContain('Summarize');
+    const trigger = detailFooter.querySelector<HTMLButtonElement>('.oc-detail-chat-menu .oc-sdk-menu > button')!;
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    trigger.click();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.oc-sdk-popup[role="menu"] .oc-sdk-option'));
+    expect(items.map((node) => node.textContent)).toEqual(['Link issue to chat', 'Add summary to chat']);
+    items[1]!.click();
+    expect(calls).toEqual(['summary']);
+    expect(document.querySelector('.oc-sdk-popup[role="menu"]')).toBeNull();
+    trigger.click();
+    const reopened = Array.from(document.querySelectorAll<HTMLButtonElement>('.oc-sdk-popup[role="menu"] .oc-sdk-option'));
+    reopened[0]!.click();
+    expect(calls).toEqual(['summary', 'link']);
+    trigger.click();
+    expect(document.querySelector('.oc-sdk-popup[role="menu"]')).not.toBeNull();
+    paint();
+    expect(document.querySelector('.oc-sdk-popup[role="menu"]')).toBeNull();
+    detailPane.remove();
+    listPane.remove();
+    detailScroll.remove();
+    detailFooter.remove();
   });
 });

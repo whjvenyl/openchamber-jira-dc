@@ -3,7 +3,7 @@
 // composes the DOM from the current selected issue.
 
 import type { GuestTrackerItem } from '@openchamber/sdk';
-import { mountButton } from '@openchamber/sdk/ui';
+import { mountButton, mountMenu, type MenuHandle } from '@openchamber/sdk/ui';
 
 import { branchHintFor } from '../../background/helpers.ts';
 import type { AttachmentController } from './attachments.ts';
@@ -113,10 +113,14 @@ export type DetailControllerOptions = {
   onSummarize: () => void;
 };
 
+let footerMenu: MenuHandle | null = null;
+
 export const renderIssueDetail = (options: DetailControllerOptions): void => {
   const { editing, comments, transitions, attachments, links, detailPane, listPane, detailScroll, detailFooter, resolveMentionPerson, openUrl } = options;
   const selected = options.selected;
   const connected = options.connected;
+  footerMenu?.dispose();
+  footerMenu = null;
   comments.closeMentionMenu();
   const detailSeq = attachments.begin();
   editing.beginPencils();
@@ -454,20 +458,26 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     disabled: !connected,
     onClick: () => options.onStartWork(),
   });
-  mountButton(detailFooter, {
-    label: 'Link to chat',
+  const chatMenu = el('div', 'oc-detail-chat-menu');
+  detailFooter.append(chatMenu);
+  footerMenu = mountMenu(chatMenu, {
+    label: 'Add to chat',
     variant: 'outline',
     size: 'xs',
-    disabled: !connected,
-    onClick: () => options.onLinkChat(),
+    items: [
+      { id: 'link', label: 'Link issue to chat', disabled: !connected },
+      { id: 'summary', label: 'Add summary to chat' },
+    ],
+    onSelect: (id) => {
+      if (id === 'link') options.onLinkChat();
+      else if (id === 'summary') options.onSummarize();
+    },
   });
-  mountButton(detailFooter, {
-    label: 'Summarize',
-    variant: 'ghost',
-    size: 'xs',
-    disabled: !selected,
-    onClick: () => options.onSummarize(),
-  });
+  const chatTrigger = chatMenu.querySelector<HTMLButtonElement>('.oc-sdk-menu > button');
+  if (chatTrigger) {
+    chatTrigger.setAttribute('aria-expanded', 'false');
+    chatTrigger.append(svgNode(CHEVRON_DOWN_ICON, 'oc-detail-menu-chevron'));
+  }
   editing.syncPencilVisibility();
   void editing.ensureEditMeta(item);
   void attachments.load(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq, disclosure);

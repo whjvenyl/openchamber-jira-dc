@@ -114,7 +114,7 @@
         },
         {
           "id": "summarize-jira-issue",
-          "label": "Summarize Jira issue to chat",
+          "label": "Add Jira issue summary to chat",
           "icon": "chat-new",
           "where": "selection",
           "mode": "background"

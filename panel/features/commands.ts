@@ -179,16 +179,16 @@ export const buildPaletteItems = (ctx: PaletteCommandContext): PaletteItem[] => 
     });
     push({
       id: 'link-chat',
-      label: 'Link to chat',
-      hint: item.identifier,
+      label: 'Link issue to chat',
+      hint: 'Attach issue chip',
       group: 'Actions',
       run: () => ctx.linkToChat(),
     });
   }
   push({
     id: 'summarize',
-    label: 'Summarize issue to chat',
-    hint: item.identifier,
+    label: 'Add summary to chat',
+    hint: 'Description + newest comments',
     group: 'Actions',
     run: () => void summarizeToChat(),
   });

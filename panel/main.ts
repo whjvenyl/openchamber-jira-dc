@@ -11,7 +11,6 @@ import {
 } from '@openchamber/sdk';
 import {
   applyHostReady,
-  mountBadge,
   mountButton,
   mountCheckbox,
   mountEmpty,
@@ -147,6 +146,129 @@ const serviceCall = async <T,>(path: string, payload: unknown): Promise<T> => {
   throw new Error(typeof message === 'string' && message !== '' ? message : `Jira edit failed (HTTP ${response.status}).`);
 };
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+type SvgShape = { tag: string; attrs: Record<string, string> };
+
+const svgNode = (shapes: SvgShape[], className?: string): SVGSVGElement => {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  if (className) svg.setAttribute('class', className);
+  for (const shape of shapes) {
+    const node = document.createElementNS(SVG_NS, shape.tag);
+    for (const [name, value] of Object.entries(shape.attrs)) node.setAttribute(name, value);
+    svg.append(node);
+  }
+  return svg;
+};
+
+const stateGlyphSvg = (category: string | null | undefined, className?: string): SVGSVGElement => {
+  const look = stateLook(category);
+  const shapes: SvgShape[] = [];
+  if (look.icon === 'circle') {
+    shapes.push({ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } });
+  } else if (look.icon === 'progress') {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'path', attrs: { d: 'M12 3a9 9 0 0 1 0 18z', fill: 'currentColor', stroke: 'none' } },
+    );
+  } else if (look.icon === 'check') {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'polyline', attrs: { points: '8 12.5 11 15.5 16 9' } },
+    );
+  } else {
+    shapes.push(
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'line', attrs: { x1: '9', y1: '9', x2: '15', y2: '15' } },
+      { tag: 'line', attrs: { x1: '15', y1: '9', x2: '9', y2: '15' } },
+    );
+  }
+  const svg = svgNode(shapes, className);
+  svg.style.color = look.color;
+  return svg;
+};
+
+const statePill = (category: string | null | undefined, name: string): HTMLElement => {
+  const look = stateLook(category);
+  const pill = el('span', 'oc-state-pill');
+  pill.style.setProperty('--oc-state-color', look.color);
+  pill.append(stateGlyphSvg(category), el('span', 'oc-state-pill-label', name));
+  return pill;
+};
+
+const avatarFallback = (name: string): HTMLElement => el('span', 'oc-avatar-fallback', name.trim().slice(0, 1).toUpperCase() || '?');
+
+const personNode = (name: string, avatarUrl: string | null): HTMLElement => {
+  const wrap = el('span', 'oc-person');
+  if (avatarUrl) {
+    const image = document.createElement('img');
+    image.className = 'oc-avatar';
+    image.src = avatarUrl;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.addEventListener('error', () => image.replaceWith(avatarFallback(name)), { once: true });
+    wrap.append(image);
+  } else {
+    wrap.append(avatarFallback(name));
+  }
+  wrap.append(el('span', 'oc-person-name', name));
+  return wrap;
+};
+
+const relatedButton = (issue: GuestTrackerItemSummary, onOpen: (identifier: string) => void): HTMLButtonElement => {
+  const button = el('button', 'oc-related-btn') as HTMLButtonElement;
+  button.type = 'button';
+  button.title = issue.title;
+  button.append(
+    stateGlyphSvg(issue.state?.category),
+    el('span', 'oc-related-key', issue.identifier),
+    el('span', 'oc-related-title', issue.title),
+  );
+  if (issue.assignee?.name) button.append(el('span', 'oc-related-assignee', issue.assignee.name));
+  button.addEventListener('click', () => onOpen(issue.identifier));
+  return button;
+};
+
+const iconButton = (
+  root: HTMLElement,
+  label: string,
+  shapes: SvgShape[],
+  onClick: () => void,
+): HTMLButtonElement => {
+  const button = el('button', 'oc-icon-btn') as HTMLButtonElement;
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(svgNode(shapes));
+  button.addEventListener('click', onClick);
+  root.append(button);
+  return button;
+};
+
+const COPY_ICON: SvgShape[] = [
+  { tag: 'rect', attrs: { x: '9', y: '9', width: '11', height: '11', rx: '2' } },
+  { tag: 'path', attrs: { d: 'M5 15V5a1 1 0 0 1 1-1h10' } },
+];
+
+const EXTERNAL_ICON: SvgShape[] = [
+  { tag: 'path', attrs: { d: 'M14 4h6v6' } },
+  { tag: 'path', attrs: { d: 'M20 4l-9 9' } },
+  { tag: 'path', attrs: { d: 'M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6' } },
+];
+
+const REFRESH_ICON: SvgShape[] = [
+  { tag: 'path', attrs: { d: 'M20 11a8 8 0 0 0-14.6-3' } },
+  { tag: 'path', attrs: { d: 'M4 5v4h4' } },
+  { tag: 'path', attrs: { d: 'M4 13a8 8 0 0 0 14.6 3' } },
+  { tag: 'path', attrs: { d: 'M20 19v-4h-4' } },
+];
+
 const style = document.createElement('style');
 style.textContent = `
   :root { color-scheme: light dark; }
@@ -156,18 +278,16 @@ style.textContent = `
   * { box-sizing: border-box; }
   #root { height: 100%; }
   .oc-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--oc-bg); color: var(--oc-fg); }
-  .oc-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
-  .oc-header-status { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .oc-header-status .oc-sdk-badge { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-header-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .oc-status-card { padding: 4px 12px 12px; }
+  .oc-status-card { padding: 12px; }
   .oc-list-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 8px; }
+  .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; }
   .oc-filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; }
   .oc-filter-row .oc-sdk-select { flex: 0 0 auto; }
   .oc-filter-row .oc-sdk-select .oc-sdk-trigger { min-width: 0; }
-  .oc-presets, .oc-recents { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-inline: -8px; }
-  .oc-recents { margin-top: -2px; }
+  .oc-preset-row { display: flex; align-items: center; gap: 4px; margin-inline: -8px; }
+  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-width: 0; flex: 1 1 auto; }
+  .oc-preset-row .oc-icon-btn { flex: none; margin-inline-end: -2px; }
+  .oc-recents { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-inline: -8px; margin-top: -2px; }
   .oc-chip-label { font-size: 11px; color: var(--oc-muted); margin-inline-end: 2px; }
   .oc-suggest { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px; background: var(--oc-elevated); font-size: 12px; }
   .oc-suggest-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 4px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -263,8 +383,6 @@ style.textContent = `
   .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
   @media (max-width: 520px) {
-    .oc-header { padding: 8px 10px 4px; }
-    .oc-header-status .oc-sdk-badge { max-width: 120px; }
     .oc-state-pill { max-width: 96px; }
     .oc-filters { padding-inline: 10px; }
     .oc-filter-row { gap: 8px 12px; }
@@ -285,27 +403,6 @@ document.head.append(style);
 const shell = el('div', 'oc-panel');
 root.append(shell);
 
-const header = el('div', 'oc-header');
-shell.append(header);
-const headerStatus = el('div', 'oc-header-status');
-header.append(headerStatus);
-const statusBadge = mountBadge(headerStatus, { label: '…', tone: 'neutral' });
-const headerActions = el('div', 'oc-header-actions');
-header.append(headerActions);
-mountButton(headerActions, {
-  label: 'Refresh',
-  variant: 'ghost',
-  size: 'xs',
-  onClick: () => {
-    previewCache.clear();
-    if (selected) {
-      void selectItem(selected.identifier);
-      return;
-    }
-    void reload();
-  },
-});
-
 const statusCard = el('div', 'oc-status-card oc-hidden');
 shell.append(statusCard);
 
@@ -315,8 +412,10 @@ shell.append(listPane);
 const filters = el('div', 'oc-filters');
 listPane.append(filters);
 
+const presetRow = el('div', 'oc-preset-row');
+filters.append(presetRow);
 const presetBox = el('div', 'oc-presets');
-filters.append(presetBox);
+presetRow.append(presetBox);
 for (const preset of PRESET_DEFS) {
   mountButton(presetBox, {
     label: preset.label,
@@ -325,6 +424,14 @@ for (const preset of PRESET_DEFS) {
     onClick: () => void applyPreset(preset.id),
   });
 }
+iconButton(presetRow, 'Refresh issues', REFRESH_ICON, () => {
+  previewCache.clear();
+  if (selected) {
+    void selectItem(selected.identifier);
+    return;
+  }
+  void reload();
+});
 
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);
@@ -598,122 +705,6 @@ const scheduleSuggest = (value: string): void => {
   }, 200);
 };
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-type SvgShape = { tag: string; attrs: Record<string, string> };
-
-const svgNode = (shapes: SvgShape[], className?: string): SVGSVGElement => {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.7');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  if (className) svg.setAttribute('class', className);
-  for (const shape of shapes) {
-    const node = document.createElementNS(SVG_NS, shape.tag);
-    for (const [name, value] of Object.entries(shape.attrs)) node.setAttribute(name, value);
-    svg.append(node);
-  }
-  return svg;
-};
-
-const stateGlyphSvg = (category: string | null | undefined, className?: string): SVGSVGElement => {
-  const look = stateLook(category);
-  const shapes: SvgShape[] = [];
-  if (look.icon === 'circle') {
-    shapes.push({ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } });
-  } else if (look.icon === 'progress') {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'path', attrs: { d: 'M12 3a9 9 0 0 1 0 18z', fill: 'currentColor', stroke: 'none' } },
-    );
-  } else if (look.icon === 'check') {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'polyline', attrs: { points: '8 12.5 11 15.5 16 9' } },
-    );
-  } else {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'line', attrs: { x1: '9', y1: '9', x2: '15', y2: '15' } },
-      { tag: 'line', attrs: { x1: '15', y1: '9', x2: '9', y2: '15' } },
-    );
-  }
-  const svg = svgNode(shapes, className);
-  svg.style.color = look.color;
-  return svg;
-};
-
-const statePill = (category: string | null | undefined, name: string): HTMLElement => {
-  const look = stateLook(category);
-  const pill = el('span', 'oc-state-pill');
-  pill.style.setProperty('--oc-state-color', look.color);
-  pill.append(stateGlyphSvg(category), el('span', 'oc-state-pill-label', name));
-  return pill;
-};
-
-const avatarFallback = (name: string): HTMLElement => el('span', 'oc-avatar-fallback', name.trim().slice(0, 1).toUpperCase() || '?');
-
-const personNode = (name: string, avatarUrl: string | null): HTMLElement => {
-  const wrap = el('span', 'oc-person');
-  if (avatarUrl) {
-    const image = document.createElement('img');
-    image.className = 'oc-avatar';
-    image.src = avatarUrl;
-    image.alt = '';
-    image.loading = 'lazy';
-    image.addEventListener('error', () => image.replaceWith(avatarFallback(name)), { once: true });
-    wrap.append(image);
-  } else {
-    wrap.append(avatarFallback(name));
-  }
-  wrap.append(el('span', 'oc-person-name', name));
-  return wrap;
-};
-
-const relatedButton = (issue: GuestTrackerItemSummary, onOpen: (identifier: string) => void): HTMLButtonElement => {
-  const button = el('button', 'oc-related-btn') as HTMLButtonElement;
-  button.type = 'button';
-  button.title = issue.title;
-  button.append(
-    stateGlyphSvg(issue.state?.category),
-    el('span', 'oc-related-key', issue.identifier),
-    el('span', 'oc-related-title', issue.title),
-  );
-  if (issue.assignee?.name) button.append(el('span', 'oc-related-assignee', issue.assignee.name));
-  button.addEventListener('click', () => onOpen(issue.identifier));
-  return button;
-};
-
-const iconButton = (
-  root: HTMLElement,
-  label: string,
-  shapes: SvgShape[],
-  onClick: () => void,
-): HTMLButtonElement => {
-  const button = el('button', 'oc-icon-btn') as HTMLButtonElement;
-  button.type = 'button';
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.append(svgNode(shapes));
-  button.addEventListener('click', onClick);
-  root.append(button);
-  return button;
-};
-
-const COPY_ICON: SvgShape[] = [
-  { tag: 'rect', attrs: { x: '9', y: '9', width: '11', height: '11', rx: '2' } },
-  { tag: 'path', attrs: { d: 'M5 15V5a1 1 0 0 1 1-1h10' } },
-];
-
-const EXTERNAL_ICON: SvgShape[] = [
-  { tag: 'path', attrs: { d: 'M14 4h6v6' } },
-  { tag: 'path', attrs: { d: 'M20 4l-9 9' } },
-  { tag: 'path', attrs: { d: 'M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6' } },
-];
-
 const copyIssueLink = async (): Promise<void> => {
   if (!selected?.url) return;
   const url = selected.url;
@@ -734,12 +725,10 @@ const copyIssueLink = async (): Promise<void> => {
 
 const paintStatus = (): void => {
   if (connected) {
-    statusBadge.update({ label: accountName?.trim() || 'Connected', tone: 'success' });
     statusCard.classList.add('oc-hidden');
     statusCard.replaceChildren();
     listPane.classList.remove('oc-hidden');
   } else {
-    statusBadge.update({ label: 'Not connected', tone: 'warning' });
     statusCard.classList.remove('oc-hidden');
     statusCard.replaceChildren();
     mountEmpty(statusCard, {
@@ -1029,6 +1018,10 @@ const paintDetail = (): void => {
   keyWrap.append(el('span', 'oc-detail-key-code', item.identifier));
   top.append(keyWrap);
   const headActions = el('div', 'oc-detail-head-actions');
+  iconButton(headActions, 'Refresh issue', REFRESH_ICON, () => {
+    previewCache.clear();
+    void selectItem(item.identifier);
+  });
   iconButton(headActions, 'Copy issue link', COPY_ICON, () => void copyIssueLink());
   if (item.url) iconButton(headActions, 'Open in Jira', EXTERNAL_ICON, () => void host.openUrl(item.url));
   top.append(headActions);

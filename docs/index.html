@@ -1442,7 +1442,6 @@
         if (multiline) {
           input = el('textarea');
           input.value = value;
-          if (!custom) wrap.append(el('label', '', 'Description'));
           input.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') cancelInline();
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) saveInline();

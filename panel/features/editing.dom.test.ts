@@ -261,4 +261,17 @@ describe('inline editing controller', () => {
     expect(area.value).toBe('- Criterion one');
     expect(area.placeholder).toBe('Write in Markdown');
   });
+
+  test('renders the description editor without repeating its section heading', async () => {
+    const { controller, detailScroll } = setup();
+    await controller.openInlineEdit(item, 'description');
+    const editor = controller.renderInlineFieldEditor('description', controller.inlineEdit!);
+    detailScroll.append(editor);
+    const caption = editor.querySelector<HTMLElement>('.oc-sdk-field-label');
+    expect(caption?.textContent).toBe('');
+    expect(caption?.hidden).toBe(true);
+    const area = editor.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(area.value).toBe('Goal');
+    expect(area.placeholder).toBe('Write in Markdown');
+  });
 });

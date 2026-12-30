@@ -261,16 +261,14 @@
     .meta-value-text { min-width: 0; overflow-wrap: anywhere; }
     .meta-value-text.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .meta-long-actions { display: inline-flex; align-items: center; gap: 6px; }
-    .description-wrap.collapsed::after { content: ""; position: absolute; left: 0; right: 22px; bottom: 20px; height: 40px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--panel)); }
-    .description.clamped { max-height: 190px; overflow: hidden; }
-    .description-toggle { margin-top: 2px; }
-    .section-toggle, .comment-toggle { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 2px 4px; margin-inline-start: -4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.4; cursor: pointer; }
-    .section-toggle:hover, .section-toggle:focus-visible, .comment-toggle:hover, .comment-toggle:focus-visible { color: var(--fg); background: var(--hover); outline: none; }
-    .section-toggle svg, .comment-toggle svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s ease; }
-    .section-toggle[aria-expanded="true"] svg, .comment-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .description.clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
+    .section-toggle, .comment-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; height: 28px; min-height: 36px; padding: 0 8px; margin-inline-start: -6px; margin-top: 4px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.45; white-space: nowrap; cursor: pointer; transition: color 0.15s ease; }
+    .section-toggle:hover, .section-toggle:focus-visible, .section-toggle[aria-expanded="true"], .comment-toggle:hover, .comment-toggle:focus-visible, .comment-toggle[aria-expanded="true"] { color: var(--fg); }
+    .section-toggle:focus-visible, .comment-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 60%, transparent); outline-offset: -1.5px; }
+    .section-toggle svg, .comment-toggle svg { width: 14px; height: 14px; flex: none; pointer-events: none; }
     .comment-body-wrap { display: flex; flex-direction: column; gap: 1px; }
-    .comment-body.clamped { max-height: 230px; overflow: hidden; mask-image: linear-gradient(to bottom, #000 78%, transparent); }
-    .comment-toggle { margin-inline-start: 17px; }
+    .comment-body.clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
+    .comment-toggle { margin-inline-start: 15px; }
     .comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
     .comment-action { border: 0; border-radius: 4px; padding: 1px 4px; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; cursor: pointer; }
     .comment-action:hover { color: var(--fg); background: var(--hover); }
@@ -643,11 +641,13 @@
       if (text === '') return false;
       return text.length > maxChars || text.split(/\r?\n/).length > maxLines;
     };
+    const ARROW_DOWN_S = 'M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z';
+    const ARROW_UP_S = 'M11.9999 10.8284L7.0502 15.7782L5.63599 14.364L11.9999 8L18.3639 14.364L16.9497 15.7782L11.9999 10.8284Z';
     const disclosureToggle = (label, expanded, onClick, className = 'section-toggle') => {
       const button = el('button', className);
       button.type = 'button';
       button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+      button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${expanded ? ARROW_UP_S : ARROW_DOWN_S}" fill="currentColor"/></svg>`;
       button.append(el('span', '', label));
       button.addEventListener('click', onClick);
       return button;
@@ -1710,8 +1710,7 @@
         }
         section.append(list);
         const upload = el('div', 'attachment-upload');
-        const uploadButton = el('button', 'mini-btn', 'Add attachment');
-        uploadButton.style.cssText = 'padding:0;color:#8ab4ff;';
+        const uploadButton = el('button', 'btn outline', 'Add attachment');
         const fileInput = el('input');
         fileInput.type = 'file';
         fileInput.multiple = true;
@@ -1984,7 +1983,7 @@
         renderPanel();
       });
       const row = el('div', 'comment-actions');
-      const attach = el('button', 'btn ghost', 'Attach files');
+      const attach = el('button', 'btn outline', 'Attach files');
       attach.addEventListener('click', () => fileInput.click());
       const post = el('button', 'btn default', 'Post comment');
       post.disabled = state.commentDraft.trim() === '' && state.commentFiles.length === 0;

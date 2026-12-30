@@ -201,7 +201,7 @@ describe('issue detail progressive disclosure', () => {
     expect(detailScroll.querySelector('.oc-description-toggle')?.textContent).toBe('Expand');
     expect(detailScroll.querySelector('.oc-value-toggle')?.textContent).toBe('Expand');
     expect(detailScroll.querySelector('.oc-description-toggle')?.classList.contains('oc-disclosure')).toBe(true);
-    expect(detailScroll.querySelector('.oc-description-toggle .oc-disclosure-chevron')).not.toBeNull();
+    expect(detailScroll.querySelector('.oc-description-toggle .oc-disclosure-icon')).not.toBeNull();
     expect(detailScroll.querySelector('.oc-meta-value-text')?.classList.contains('oc-clamped')).toBe(true);
 
     detailScroll.querySelector<HTMLButtonElement>('.oc-detail-toggle')!.click();

@@ -205,19 +205,15 @@ export const PANEL_STYLE = `
   .oc-meta-value-text { min-width: 0; overflow-wrap: anywhere; }
   .oc-meta-value-text.oc-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .oc-meta-long-actions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-  .oc-meta-long-actions .oc-disclosure { padding: 1px 3px; margin-inline-start: -3px; font-size: 10.5px; }
-  .oc-description-wrap.oc-description-collapsed::after { content: ""; position: absolute; left: 0; right: 22px; bottom: 26px; height: 42px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--oc-bg)); }
-  .oc-description.oc-clamped { max-height: 220px; overflow: hidden; }
-  .oc-description-toggle { margin-top: 2px; }
+  .oc-description.oc-clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
   .oc-attachments-list { display: flex; flex-direction: column; gap: 6px; }
-  .oc-section-toggle { margin-top: 2px; }
   .oc-comment-body-wrap { display: flex; flex-direction: column; gap: 1px; }
-  .oc-comment-body.oc-clamped { max-height: 260px; overflow: hidden; mask-image: linear-gradient(to bottom, #000 78%, transparent); }
-  .oc-comment-toggle { margin-inline-start: 17px; }
-  .oc-disclosure { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; border: 0; border-radius: 4px; padding: 2px 4px; margin-inline-start: -4px; background: transparent; color: var(--oc-muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.4; cursor: pointer; }
-  .oc-disclosure:hover, .oc-disclosure:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
-  .oc-disclosure-chevron { width: 14px; height: 14px; flex: none; transition: transform 0.12s ease; }
-  .oc-disclosure[aria-expanded="true"] .oc-disclosure-chevron { transform: rotate(180deg); }
+  .oc-comment-body.oc-clamped { max-height: 260px; overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
+  .oc-disclosure { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; height: 28px; min-height: 36px; padding: 0 8px; margin-inline-start: -6px; margin-top: 4px; border: 0; border-radius: calc(var(--oc-radius) - 1px); background: transparent; color: var(--oc-muted); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.45; white-space: nowrap; cursor: pointer; transition: color 0.15s ease; }
+  .oc-disclosure:hover, .oc-disclosure:focus-visible, .oc-disclosure[aria-expanded="true"] { color: var(--oc-fg); }
+  .oc-disclosure:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--oc-fg) 60%, transparent); outline-offset: -1.5px; background-image: none; }
+  .oc-disclosure-icon { width: 14px; height: 14px; flex: none; pointer-events: none; }
+  .oc-comment-toggle { margin-inline-start: 15px; }
   .oc-choice-popup { display: flex; flex-direction: column; min-width: 250px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); padding: 4px; overflow: hidden; }
   .oc-choice-popup[data-variant="state"] { min-width: 210px; max-width: min(300px, calc(100vw - 16px)); padding: 6px; gap: 2px; }
   .oc-choice-popup .oc-sdk-popup-search { flex: 0 0 auto; }
@@ -242,6 +238,7 @@ export const PANEL_STYLE = `
   .oc-md a.oc-mention-chip { color: var(--oc-fg); text-decoration: none; }
   .oc-md a.oc-mention-chip:hover { color: var(--oc-fg); text-decoration: none; }
   .oc-attachment-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .oc-attachment-upload .oc-sdk-btn { flex: none; }
   .oc-links { display: flex; flex-direction: column; gap: 5px; }
   .oc-link-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .oc-link-relation { font-size: 10.5px; color: var(--oc-muted); }

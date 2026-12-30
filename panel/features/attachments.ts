@@ -3,6 +3,7 @@
 // edit, comment state, transition) does not re-download thumbnails.
 
 import type { GuestTrackerItem } from '@openchamber/sdk';
+import { mountButton } from '@openchamber/sdk/ui';
 
 import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
@@ -185,11 +186,14 @@ export const createAttachmentController = (
     fileInput.multiple = true;
     fileInput.className = 'oc-hidden';
     fileInput.setAttribute('data-attachment-input', 'true');
-    const addButton = el('button', 'oc-link-btn', 'Add attachment') as HTMLButtonElement;
-    addButton.type = 'button';
+    const addButton = mountButton(uploadWrap, {
+      label: 'Add attachment',
+      variant: 'outline',
+      size: 'xs',
+      onClick: () => fileInput.click(),
+    });
     const status = el('span', 'oc-attachment-meta');
     const errorLine = el('p', 'oc-inline-error oc-hidden');
-    addButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
       void (async () => {
         const files: File[] = [];
@@ -200,7 +204,7 @@ export const createAttachmentController = (
           }
         }
         if (files.length === 0) return;
-        addButton.disabled = true;
+        addButton.update({ disabled: true });
         errorLine.classList.add('oc-hidden');
         let lastResult: EditUploadData | null = null;
         let uploaded = 0;
@@ -215,7 +219,7 @@ export const createAttachmentController = (
             await Promise.resolve(host.toast?.({ kind: 'error', message: errorText(error) })).catch(() => {});
           }
         }
-        addButton.disabled = false;
+        addButton.update({ disabled: false });
         fileInput.value = '';
         if (uploaded > 0) {
           status.textContent = '';
@@ -229,7 +233,7 @@ export const createAttachmentController = (
         }
       })();
     });
-    uploadWrap.append(addButton, fileInput, status, errorLine);
+    uploadWrap.append(fileInput, status, errorLine);
     body.append(uploadWrap);
   };
 

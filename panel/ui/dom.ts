@@ -146,7 +146,10 @@ export const CHEVRON_DOWN_ICON: SvgShape[] = [
   { tag: 'path', attrs: { d: 'M6 9l6 6 6-6' } },
 ];
 
-/** Native-style disclosure action: chevron + label, rotated when expanded. */
+const ARROW_DOWN_S = 'M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z';
+const ARROW_UP_S = 'M11.9999 10.8284L7.0502 15.7782L5.63599 14.364L11.9999 8L18.3639 14.364L16.9497 15.7782L11.9999 10.8284Z';
+
+/** Native OpenChamber disclosure action: arrow-down-s/arrow-up-s + label. */
 export const disclosureButton = (
   label: string,
   expanded: boolean,
@@ -156,7 +159,15 @@ export const disclosureButton = (
   const button = el('button', className ? `oc-disclosure ${className}` : 'oc-disclosure') as HTMLButtonElement;
   button.type = 'button';
   button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-  button.append(svgNode(CHEVRON_DOWN_ICON, 'oc-disclosure-chevron'), el('span', undefined, label));
+  const icon = document.createElementNS(SVG_NS, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.setAttribute('class', 'oc-disclosure-icon');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', expanded ? ARROW_UP_S : ARROW_DOWN_S);
+  path.setAttribute('fill', 'currentColor');
+  icon.append(path);
+  button.append(icon, el('span', undefined, label));
   button.addEventListener('click', onClick);
   return button;
 };

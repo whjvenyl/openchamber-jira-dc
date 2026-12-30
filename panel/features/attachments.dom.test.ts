@@ -16,6 +16,9 @@ beforeAll(() => {
     Node: window.Node,
     HTMLElement: window.HTMLElement,
     HTMLImageElement: window.HTMLImageElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLStyleElement: window.HTMLStyleElement,
+    SVGElement: window.SVGElement,
     Event: window.Event,
     KeyboardEvent: window.KeyboardEvent,
   });
@@ -136,6 +139,9 @@ describe('attachment controller caching', () => {
     await flush();
     expect(metaCalls).toBe(2);
     expect(second.body.querySelector('.oc-attachment-upload')?.textContent).toContain('Add attachment');
+    const addButton = second.body.querySelector<HTMLButtonElement>('.oc-attachment-upload .oc-sdk-btn')!;
+    expect(addButton.getAttribute('data-variant')).toBe('outline');
+    expect(addButton.getAttribute('data-size')).toBe('xs');
     controller.dispose();
   });
 

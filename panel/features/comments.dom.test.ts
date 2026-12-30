@@ -130,8 +130,13 @@ describe('comment form attachments', () => {
     expect(container.querySelector('.oc-comment-file-name')?.textContent).toBe('notes.txt');
     expect(container.textContent).toContain('Ready');
 
+    const attachButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
+      .find((button) => button.textContent?.includes('Attach files'))!;
+    expect(attachButton.className).toContain('oc-sdk-btn');
+    expect(attachButton.getAttribute('data-variant')).toBe('outline');
     const postButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
       .find((button) => button.textContent?.includes('Post comment'))!;
+    expect(postButton.getAttribute('data-variant')).toBe('default');
     expect(postButton.disabled).toBe(false);
     postButton.click();
     await waitFor(() => comments.length === 1, 'comment post');

@@ -598,7 +598,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     let attachButton: ReturnType<typeof mountButton> | null = null;
     attachButton = mountButton(actions, {
       label: 'Attach files',
-      variant: 'ghost',
+      variant: 'outline',
       size: 'xs',
       disabled: posting,
       onClick: () => attachInput.click(),

@@ -237,4 +237,52 @@ export const presetToFilters = (id: string): { people: string; state: string; qu
     jql: found.id === 'my-bugs' ? 'assignee = currentUser() AND statusCategory != Done AND issuetype = Bug' : null,
   };
 };
+export type PanelLastView = {
+  project: ProjectOption | null;
+  state: string;
+  people: string;
+  person: SavedQuickFilterPerson | null;
+  search: string;
+  activePreset: string | null;
+  activeSavedFilter: string | null;
+};
 
+export const panelLastViewKey = (accountName: string | null): string => `jira:last-view:${accountName?.trim() || 'anon'}`;
+
+export const parsePanelLastView = (value: unknown): PanelLastView | null => {
+  if (!isRecord(value)) return null;
+  const state = typeof value.state === 'string' && value.state.trim() !== '' ? value.state.trim().slice(0, 40) : 'open';
+  const rawPeople = typeof value.people === 'string' ? value.people.trim() : 'me';
+  const people = rawPeople === 'me' || rawPeople === 'created' || rawPeople === 'any'
+    ? rawPeople
+    : (rawPeople.startsWith('user:') && rawPeople.length > 5 ? rawPeople.slice(0, 140) : 'me');
+  let person: SavedQuickFilterPerson | null = null;
+  if (isRecord(value.person)) {
+    const username = typeof value.person.username === 'string' ? value.person.username.trim().slice(0, 128) : '';
+    const display = typeof value.person.name === 'string' ? value.person.name.trim().slice(0, 256) : '';
+    if (username !== '') person = { username, name: display !== '' ? display : username };
+  }
+  let project: ProjectOption | null = null;
+  if (isRecord(value.project)) {
+    const rawId = typeof value.project.id === 'string' ? value.project.id.trim() : '';
+    const lower = rawId.toLowerCase();
+    const normalized = lower.startsWith('board-') || lower.startsWith('sprint-') || lower.startsWith('filter-')
+      ? lower
+      : rawId.toUpperCase();
+    if (isProjectScope(normalized) || isBoardScope(normalized) || isSprintScope(normalized) || isFilterScope(normalized)) {
+      const hint = typeof value.project.hint === 'string' && value.project.hint.trim() !== '' ? value.project.hint.trim().slice(0, 256) : '';
+      const rawLabel = typeof value.project.label === 'string' ? value.project.label.trim().slice(0, 256) : '';
+      const label = isProjectScope(normalized) ? normalized : (rawLabel !== '' ? rawLabel : normalized);
+      project = { id: normalized, label, ...(hint !== '' && hint !== normalized ? { hint } : {}) };
+    }
+  }
+  return {
+    project,
+    state,
+    people,
+    person,
+    search: typeof value.search === 'string' ? value.search.slice(0, 300) : '',
+    activePreset: typeof value.activePreset === 'string' && value.activePreset.trim() !== '' ? value.activePreset.trim().slice(0, 60) : null,
+    activeSavedFilter: typeof value.activeSavedFilter === 'string' && value.activeSavedFilter.trim() !== '' ? value.activeSavedFilter.trim().slice(0, 120) : null,
+  };
+};

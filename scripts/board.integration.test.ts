@@ -333,6 +333,7 @@ describe('Jira board page integration harness', () => {
         'load more boards request',
       );
       await waitFor(() => scopePopup.textContent?.includes('Orbit Kanban') ?? false, 'second board page');
+      await waitFor(() => storage.get('jira-board-scope') === 'board-11', 'persisted scope');
       const scopeSearch = scopePopup.querySelector<HTMLInputElement>('.oc-sdk-popup-search input')!;
       scopeSearch.value = 'orbit';
       scopeSearch.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
@@ -365,6 +366,7 @@ describe('Jira board page integration harness', () => {
         'JQL search query',
       );
       expect(serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql).toBe('assignee is EMPTY AND project = ORBIT ORDER BY created DESC');
+      expect(storage.get('jira-board-query')).toBe('jql: project = ORBIT ORDER BY created DESC');
       expect(rootNode.querySelector('.board-jql-preview')?.textContent).toContain('project = ORBIT');
       searchInput.value = '';
       searchInput.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);

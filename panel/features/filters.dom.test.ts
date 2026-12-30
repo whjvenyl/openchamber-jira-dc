@@ -148,4 +148,54 @@ describe('filters controller', () => {
     });
     parent.remove();
   });
+
+  test('persists the last view and restores it instead of the default', async () => {
+    const saved = storage();
+    const make = (searchRef: { value: string }) => {
+      const parent = document.createElement('div');
+      document.body.append(parent);
+      const controller = createFiltersController({
+        parent,
+        api: {
+          people: async () => ({ people: [] }),
+          containers: async () => ({ containers: [] }),
+        } as unknown as PanelClient,
+        storage: saved,
+        isConnected: () => true,
+        getAccountName: () => 'test',
+        getIssueUrl: () => 'https://jira.example.com/browse/PROJ-1',
+        getItems: () => [],
+        getSearch: () => searchRef.value,
+        setSearchValue: (value) => { searchRef.value = value; },
+        clearSearch: () => { searchRef.value = ''; },
+        refreshPreview: () => {},
+        toast: async () => {},
+        onReload: () => {},
+        onRefresh: () => {},
+      });
+      controller.setStateOptions(['open', 'all', 'done']);
+      return { parent, controller };
+    };
+
+    const firstSearch = { value: 'jql: project = PROJ ORDER BY updated DESC' };
+    const first = make(firstSearch);
+    first.controller.applyPreviewFilters('assignee = "alice" AND statusCategory != Done AND project = "PROJ"');
+    firstSearch.value = 'jql: project = PROJ ORDER BY updated DESC';
+    first.controller.persistView();
+    await first.controller.flushLastView();
+    first.parent.remove();
+
+    const secondSearch = { value: '' };
+    const second = make(secondSearch);
+    expect(second.controller.listRequest(null)).toEqual({ state: 'open', people: 'me' });
+    await second.controller.restoreLastView();
+    expect(secondSearch.value).toBe('jql: project = PROJ ORDER BY updated DESC');
+    expect(second.controller.listRequest('jql: project = PROJ ORDER BY updated DESC')).toEqual({
+      query: 'jql: project = PROJ ORDER BY updated DESC',
+      state: 'all',
+      people: 'any',
+    });
+    expect(saved.set).toBeDefined();
+    second.parent.remove();
+  });
 });

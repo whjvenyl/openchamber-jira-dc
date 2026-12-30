@@ -62,6 +62,7 @@ const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('Missing #root');
 
 const BOARD_SCOPE_KEY = 'jira-board-scope';
+const BOARD_QUERY_KEY = 'jira-board-query';
 const BOARD_SCOPE_LABEL_KEY = 'jira-board-scope-label';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
 const BOARD_PEOPLE_KEY = 'jira-board-people';
@@ -1090,21 +1091,27 @@ const initializeBoard = async (): Promise<void> => {
     let storedScope = '';
     let storedScopeLabel = '';
     let storedPeople = '';
+    let storedQuery = '';
     try {
-      const [scopeValue, scopeLabelValue, peopleValue] = await Promise.all([
+      const [scopeValue, scopeLabelValue, peopleValue, queryValue] = await Promise.all([
         host.storage.get(BOARD_SCOPE_KEY),
         host.storage.get(BOARD_SCOPE_LABEL_KEY),
         host.storage.get(BOARD_PEOPLE_KEY),
+        host.storage.get(BOARD_QUERY_KEY),
       ]);
       if (typeof scopeValue === 'string') storedScope = scopeValue;
       if (typeof scopeLabelValue === 'string') storedScopeLabel = scopeLabelValue;
       if (typeof peopleValue === 'string') storedPeople = peopleValue;
+      if (typeof queryValue === 'string') storedQuery = queryValue.slice(0, 300);
     } catch {
       storedScope = '';
     }
     peopleFilter = ['any', 'me', 'created', 'unassigned'].includes(storedPeople) || storedPeople.startsWith('user:')
       ? storedPeople
       : 'any';
+    query = storedQuery;
+    searchInput.value = query;
+    updateSearchPreview();
     await loadBoardScopes({ query: '', append: false });
     for (const summary of list.items) {
       const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
@@ -1125,6 +1132,10 @@ const initializeBoard = async (): Promise<void> => {
       selectedContainerId = preferred.id;
       selectedScopeLabel = preferred.label;
     }
+    void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
+    void persistSetting(BOARD_SCOPE_LABEL_KEY, selectedScopeLabel);
+    void persistSetting(BOARD_PEOPLE_KEY, peopleFilter);
+    void persistSetting(BOARD_QUERY_KEY, query);
     paintScopeSelect();
     paintPeopleSelect();
     void loadPeopleCatalog();
@@ -1155,6 +1166,7 @@ const initializeBoard = async (): Promise<void> => {
 searchInput.addEventListener('input', () => {
   query = searchInput.value;
   updateSearchPreview();
+  void persistSetting(BOARD_QUERY_KEY, query);
   scheduleBoardReload();
 });
 

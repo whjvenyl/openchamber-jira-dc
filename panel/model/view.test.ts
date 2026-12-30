@@ -23,7 +23,9 @@ import {
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   personOptionsFrom,
+  parsePanelLastView,
   parseSavedQuickFilters,
+  panelLastViewKey,
   presetMatchesSnapshot,
   quickFilterMatchesSnapshot,
   removeSavedQuickFilter,
@@ -307,6 +309,38 @@ describe('Jira rail panel helpers', () => {
       { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' },
       { id: 'sprint-501', label: 'Sprint 7', hint: 'Orbit Scrum' },
     ]);
+  });
+
+  test('parses a persisted panel last view with sanitized scope and people', () => {
+    expect(panelLastViewKey('Mona')).toBe('jira:last-view:Mona');
+    expect(panelLastViewKey(null)).toBe('jira:last-view:anon');
+    expect(parsePanelLastView(null)).toBeNull();
+    expect(parsePanelLastView({
+      project: { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' },
+      state: 'all',
+      people: 'user:alice',
+      person: { username: 'alice', name: 'Alice Example' },
+      search: 'jql: project = ORBIT',
+      activePreset: 'my-bugs',
+      activeSavedFilter: 'saved-1',
+    })).toEqual({
+      project: { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' },
+      state: 'all',
+      people: 'user:alice',
+      person: { username: 'alice', name: 'Alice Example' },
+      search: 'jql: project = ORBIT',
+      activePreset: 'my-bugs',
+      activeSavedFilter: 'saved-1',
+    });
+    expect(parsePanelLastView({ state: '', people: 'weird', project: { id: 'board-x' }, search: 42 })).toEqual({
+      project: null,
+      state: 'open',
+      people: 'me',
+      person: null,
+      search: '',
+      activePreset: null,
+      activeSavedFilter: null,
+    });
   });
 
   test('keeps board and sprint scope in saved quick filters', () => {

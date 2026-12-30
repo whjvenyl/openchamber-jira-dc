@@ -156,6 +156,7 @@ const searchUi = createSearchController({
   onReload: () => void reload(),
   onSelect: (identifier) => void selectItem(identifier),
   onApplyJql: (jql) => filtersUi.applyPreviewFilters(jql),
+  onViewChange: () => filtersUi.persistView(),
 });
 
 const spinnerBox = el('div', 'oc-spinner oc-hidden');
@@ -678,16 +679,27 @@ host.onReady((context: HostReadyContext) => {
   connected = context.connection.connected;
   accountName = context.connection.connected ? context.connection.account : null;
   paintStatus();
-  void host.tracker.filters().then((answer) => {
-    filtersUi.setStateOptions(answer.stateFilters);
-  }).catch(() => {});
-  void searchUi.hydrateRecent();
-  void filtersUi.hydrateSavedFilters();
-  void hydrateRecentPeople();
-  void reload();
+  void (async () => {
+    await Promise.all([
+      host.tracker.filters().then((answer) => {
+        filtersUi.setStateOptions(answer.stateFilters);
+      }).catch(() => {}),
+      searchUi.hydrateRecent(),
+      filtersUi.hydrateSavedFilters(),
+      hydrateRecentPeople(),
+    ]);
+    await filtersUi.restoreLastView();
+    await reload();
+  })();
 });
 
-window.addEventListener('pagehide', () => attachments.dispose(), { once: true });
+window.addEventListener('pagehide', () => {
+  void filtersUi.flushLastView();
+  attachments.dispose();
+}, { once: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') void filtersUi.flushLastView();
+});
 
 host.onConnection((connection) => {
   connected = connection.connected;

@@ -1,7 +1,7 @@
 // Scope/state/people filters, catalogs, saved views and quick presets for the
 // Jira panel. Owns filter state and UI; search text lives in search.ts.
 
-import type { GuestTrackerItemSummary, HostClient } from '@openchamber/sdk';
+import type { GuestTrackerItemSummary, HostClient, JsonValue } from '@openchamber/sdk';
 import { mountButton, mountSelect, mountTextField } from '@openchamber/sdk/ui';
 
 import {
@@ -12,7 +12,9 @@ import {
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   mergeProjectOptions,
+  parsePanelLastView,
   parseSavedQuickFilters,
+  panelLastViewKey,
   personOptionsFrom,
   presetMatchesSnapshot,
   quickFilterMatchesSnapshot,
@@ -23,6 +25,7 @@ import {
   upsertSavedQuickFilter,
   type PersonOption,
   type ProjectOption,
+  type PanelLastView,
   type SavedQuickFilter,
   type SavedQuickFilterPerson,
   PEOPLE_OPTIONS,
@@ -54,6 +57,7 @@ export type FiltersControllerOptions = {
 
 export const createFiltersController = (options: FiltersControllerOptions) => {
   const host = { storage: options.storage, toast: options.toast };
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
   let stateFilter = 'open';
   let peopleFilter = 'me';
   let projectFilter: string | null = null;
@@ -178,6 +182,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     if (saveFilterOpen) closeSaveFilter();
     syncPresetButtons();
     paintSavedFilters();
+    persistView();
     void options.onReload();
   }
 
@@ -196,12 +201,87 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
 
+  function lastViewSnapshot(): PanelLastView {
+    const project = projectFilter === null
+      ? null
+      : (() => {
+        const found = projectCatalog.find((option) => option.id === projectFilter);
+        return found ? { ...found } : { id: projectFilter, label: projectFilter };
+      })();
+    return {
+      project,
+      state: stateFilter,
+      people: peopleFilter,
+      person: selectedPerson(),
+      search: options.getSearch().trim().slice(0, 300),
+      activePreset,
+      activeSavedFilter,
+    };
+  }
+
+  async function saveLastView(): Promise<void> {
+    try {
+      await host.storage.set(panelLastViewKey(options.getAccountName()), lastViewSnapshot() as unknown as JsonValue);
+    } catch {
+      // Last-view persistence is best-effort.
+    }
+  }
+
+  function persistView(): void {
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      void saveLastView();
+    }, 120);
+  }
+
+  async function flushLastView(): Promise<void> {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    await saveLastView();
+  }
+
+  async function restoreLastView(): Promise<void> {
+    let parsed: PanelLastView | null = null;
+    try {
+      parsed = parsePanelLastView(await host.storage.get(panelLastViewKey(options.getAccountName())));
+    } catch {
+      parsed = null;
+    }
+    if (!parsed) return;
+    if (parsed.project) projectCatalog = mergeProjectOptions(projectCatalog, [parsed.project]);
+    projectFilter = parsed.project?.id ?? null;
+    stateFilter = parsed.state;
+    peopleFilter = parsed.people;
+    if (parsed.person) {
+      peopleCatalog = mergePersonOptions(
+        peopleCatalog,
+        personOptionsFrom([{ username: parsed.person.username, name: parsed.person.name }]),
+      );
+    }
+    activePreset = parsed.activePreset;
+    if (activePreset && !PRESET_DEFS.some((preset) => preset.id === activePreset)) activePreset = null;
+    activeSavedFilter = parsed.activeSavedFilter;
+    if (activeSavedFilter && !savedFilters.some((entry) => entry.id === activeSavedFilter)) activeSavedFilter = null;
+    updateProjectSelect();
+    stateSelect.update({ value: stateFilter });
+    updatePeopleSelect();
+    syncPresetButtons();
+    paintSavedFilters();
+    options.setSearchValue(parsed.search);
+    syncClearButton();
+    options.refreshPreview();
+  }
+
   function clearQuickSelection(): void {
     const hadSaved = activeSavedFilter !== null;
     activePreset = null;
     activeSavedFilter = null;
     syncPresetButtons();
     if (hadSaved) paintSavedFilters();
+    persistView();
   }
 
   function applySavedFilter(filter: SavedQuickFilter): void {
@@ -230,6 +310,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     updateProjectSelect();
     options.setSearchValue(filter.query);
     syncClearButton();
+    persistView();
     void options.onReload();
   }
 
@@ -239,6 +320,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     savedFilters = removeSavedQuickFilter(savedFilters, id);
     if (activeSavedFilter === id) activeSavedFilter = null;
     paintSavedFilters();
+    persistView();
     void persistSavedFilters();
     void host.toast({ kind: 'success', message: `Removed quick filter “${target.name}”` }).catch(() => {});
   }
@@ -497,6 +579,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     activeSavedFilter = result.saved.id;
     syncPresetButtons();
     paintSavedFilters();
+    persistView();
     void persistSavedFilters();
     closeSaveFilter();
     void host.toast({ kind: 'success', message: `${result.replaced ? 'Updated' : 'Saved'} quick filter “${name}”` }).catch(() => {});
@@ -645,6 +728,7 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     if (preset.jql) {
       void host.toast({ kind: 'info', message: preset.jql, copy: { text: preset.jql } }).catch(() => {});
     }
+    persistView();
     await options.onReload();
   };
 
@@ -701,6 +785,9 @@ export const createFiltersController = (options: FiltersControllerOptions) => {
     onPeopleFound,
     updatePeopleSelect,
     hydrateSavedFilters,
+    restoreLastView,
+    persistView,
+    flushLastView,
     setStateOptions,
     resetCatalogs,
     listRequest,

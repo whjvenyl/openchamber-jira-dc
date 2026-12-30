@@ -22,6 +22,7 @@ export type SearchControllerOptions = {
   onReload: () => void;
   onSelect: (identifier: string) => void;
   onApplyJql: (jql: string) => void;
+  onViewChange?: () => void;
 };
 
 export const createSearchController = (options: SearchControllerOptions) => {
@@ -80,6 +81,7 @@ export const createSearchController = (options: SearchControllerOptions) => {
     suggestBox.classList.add('oc-hidden');
     cancelReload();
     updatePreview(search);
+    options.onViewChange?.();
   };
 
   const clear = (): void => {
@@ -89,6 +91,7 @@ export const createSearchController = (options: SearchControllerOptions) => {
     suggestBox.classList.add('oc-hidden');
     cancelReload();
     updatePreview('');
+    options.onViewChange?.();
   };
 
   const paintRecent = (): void => {
@@ -211,6 +214,7 @@ export const createSearchController = (options: SearchControllerOptions) => {
       options.clearQuickSelection();
       scheduleSuggest(value);
       updatePreview(value);
+      options.onViewChange?.();
       scheduleRecentPersist(value);
       cancelReload();
       reloadTimer = setTimeout(() => {
@@ -243,6 +247,7 @@ export const createSearchController = (options: SearchControllerOptions) => {
     searchField.update({ value: key });
     suggestBox.classList.add('oc-hidden');
     updatePreview(key);
+    options.onViewChange?.();
     scheduleRecentPersist(key);
     cancelReload();
     options.previewCache.invalidate(key);

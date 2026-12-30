@@ -70,7 +70,8 @@ const serversFromSettings = (settings: Record<string, string>): string[] => {
 
 const readSettingsSafe = async (options: MentionsHandlerOptions): Promise<Record<string, string>> => {
   try {
-    return await options.readSettings();
+    const value: unknown = await options.readSettings();
+    return isRecord(value) ? value as Record<string, string> : {};
   } catch {
     return {};
   }
@@ -195,7 +196,7 @@ const itemFromIssue = (server: string, raw: unknown): MentionsItem | null => {
   const assignee = isRecord(fields.assignee)
     ? (textOf(fields.assignee.displayName) ?? textOf(fields.assignee.name))?.trim() ?? null
     : null;
-  const subtitle = [status, priority && priority.toLowerCase() !== 'medium' ? priority : null, assignee].filter(Boolean).join(' · ');
+  const subtitle = [status, priority, assignee].filter(Boolean).join(' · ');
   return {
     id: clip(`jira:${serverHash(server)}:${key}`, MENTION_ID_MAX),
     title: clip(`${key} ${summary}`, MENTION_TITLE_MAX),

@@ -33,7 +33,7 @@ const json = (body: unknown, status = 200) => ({
 
 const build = (options: {
   servers?: string[];
-  settings?: Record<string, string>;
+  settings?: Record<string, string> | null;
   request?: JiraJsonRequester;
   searchTimeoutMs?: number;
   resolveTimeoutMs?: number;
@@ -49,7 +49,7 @@ const build = (options: {
     return json({ errorMessages: ['unexpected'] }, 500);
   });
   const handlerOptions: MentionsHandlerOptions = {
-    readSettings: async () => options.settings ?? { 'editing-token': 'tok' },
+    readSettings: async () => (options.settings === undefined ? { 'editing-token': 'tok' } : options.settings) as Record<string, string>,
     servers: {
       list: () => options.servers ?? [origin],
       remember: () => {},
@@ -148,11 +148,23 @@ describe('Jira issue mentions', () => {
     expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: 7 })).status).toBe(400);
   });
 
-  test('returns no rows when no server or token is available', async () => {
+  test('returns no rows when no server or token is available and tolerates invalid settings', async () => {
     const noServer = build({ servers: [] });
     expect((await call(noServer.handler, MENTIONS_SEARCH_PATH, { query: 'login' })).body).toEqual({ items: [] });
     const noToken = build({ settings: {} });
     expect((await call(noToken.handler, MENTIONS_SEARCH_PATH, { query: 'login' })).body).toEqual({ items: [] });
+    const invalidSettings = build({ settings: null as unknown as Record<string, string> });
+    expect((await call(invalidSettings.handler, MENTIONS_SEARCH_PATH, { query: 'login' })).body).toEqual({ items: [] });
+    const search = await call(build().handler, MENTIONS_SEARCH_PATH, { query: 'login' });
+    const id = search.body.items[0].id as string;
+    expect((await call(invalidSettings.handler, MENTIONS_RESOLVE_PATH, { id })).status).toBe(503);
+  });
+
+  test('shows the priority in picker rows even when it is the default Medium value', async () => {
+    const medium = { ...issue, fields: { ...issue.fields, priority: { name: 'Medium' } } };
+    const app = build({ request: async () => json({ issues: [medium] }) });
+    const reply = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'login' });
+    expect(reply.body.items[0].subtitle).toBe('In Progress · Medium · Mona Lisa');
   });
 
   test('resolves a picked issue into metadata and converted description text', async () => {

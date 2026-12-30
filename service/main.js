@@ -5963,7 +5963,8 @@ var serversFromSettings = (settings) => {
 };
 var readSettingsSafe = async (options) => {
   try {
-    return await options.readSettings();
+    const value = await options.readSettings();
+    return isRecord2(value) ? value : {};
   } catch {
     return {};
   }
@@ -6084,7 +6085,7 @@ var itemFromIssue = (server, raw) => {
   const status = isRecord2(fields.status) ? textOf(fields.status.name)?.trim() : null;
   const priority = isRecord2(fields.priority) ? textOf(fields.priority.name)?.trim() : null;
   const assignee = isRecord2(fields.assignee) ? (textOf(fields.assignee.displayName) ?? textOf(fields.assignee.name))?.trim() ?? null : null;
-  const subtitle = [status, priority && priority.toLowerCase() !== "medium" ? priority : null, assignee].filter(Boolean).join(" · ");
+  const subtitle = [status, priority, assignee].filter(Boolean).join(" · ");
   return {
     id: clip(`jira:${serverHash(server)}:${key}`, MENTION_ID_MAX),
     title: clip(`${key} ${summary}`, MENTION_TITLE_MAX),

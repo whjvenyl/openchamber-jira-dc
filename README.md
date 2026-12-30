@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8b74a"></a>
   <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
-  <img alt="version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-e8b74a">
+  <img alt="version 0.5.0" src="https://img.shields.io/badge/version-0.5.0-e8b74a">
   <img alt="Jira Data Center and Server" src="https://img.shields.io/badge/Jira-Data%20Center%20%26%20Server-2684ff">
   <a href="https://github.com/pgquiles/openchamber-jira"><img alt="Jira Cloud counterpart" src="https://img.shields.io/badge/Jira%20Cloud-pgquiles%2Fopenchamber--jira-2684ff"></a>
 </p>
@@ -43,7 +43,7 @@ The detailed behaviour, field support, caching rules and Data Center caveats liv
 2. Open **Settings → Extensions** and add one of these URLs (or the zip attached to a release):
 
    - Latest release, updates with new versions: `https://github.com/whjvenyl/openchamber-jira-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.4.0`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.5.0`
    - Development, follows `main`: `https://github.com/whjvenyl/openchamber-jira-dc`
 
    `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`. You can also clone the folder and add its path locally.

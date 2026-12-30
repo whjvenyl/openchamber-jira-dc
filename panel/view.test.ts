@@ -166,6 +166,8 @@ describe('Jira rail panel helpers', () => {
       .toBe('Hi [~arivera], please ask [~mchen].');
     expect(applyCommentMentions('Email foo@Rivera Alex', mentions)).toBe('Email foo[~arivera]');
     expect(applyCommentMentions('Nothing here', mentions)).toBe('Nothing here');
+    const one = new Map([['Rivera Alex', 'arivera']]);
+    expect(applyCommentMentions('@Rivera Alexandra and @Rivera Alex.', one)).toBe('@Rivera Alexandra and [~arivera].');
   });
 
   test('maps state options, presets and recent searches', () => {

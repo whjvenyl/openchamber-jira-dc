@@ -233,6 +233,34 @@ describe('Jira Data Center tracker provider', () => {
     expect(invalid).toMatchObject({ ok: false, error: { status: 400, code: 'INVALID' } });
   });
 
+  test('applies an explicit assignee clause from the panel query', async () => {
+    const jql: string[] = [];
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/search') {
+        jql.push(request.query?.jql ?? '');
+        return json({ issues: [], total: 0, startAt: 0, maxResults: 50 });
+      }
+      return json({ message: 'unexpected' }, 500);
+    });
+    const plain = await app.ask('items.list', {
+      state: 'all', people: 'any', priority: 'all', containerId: null,
+      query: 'login assignee = "mona"',
+    });
+    expect(plain.ok).toBe(true);
+    expect(jql[0]).toContain('assignee = "mona"');
+    expect(jql[0]).toContain('text ~ "login"');
+
+    const natural = await app.ask('items.list', {
+      state: 'open', people: 'any', priority: 'all', containerId: null,
+      query: 'my open bugs assignee = "mona"',
+    });
+    expect(natural.ok).toBe(true);
+    expect(jql[1]).toContain('assignee = "mona"');
+    expect(jql[1]).not.toContain('currentUser()');
+    expect(jql[1]).toContain('issuetype = Bug');
+    expect(jql[1]).toContain('statusCategory != Done');
+  });
+
   test('reads issue details with parent, children, progress and comments', async () => {
     const app = setup((request) => {
       if (request.path === '/rest/api/2/issue/PROJ-1') return json(issueFixture());

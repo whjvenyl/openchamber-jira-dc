@@ -147,8 +147,8 @@ const appendParagraph = (doc: Document, parent: Element, lines: string[]): void 
   const paragraph = doc.createElement('p');
   lines.forEach((line, lineIndex) => {
     if (lineIndex > 0) {
-      const hard = line.endsWith('  ');
-      paragraph.append(hard ? doc.createElement('br') : textNode(doc, '\n'));
+      const previous = lines[lineIndex - 1] ?? '';
+      paragraph.append(previous.endsWith('  ') ? doc.createElement('br') : textNode(doc, '\n'));
     }
     appendInline(doc, paragraph, line.replace(/\s+$/, ''));
   });

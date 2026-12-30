@@ -127,7 +127,7 @@ The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 ```sh
 bun install --frozen-lockfile
 bun run build      # bundles panel, status, background and service main.js files
-bun test           # unit, service, wiki/markdown and happy-dom select tests
+bun test           # unit, service, wiki/markdown, happy-dom component and demo/README checks
 bun run check      # tsc + tests + openchamber-guest-check
 bun run demo:shots # regenerate docs/screenshots/*.png from docs/index.html
 ```

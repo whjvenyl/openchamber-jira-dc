@@ -49,6 +49,26 @@ describe('comment mention popup', () => {
     textarea.remove();
   });
 
+  test('closes on outside pointerdown and reports containment', () => {
+    const textarea = document.createElement('textarea');
+    document.body.append(textarea);
+    let closed = 0;
+    const popup = openMentionPopup({
+      anchor: textarea,
+      options: [{ id: 'user:arivera', label: 'Rivera Alex' }],
+      activeIndex: 0,
+      onPick: () => {},
+      onClose: () => { closed += 1; },
+    });
+    const option = document.querySelector('.oc-sdk-option');
+    expect(popup.contains(option)).toBe(true);
+    expect(popup.contains(document.body)).toBe(false);
+    document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }) as unknown as Event);
+    expect(closed).toBe(1);
+    expect(document.querySelector('.oc-mention-popup')).toBeNull();
+    textarea.remove();
+  });
+
   test('updates options and active row in place', () => {
     const textarea = document.createElement('textarea');
     document.body.append(textarea);

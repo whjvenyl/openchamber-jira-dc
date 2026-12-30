@@ -67,7 +67,31 @@ describe('Jira tracker service server', () => {
       expect(comment.status).toBe(200);
       const labels = await app.request('/edit/labels', { method: 'POST', headers: auth, body: '{"query":"back"}' });
       expect(labels.status).toBe(200);
+      for (const path of ['/edit/update', '/edit/projects', '/edit/people']) {
+        const reply = await app.request(path, { method: 'POST', headers: auth, body: '{}' });
+        expect(reply.status).toBe(200);
+        expect(await reply.json()).toMatchObject({ ok: true, data: { path } });
+      }
       expect((await app.request('/edit/meta', { method: 'POST', body: '{}' })).status).toBe(401);
+      expect((await app.request('/edit/nope', { method: 'POST', headers: auth, body: '{}' })).status).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('maps edit handler failures and oversized edit bodies', async () => {
+    const app = await start(undefined, async () => { throw new Error('edit boom'); });
+    try {
+      const failed = await app.request('/edit/update', { method: 'POST', headers: auth, body: '{}' });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).toMatchObject({ ok: false, error: { code: 'EDIT_FAILED' } });
+      const tooBig = await app.request('/edit/comment', {
+        method: 'POST',
+        headers: auth,
+        body: 'x'.repeat(MAX_BODY + 1),
+      });
+      expect(tooBig.status).toBe(413);
+      expect(await tooBig.json()).toMatchObject({ ok: false, error: { code: 'PAYLOAD_TOO_LARGE' } });
     } finally {
       await app.close();
     }

@@ -21,6 +21,16 @@ describe('Jira panel natural-language JQL preview', () => {
     expect(previewJql('   ')).toEqual({ jql: '', warning: 'No keywords recognized' });
   });
 
+  test('previews explicit assignee clauses in search text', () => {
+    expect(previewJql('login assignee = "mona"')).toEqual({
+      jql: 'assignee = "mona" AND text ~ "login"',
+    });
+    const override = previewJql('my open bugs assignee = "mona"').jql;
+    expect(override).toContain('assignee = "mona"');
+    expect(override).not.toContain('currentUser()');
+    expect(override).toContain('issuetype = Bug');
+  });
+
   test('combines a selected person with search text and overrides "my"', () => {
     expect(previewJql('', 'mona')).toEqual({ jql: 'assignee = "mona"' });
     expect(previewJql('login timeout', 'mona')).toEqual({ jql: 'assignee = "mona" AND text ~ "login timeout"' });

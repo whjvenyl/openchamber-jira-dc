@@ -12,7 +12,7 @@ const editmeta = {
     description: { required: false, name: 'Description' },
     assignee: { required: false, name: 'Assignee' },
     priority: { required: true, name: 'Priority', allowedValues: [{ id: '2', name: 'High' }, { id: '3', name: 'Medium' }] },
-    labels: { required: false, name: 'Labels' },
+    labels: { required: false, name: 'Labels', autoCompleteUrl: 'rest/api/2/label?query={query}' },
     duedate: { required: false, name: 'Due Date' },
     components: { required: false, name: 'Components', allowedValues: [{ id: 'c1', name: 'API' }] },
     fixVersions: { required: false, name: 'Fix Version/s', allowedValues: [{ id: 'v1', name: '1.0' }] },
@@ -38,7 +38,7 @@ const issue = {
 
 const json = (body: unknown, status = 200): JiraJsonResult => ({ status, body: status === 204 ? '' : JSON.stringify(body) });
 
-const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {}) => {
+const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editmeta?: unknown } = {}) => {
   const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string }> = [];
   const request: JiraJsonRequester = async (method, url, headers, body) => {
     calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
@@ -67,7 +67,7 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {})
       const query = (new URL(url).searchParams.get('query') ?? '').toLowerCase();
       return json(['backend', 'Frontend', 'frontend', 'Bug'].filter((label) => query === '' || label.toLowerCase().includes(query)));
     }
-    if (method === 'GET' && path.endsWith('/editmeta')) return json(editmeta);
+    if (method === 'GET' && path.endsWith('/editmeta')) return json(options.editmeta ?? editmeta);
     if (method === 'GET' && path.endsWith('/issue/PROJ-1')) return json(issue);
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
       return json(options.updateBody ?? {}, options.updateStatus ?? 204);
@@ -239,6 +239,64 @@ describe('Jira panel editing service', () => {
     const all = await editing.handle('/edit/labels', JSON.stringify({ issueUrl, identifier: 'PROJ-1', query: '' }));
     expect(all).toEqual({ status: 200, body: { ok: true, data: { labels: ['backend', 'Bug', 'Frontend'] } } });
     expect(calls.some((call) => call.url.includes('/rest/api/2/label'))).toBe(true);
+    expect(calls.some((call) => call.url.endsWith('/editmeta'))).toBe(true);
+  });
+
+  test('rejects invalid field values and empty payloads before calling Jira', async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ fields: { summary: '   ' } }, 'INVALID'],
+      [{ fields: { dueDate: '31-12-2026' } }, 'INVALID'],
+      [{ fields: { storyPoints: 'many' } }, 'INVALID'],
+      [{ fields: {} }, 'INVALID'],
+      [{}, 'BAD_REQUEST'],
+    ];
+    for (const [extra, code] of cases) {
+      const { calls, editing } = fakeJira();
+      const reply = await editing.handle('/edit/update', JSON.stringify({ identifier: 'PROJ-1', issueUrl, ...extra }));
+      expect(reply.status).toBe(400);
+      expect(reply.body).toMatchObject({ ok: false, error: { code } });
+      expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+    }
+  });
+
+  test('refuses fields that the issue editmeta marks non-editable', async () => {
+    const noFields = await fakeJira({ editmeta: { fields: {} } }).editing.handle('/edit/meta', JSON.stringify({ identifier: 'PROJ-1', issueUrl }));
+    expect(noFields.status).toBe(403);
+    expect(noFields.body).toMatchObject({ ok: false, error: { code: 'NO_EDIT_PERMISSION' } });
+
+    const { calls, editing } = fakeJira({
+      editmeta: { fields: { priority: { required: true, name: 'Priority', allowedValues: [{ id: '2', name: 'High' }] } } },
+    });
+    const update = await editing.handle('/edit/update', JSON.stringify({ identifier: 'PROJ-1', issueUrl, fields: { summary: 'Nope' } }));
+    expect(update.status).toBe(400);
+    expect(update.body).toMatchObject({ ok: false, error: { code: 'FIELD_NOT_EDITABLE' } });
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  test('maps 401/403 from Jira to an editing-token message', async () => {
+    for (const status of [401, 403]) {
+      const editing = createJiraEditing({
+        readSettings: async () => ({ 'editing-token': 'bad-token' }),
+        request: async () => json({ errorMessages: ['Token expired'] }, status),
+      });
+      const reply = await editing.handle('/edit/update', JSON.stringify({
+        identifier: 'PROJ-1', issueUrl, fields: { summary: 'New' },
+      }));
+      expect(reply.status).toBe(status);
+      expect(reply.body).toMatchObject({ ok: false, error: { code: 'EDIT_AUTH_FAILED' } });
+      expect((reply.body as { error: { message: string } }).error.message).toContain('editing token');
+      expect((reply.body as { error: { message: string } }).error.message).toContain('Token expired');
+    }
+  });
+
+  test('returns clear errors for unknown routes and malformed JSON', async () => {
+    const { editing } = fakeJira();
+    const unknown = await editing.handle('/edit/nope', '{}');
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    const malformed = await editing.handle('/edit/update', '{not json');
+    expect(malformed.status).toBe(400);
+    expect(malformed.body).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

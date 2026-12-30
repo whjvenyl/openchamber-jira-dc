@@ -98,6 +98,73 @@ describe('anchored choice popover', () => {
     button.remove();
   });
 
+  test('supports keyboard navigation and closes on Escape or outside pointerdown', () => {
+    const button = anchor();
+    const picked: string[] = [];
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search people',
+      options: [
+        { id: 'user:arivera', label: 'Rivera Alex', hint: 'arivera' },
+        { id: 'user:mchen', label: 'Chen Maya', hint: 'mchen' },
+      ],
+      onPick: (option) => picked.push(option.id),
+    });
+    const input = popup().querySelector<HTMLInputElement>('input')!;
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }) as unknown as Event);
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
+    expect(picked).toEqual(['user:mchen']);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search people',
+      options: [{ id: 'user:arivera', label: 'Rivera Alex' }],
+      onPick: () => {},
+    });
+    const reopened = popup().querySelector<HTMLInputElement>('input')!;
+    reopened.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search people',
+      options: [{ id: 'user:arivera', label: 'Rivera Alex' }],
+      onPick: () => {},
+    });
+    document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }) as unknown as Event);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+    button.remove();
+  });
+
+  test('keeps a multi picker open and shows the error when Save fails', async () => {
+    const button = anchor();
+    let attempts = 0;
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search labels',
+      multi: true,
+      options: [{ id: 'Frontend', label: 'Frontend', selected: true }],
+      onSave: async () => {
+        attempts += 1;
+        throw new Error('Jira refused the update');
+      },
+    });
+    const save = Array.from(popup().querySelectorAll<HTMLButtonElement>('.oc-sdk-btn'))
+      .find((node) => node.textContent === 'Save');
+    save!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(attempts).toBe(1);
+    expect(document.querySelector('.oc-choice-popup')).not.toBeNull();
+    expect(popup().querySelector('.oc-choice-error')?.textContent).toBe('Jira refused the update');
+    expect(save!.disabled).toBe(false);
+    const cancel = Array.from(popup().querySelectorAll<HTMLButtonElement>('.oc-sdk-btn'))
+      .find((node) => node.textContent === 'Cancel');
+    cancel!.click();
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+    button.remove();
+  });
+
   test('merges remote results into an open popover', async () => {
     const button = anchor();
     openChoicePopover({

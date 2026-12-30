@@ -41,6 +41,14 @@ describe('panel Markdown renderer', () => {
     expect(isSafeMarkdownUrl('javascript:alert(1)')).toBe(false);
   });
 
+  test('renders hard line breaks, images and rejects unsafe image URLs', () => {
+    const html = render('line one  \nline two\n\n![safe](https://example.com/a.png) ![bad](javascript:alert(1))');
+    expect(html).toContain('line one<br>line two');
+    expect(html).toContain('src="https://example.com/a.png"');
+    expect(html).not.toContain('src="javascript');
+    expect(html).toContain('bad');
+  });
+
   test('returns an empty fragment for blank input', () => {
     expect(render('   \n  ')).toBe('');
   });

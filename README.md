@@ -78,9 +78,11 @@ Multiple account/server pairs can be connected and switched.
   attention with Jira's reason on the next read, and a successful write or a
   reconnect clears it.
 - **Jira rail panel**: a native-styled, mobile-enabled panel beside the chat
-  with segmented quick filters (My open, In progress, My bugs), recent searches
-  per account, compact project/state/people selects, search with issue-key
-  autocomplete, read-only
+  with segmented quick filters (My open, In progress, My bugs) plus your own
+  **Save view** quick filters (a named project/state/people/search snapshot
+  stored per account in `host.storage`, applied with one click and removed with
+  ×), recent searches per account, compact project/state/people selects, search
+  with issue-key autocomplete, read-only
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and
   label tags. Paste an issue key or Jira link into search to open it directly.

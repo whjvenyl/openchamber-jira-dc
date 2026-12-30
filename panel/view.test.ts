@@ -6,6 +6,11 @@ import {
   dedupeRecent,
   detailMetaRows,
   issueKeyFromInput,
+  MAX_SAVED_FILTERS,
+  parseSavedQuickFilters,
+  removeSavedQuickFilter,
+  savedFiltersKey,
+  upsertSavedQuickFilter,
   mergeProjectOptions,
   projectOptionsFrom,
   stateLook,
@@ -115,6 +120,40 @@ describe('Jira rail panel helpers', () => {
     expect(issueKeyFromInput('login timeout')).toBeNull();
     expect(issueKeyFromInput('javascript:alert(1)')).toBeNull();
     expect(issueKeyFromInput('')).toBeNull();
+  });
+
+  test('sanitizes, upserts and removes saved quick filters per account', () => {
+    expect(savedFiltersKey('Mona')).toBe('jira:quick-filters:Mona');
+    expect(savedFiltersKey(null)).toBe('jira:quick-filters:anon');
+    const parsed = parseSavedQuickFilters([
+      { id: 'a', name: ' My open PISA ', people: 'me', state: 'open', query: 'bug', project: { id: 'pisa', hint: 'PISA NG' } },
+      { id: 'a', name: 'Duplicate id', people: 'any', state: 'all', query: '' },
+      { name: 'my open pisa', people: 'me', state: 'open' },
+      { name: '   ' },
+      'bad',
+      { id: 'b', name: 'All', people: 'unknown', state: '', query: 4 },
+    ]);
+    expect(parsed).toEqual([
+      { id: 'a', name: 'My open PISA', people: 'me', state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA', hint: 'PISA NG' } },
+      { id: 'saved-2', name: 'Duplicate id', people: 'any', state: 'all', query: '', project: null },
+      { id: 'b', name: 'All', people: 'me', state: 'open', query: '', project: null },
+    ]);
+
+    const created = upsertSavedQuickFilter(parsed, {
+      id: 'new-id', name: 'Bugs', people: 'me', state: 'open', query: 'my bugs', project: null,
+    });
+    expect(created.replaced).toBe(false);
+    expect(created.saved.id).toBe('new-id');
+    expect(created.list.map((entry) => entry.name)).toEqual(['My open PISA', 'Duplicate id', 'All', 'Bugs']);
+
+    const replaced = upsertSavedQuickFilter(created.list, {
+      id: 'ignored', name: 'bugs', people: 'any', state: 'all', query: 'timeout', project: { id: 'ENG', label: 'ENG' },
+    });
+    expect(replaced.replaced).toBe(true);
+    expect(replaced.saved).toMatchObject({ id: 'new-id', name: 'bugs', people: 'any', state: 'all', query: 'timeout' });
+    expect(replaced.list).toHaveLength(4);
+    expect(removeSavedQuickFilter(replaced.list, 'new-id').map((entry) => entry.id)).toEqual(['a', 'saved-2', 'b']);
+    expect(MAX_SAVED_FILTERS).toBe(12);
   });
 
   test('caches tracker previews and treats a disconnected answer as null', async () => {

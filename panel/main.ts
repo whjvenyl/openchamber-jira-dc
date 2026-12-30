@@ -29,9 +29,15 @@ import {
   commentsCountLabel,
   detailMetaRows,
   issueKeyFromInput,
+  MAX_SAVED_FILTERS,
   mergeProjectOptions,
+  parseSavedQuickFilters,
   projectOptionsFrom,
+  removeSavedQuickFilter,
+  savedFiltersKey,
+  upsertSavedQuickFilter,
   type ProjectOption,
+  type SavedQuickFilter,
   stateLook,
   PEOPLE_OPTIONS,
   PRESET_DEFS,
@@ -71,6 +77,11 @@ let projectFilter: string | null = null;
 let projectCatalog: ProjectOption[] = [];
 let projectServiceTried = false;
 let activePreset: string | null = PRESET_DEFS[0]?.id ?? null;
+let savedFilters: SavedQuickFilter[] = [];
+let activeSavedFilter: string | null = null;
+let saveFilterOpen = false;
+let saveFilterName = '';
+let savedFilterSeq = 0;
 
 type EditOption = { id: string; name: string };
 type EditMeta = {
@@ -301,11 +312,27 @@ style.textContent = `
   .oc-filter-row .oc-sdk-select .oc-sdk-trigger { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; font-size: 12px; }
   .oc-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: -3px; }
   .oc-filter-heading { font-size: 11px; font-weight: 600; color: var(--oc-muted); }
-  .oc-quick-head .oc-icon-btn { width: 22px; height: 22px; margin-inline-end: -4px; }
+  .oc-quick-actions { display: flex; align-items: center; gap: 2px; margin-inline-end: -4px; }
+  .oc-quick-actions .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 6px; font-size: 11px; color: var(--oc-muted); }
+  .oc-quick-actions .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
+  .oc-quick-actions .oc-icon-btn { width: 22px; height: 22px; margin: 0; }
   .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; width: 100%; min-width: 0; padding: 2px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); }
   .oc-presets .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px; border-radius: calc(var(--oc-radius) - 4px); flex: 0 0 auto; }
   .oc-presets .oc-sdk-btn[data-variant="secondary"] { background: var(--oc-bg); color: var(--oc-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--oc-border); }
   .oc-presets .oc-sdk-btn[data-variant="ghost"]:hover { background: color-mix(in srgb, var(--oc-fg) 7%, transparent); color: var(--oc-fg); }
+  .oc-preset-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--oc-border); flex: none; align-self: center; }
+  .oc-saved-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+  .oc-saved-pill { display: inline-flex; align-items: center; border-radius: calc(var(--oc-radius) - 4px); }
+  .oc-saved-pill[data-active="true"] { background: var(--oc-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--oc-border); }
+  .oc-saved-pill .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px 3px; flex: 0 0 auto; }
+  .oc-saved-pill[data-active="true"] .oc-sdk-btn[data-variant="secondary"] { background: transparent; box-shadow: none; }
+  .oc-saved-remove { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 22px; border: 0; padding: 0; background: transparent; color: var(--oc-muted); font-size: 13px; line-height: 1; cursor: pointer; border-radius: calc(var(--oc-radius) - 4px); }
+  .oc-saved-remove:hover, .oc-saved-remove:focus-visible { color: var(--oc-fg); background: color-mix(in srgb, var(--oc-fg) 9%, transparent); outline: none; }
+  .oc-save-filter { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); background: var(--oc-muted-surface); }
+  .oc-save-filter .oc-sdk-field-note { font-size: 11px; color: var(--oc-muted); }
+  .oc-save-filter .oc-sdk-input { height: 30px; font-size: 12px; }
+  .oc-save-error { color: var(--oc-error-text); font-size: 11px; }
+  .oc-save-actions { display: flex; gap: 6px; }
   .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -2px; }
   .oc-recents .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 8px; border-radius: 999px; background: var(--oc-muted-surface); color: var(--oc-muted); }
   .oc-recents .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
@@ -453,7 +480,15 @@ listPane.append(filters);
 const quickHead = el('div', 'oc-quick-head');
 quickHead.append(el('span', 'oc-filter-heading', 'Quick filters'));
 filters.append(quickHead);
-iconButton(quickHead, 'Refresh issues', REFRESH_ICON, () => {
+const quickActions = el('div', 'oc-quick-actions');
+quickHead.append(quickActions);
+mountButton(quickActions, {
+  label: 'Save view',
+  variant: 'ghost',
+  size: 'xs',
+  onClick: () => openSaveFilter(),
+});
+iconButton(quickActions, 'Refresh issues', REFRESH_ICON, () => {
   previewCache.clear();
   projectServiceTried = false;
   if (selected) {
@@ -479,6 +514,93 @@ for (const preset of PRESET_DEFS) {
   });
   presetButtons.push({ id: preset.id, handle });
 }
+const savedDivider = el('span', 'oc-preset-sep oc-hidden');
+const savedPillBox = el('span', 'oc-saved-presets oc-hidden');
+presetBox.append(savedDivider, savedPillBox);
+
+function paintSavedFilters(): void {
+  savedPillBox.replaceChildren();
+  const hasSaved = savedFilters.length > 0;
+  savedDivider.classList.toggle('oc-hidden', !hasSaved);
+  savedPillBox.classList.toggle('oc-hidden', !hasSaved);
+  for (const filter of savedFilters) {
+    const wrap = el('span', 'oc-saved-pill');
+    wrap.dataset.active = activeSavedFilter === filter.id ? 'true' : 'false';
+    wrap.title = `Saved quick filter: ${filter.name}`;
+    const applyWrap = el('span');
+    mountButton(applyWrap, {
+      label: filter.name,
+      variant: activeSavedFilter === filter.id ? 'secondary' : 'ghost',
+      size: 'xs',
+      onClick: () => applySavedFilter(filter),
+    });
+    wrap.append(applyWrap);
+    const remove = el('button', 'oc-saved-remove', '×') as HTMLButtonElement;
+    remove.type = 'button';
+    remove.title = `Remove quick filter ${filter.name}`;
+    remove.setAttribute('aria-label', `Remove quick filter ${filter.name}`);
+    remove.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeSavedFilter(filter.id);
+    });
+    wrap.append(remove);
+    savedPillBox.append(wrap);
+  }
+}
+
+function clearQuickSelection(): void {
+  const hadSaved = activeSavedFilter !== null;
+  activePreset = null;
+  activeSavedFilter = null;
+  syncPresetButtons();
+  if (hadSaved) paintSavedFilters();
+}
+
+function applySavedFilter(filter: SavedQuickFilter): void {
+  activePreset = null;
+  activeSavedFilter = filter.id;
+  syncPresetButtons();
+  paintSavedFilters();
+  peopleFilter = filter.people === 'created' || filter.people === 'any' ? filter.people : 'me';
+  stateFilter = filter.state;
+  peopleSelect.update({ value: peopleFilter });
+  stateSelect.update({ value: stateFilter });
+  if (filter.project) {
+    projectFilter = filter.project.id;
+    projectCatalog = mergeProjectOptions(projectCatalog, [filter.project]);
+  } else {
+    projectFilter = null;
+  }
+  updateProjectSelect();
+  search = filter.query;
+  query = search.trim() === '' ? null : (issueKeyFromInput(search) ?? search.trim());
+  searchField.update({ value: search });
+  suggestBox.classList.add('oc-hidden');
+  updatePreview(search);
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+  }
+  void reload();
+}
+
+function removeSavedFilter(id: string): void {
+  const target = savedFilters.find((entry) => entry.id === id);
+  if (!target) return;
+  savedFilters = removeSavedQuickFilter(savedFilters, id);
+  if (activeSavedFilter === id) activeSavedFilter = null;
+  paintSavedFilters();
+  void persistSavedFilters();
+  void host.toast({ kind: 'success', message: `Removed quick filter “${target.name}”` }).catch(() => {});
+}
+
+async function persistSavedFilters(): Promise<void> {
+  try {
+    await host.storage.set(savedFiltersKey(accountName), savedFilters);
+  } catch {
+    // storage is optional for this view
+  }
+}
 
 const filterRow = el('div', 'oc-filter-row');
 filters.append(filterRow);
@@ -500,8 +622,7 @@ const projectSelect = mountSelect(filterRow, {
   onChange: (id) => {
     projectFilter = id === 'all' ? null : id;
     projectSelect.update({ value: projectFilter ?? 'all' });
-    activePreset = null;
-    syncPresetButtons();
+    clearQuickSelection();
     void reload();
   },
 });
@@ -512,8 +633,7 @@ const stateSelect = mountSelect(filterRow, {
   onChange: (id) => {
     stateFilter = id;
     stateSelect.update({ value: stateFilter });
-    activePreset = null;
-    syncPresetButtons();
+    clearQuickSelection();
     void reload();
   },
 });
@@ -524,11 +644,116 @@ const peopleSelect = mountSelect(filterRow, {
   onChange: (id) => {
     peopleFilter = id === 'created' || id === 'any' ? id : 'me';
     peopleSelect.update({ value: peopleFilter });
-    activePreset = null;
-    syncPresetButtons();
+    clearQuickSelection();
     void reload();
   },
 });
+
+const saveFilterBox = el('div', 'oc-save-filter oc-hidden');
+const saveFieldWrap = el('div');
+const saveErrorLine = el('div', 'oc-save-error oc-hidden');
+let saveConfirmHandle: ReturnType<typeof mountButton>;
+const saveNameField = mountTextField(saveFieldWrap, {
+  label: '',
+  value: saveFilterName,
+  placeholder: 'Name this view',
+  helper: 'Saves the current project, state, people and search.',
+  onChange: (value) => {
+    saveFilterName = value;
+    saveErrorLine.classList.add('oc-hidden');
+    saveConfirmHandle.update({ disabled: value.trim() === '' });
+  },
+});
+const saveActions = el('div', 'oc-save-actions');
+saveConfirmHandle = mountButton(saveActions, {
+  label: 'Save',
+  size: 'xs',
+  disabled: true,
+  onClick: () => saveCurrentView(),
+});
+mountButton(saveActions, {
+  label: 'Cancel',
+  variant: 'ghost',
+  size: 'xs',
+  onClick: () => closeSaveFilter(),
+});
+saveFilterBox.append(saveFieldWrap, saveErrorLine, saveActions);
+filters.append(saveFilterBox);
+const saveInput = saveFieldWrap.querySelector('input');
+saveInput?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    saveCurrentView();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSaveFilter();
+  }
+});
+
+function showSaveError(message: string): void {
+  saveErrorLine.textContent = message;
+  saveErrorLine.classList.remove('oc-hidden');
+}
+
+function openSaveFilter(): void {
+  if (!connected) return;
+  if (saveFilterOpen) {
+    closeSaveFilter();
+    return;
+  }
+  saveFilterOpen = true;
+  saveFilterName = '';
+  saveNameField.update({ value: '' });
+  saveConfirmHandle.update({ disabled: true });
+  saveErrorLine.classList.add('oc-hidden');
+  saveFilterBox.classList.remove('oc-hidden');
+  saveInput?.focus();
+}
+
+function closeSaveFilter(): void {
+  saveFilterOpen = false;
+  saveFilterName = '';
+  saveErrorLine.classList.add('oc-hidden');
+  saveFilterBox.classList.add('oc-hidden');
+}
+
+function saveCurrentView(): void {
+  const name = saveFilterName.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (name === '') {
+    showSaveError('Give this quick filter a name.');
+    return;
+  }
+  const existingIndex = savedFilters.findIndex((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  if (existingIndex < 0 && savedFilters.length >= MAX_SAVED_FILTERS) {
+    showSaveError(`You can keep up to ${MAX_SAVED_FILTERS} saved quick filters. Remove one first.`);
+    return;
+  }
+  const project = projectFilter === null
+    ? null
+    : (() => {
+      const found = projectCatalog.find((option) => option.id === projectFilter);
+      return found ? { ...found } : { id: projectFilter, label: projectFilter };
+    })();
+  const id = existingIndex >= 0
+    ? savedFilters[existingIndex]!.id
+    : `user-${Date.now().toString(36)}-${savedFilterSeq++}`;
+  const result = upsertSavedQuickFilter(savedFilters, {
+    id,
+    name,
+    people: peopleFilter,
+    state: stateFilter,
+    query: search.trim().slice(0, 300),
+    project,
+  });
+  savedFilters = result.list;
+  activePreset = null;
+  activeSavedFilter = result.saved.id;
+  syncPresetButtons();
+  paintSavedFilters();
+  void persistSavedFilters();
+  closeSaveFilter();
+  void host.toast({ kind: 'success', message: `${result.replaced ? 'Updated' : 'Saved'} quick filter “${name}”` }).catch(() => {});
+}
 
 const absorbProjectsFromItems = (): void => {
   const containers = items.flatMap((item) => (item.container ? [item.container] : []));
@@ -595,8 +820,7 @@ const applyPreviewFilters = (jql: string) => {
     projectCatalog = mergeProjectOptions(projectCatalog, projectOptionsFrom([{ id: key, key, name: key }]));
     updateProjectSelect();
   }
-  activePreset = null;
-  syncPresetButtons();
+  clearQuickSelection();
   void reload();
 };
 
@@ -619,8 +843,7 @@ searchField = mountSearchField(searchWrap, {
     search = value;
     const key = issueKeyFromInput(value);
     query = value.trim() === '' ? null : (key ?? value.trim());
-    activePreset = null;
-    syncPresetButtons();
+    clearQuickSelection();
     scheduleSuggest(value);
     updatePreview(value);
     scheduleRecentPersist(value);
@@ -785,6 +1008,16 @@ const hydrateRecent = async (): Promise<void> => {
   paintRecent();
 };
 
+const hydrateSavedFilters = async (): Promise<void> => {
+  try {
+    savedFilters = parseSavedQuickFilters(await host.storage.get(savedFiltersKey(accountName)));
+  } catch {
+    savedFilters = [];
+  }
+  if (activeSavedFilter && !savedFilters.some((entry) => entry.id === activeSavedFilter)) activeSavedFilter = null;
+  paintSavedFilters();
+};
+
 const scheduleRecentPersist = (value: string): void => {
   if (!shouldStoreRecent(value)) return;
   const trimmed = value.trim();
@@ -803,7 +1036,9 @@ const scheduleRecentPersist = (value: string): void => {
 const applyPreset = async (id: string): Promise<void> => {
   const preset = presetToFilters(id);
   activePreset = id;
+  activeSavedFilter = null;
   syncPresetButtons();
+  paintSavedFilters();
   peopleFilter = preset.people === 'created' || preset.people === 'any' ? preset.people : 'me';
   stateFilter = preset.state;
   search = preset.query;
@@ -1619,6 +1854,7 @@ host.onReady((context: HostReadyContext) => {
     stateSelect.update({ options: stateOptionsOf(answer.stateFilters), value: stateFilter });
   }).catch(() => {});
   void hydrateRecent();
+  void hydrateSavedFilters();
   void reload();
 });
 
@@ -1628,7 +1864,9 @@ host.onConnection((connection) => {
   paintStatus();
   applyButton.update({ disabled: !connected || !!latestPreview.warning || !latestPreview.jql });
   void hydrateRecent();
+  void hydrateSavedFilters();
   if (!connection.connected) {
+    closeSaveFilter();
     items = [];
     cursor = null;
     hasMore = false;

@@ -165,6 +165,81 @@ export const mergeProjectOptions = (
   return [...options.values()].sort((left, right) => left.label.localeCompare(right.label) || (left.hint ?? '').localeCompare(right.hint ?? ''));
 };
 
+export type SavedQuickFilter = {
+  id: string;
+  name: string;
+  people: string;
+  state: string;
+  query: string;
+  project: ProjectOption | null;
+};
+
+export const MAX_SAVED_FILTERS = 12;
+
+export const savedFiltersKey = (accountName: string | null): string => `jira:quick-filters:${accountName?.trim() || 'anon'}`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const parseSavedQuickFilters = (value: unknown): SavedQuickFilter[] => {
+  if (!Array.isArray(value)) return [];
+  const result: SavedQuickFilter[] = [];
+  const names = new Set<string>();
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const name = typeof entry.name === 'string'
+      ? entry.name.trim().replace(/\s+/g, ' ').slice(0, 60)
+      : '';
+    if (name === '' || names.has(name.toLowerCase())) continue;
+    const people = entry.people === 'created' || entry.people === 'any' || entry.people === 'me' ? entry.people : 'me';
+    const state = typeof entry.state === 'string' && entry.state.trim() !== '' ? entry.state.trim().slice(0, 40) : 'open';
+    const query = typeof entry.query === 'string' ? entry.query.slice(0, 300) : '';
+    let project: ProjectOption | null = null;
+    if (isRecord(entry.project)) {
+      const id = typeof entry.project.id === 'string' ? entry.project.id.trim().toUpperCase() : '';
+      if (/^[A-Z][A-Z0-9_]+$/.test(id)) {
+        const hint = typeof entry.project.hint === 'string' && entry.project.hint.trim() !== ''
+          ? entry.project.hint.trim().slice(0, 256)
+          : '';
+        project = { id, label: id, ...(hint !== '' && hint !== id ? { hint } : {}) };
+      }
+    }
+    let id = typeof entry.id === 'string' ? entry.id.trim().slice(0, 120) : '';
+    if (id === '' || ids.has(id)) {
+      let suffix = result.length + 1;
+      while (ids.has(`saved-${suffix}`)) suffix += 1;
+      id = `saved-${suffix}`;
+    }
+    names.add(name.toLowerCase());
+    ids.add(id);
+    result.push({ id, name, people, state, query, project });
+    if (result.length >= MAX_SAVED_FILTERS) break;
+  }
+  return result;
+};
+
+export const upsertSavedQuickFilter = (
+  list: readonly SavedQuickFilter[],
+  filter: SavedQuickFilter,
+): { list: SavedQuickFilter[]; saved: SavedQuickFilter; replaced: boolean } => {
+  const index = list.findIndex((entry) => entry.name.toLowerCase() === filter.name.toLowerCase());
+  if (index >= 0) {
+    const existing = list[index]!;
+    const saved = { ...filter, id: existing.id, name: filter.name.trim() };
+    const next = [...list];
+    next[index] = saved;
+    return { list: next, saved, replaced: true };
+  }
+  const saved = { ...filter, name: filter.name.trim() };
+  return { list: [...list, saved].slice(0, MAX_SAVED_FILTERS), saved, replaced: false };
+};
+
+export const removeSavedQuickFilter = (
+  list: readonly SavedQuickFilter[],
+  id: string,
+): SavedQuickFilter[] => list.filter((entry) => entry.id !== id);
+
 export const PEOPLE_OPTIONS = [
   { id: 'me', label: 'Assigned to me' },
   { id: 'created', label: 'Created by me' },

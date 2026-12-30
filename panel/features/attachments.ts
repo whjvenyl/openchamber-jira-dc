@@ -3,11 +3,11 @@
 // edit, comment state, transition) does not re-download thumbnails.
 
 import type { GuestTrackerItem } from '@openchamber/sdk';
-import { mountButton } from '@openchamber/sdk/ui';
 
 import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
 import { disclosureButton, el } from '../ui/dom.ts';
+import { ATTACHMENT_ICON, mountIconButton } from '../ui/button.ts';
 import { formatBytes, isImageMime, VISIBLE_ATTACHMENTS } from '../model/index.ts';
 import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
 
@@ -186,12 +186,12 @@ export const createAttachmentController = (
     fileInput.multiple = true;
     fileInput.className = 'oc-hidden';
     fileInput.setAttribute('data-attachment-input', 'true');
-    const addButton = mountButton(uploadWrap, {
+    const addButton = mountIconButton(uploadWrap, {
       label: 'Add attachment',
       variant: 'outline',
       size: 'xs',
       onClick: () => fileInput.click(),
-    });
+    }, ATTACHMENT_ICON);
     const status = el('span', 'oc-attachment-meta');
     const errorLine = el('p', 'oc-inline-error oc-hidden');
     fileInput.addEventListener('change', () => {

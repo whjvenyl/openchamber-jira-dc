@@ -56,7 +56,7 @@ const waitFor = async (check: () => boolean, label: string): Promise<void> => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 
-const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> } } = {}) => {
+const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> }; withChatAttach?: boolean } = {}) => {
   const target = options.item ?? item;
   const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
   const comments: string[] = [];
@@ -64,6 +64,8 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
   const deletes: string[] = [];
   const posted: string[] = [];
   const toasts: string[] = [];
+  const attachedComments: string[] = [];
+  const attachedAll: string[] = [];
   const api = {
     me: async () => ({ user: options.me ?? { username: 'arivera', name: 'Rivera Alex' } }),
     updateComment: async (_item: GuestTrackerItem, commentId: string, body: string) => {
@@ -107,9 +109,20 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
     resolvePerson: (username) => ({ username, name: username, avatarUrl: null }),
     onRepaint: paint,
     onPosted: async (target) => { posted.push(target.identifier); },
+    ...(options.withChatAttach ? {
+      attachCommentToChat: (comment) => { attachedComments.push(comment.id ?? ''); },
+      attachAllCommentsToChat: (target) => { attachedAll.push(target.identifier); },
+    } : {}),
   });
   paint();
-  return { container, uploads, comments, updates, deletes, posted, toasts, repaint: paint };
+  return { container, uploads, comments, updates, deletes, posted, toasts, attachedComments, attachedAll, repaint: paint };
+};
+
+const actionButton = (root: ParentNode, label: string): HTMLButtonElement => {
+  const button = Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+    .find((entry) => entry.textContent?.trim() === label);
+  if (!button) throw new Error(`Button "${label}" not found.`);
+  return button;
 };
 
 const addFile = (container: HTMLElement, file: File): void => {
@@ -130,13 +143,14 @@ describe('comment form attachments', () => {
     expect(container.querySelector('.oc-comment-file-name')?.textContent).toBe('notes.txt');
     expect(container.textContent).toContain('Ready');
 
-    const attachButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
-      .find((button) => button.textContent?.includes('Attach files'))!;
+    const attachButton = actionButton(container.querySelector('.oc-comment-actions')!, 'Attach files');
     expect(attachButton.className).toContain('oc-sdk-btn');
-    expect(attachButton.getAttribute('data-variant')).toBe('outline');
-    const postButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
-      .find((button) => button.textContent?.includes('Post comment'))!;
+    expect(attachButton.className).toContain('oc-comment-attach-btn');
+    expect(attachButton.getAttribute('data-variant')).toBe('ghost');
+    expect(attachButton.querySelector('.oc-btn-icon')).toBeTruthy();
+    const postButton = actionButton(container.querySelector('.oc-comment-actions')!, 'Comment');
     expect(postButton.getAttribute('data-variant')).toBe('default');
+    expect(postButton.querySelector('.oc-btn-icon')).toBeTruthy();
     expect(postButton.disabled).toBe(false);
     postButton.click();
     await waitFor(() => comments.length === 1, 'comment post');
@@ -153,8 +167,7 @@ describe('comment form attachments', () => {
     const file = new window.File(['hello'], 'notes.txt', { type: 'text/plain' }) as unknown as File;
     addFile(container, file);
     await flush();
-    const postButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
-      .find((button) => button.textContent?.includes('Post comment'))!;
+    const postButton = actionButton(container.querySelector('.oc-comment-actions')!, 'Comment');
     expect(postButton.disabled).toBe(false);
     postButton.click();
     await waitFor(() => comments.length === 1, 'attachment-only comment');
@@ -170,8 +183,7 @@ describe('comment form attachments', () => {
     const file = new window.File(['hello'], 'notes.txt', { type: 'text/plain' }) as unknown as File;
     addFile(container, file);
     await flush();
-    const postButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-actions button'))
-      .find((button) => button.textContent?.includes('Post comment'))!;
+    const postButton = actionButton(container.querySelector('.oc-comment-actions')!, 'Comment');
     postButton.click();
     await waitFor(() => (container.querySelector('.oc-edit-error')?.textContent ?? '').includes('401'), 'upload error');
     expect(uploads).toHaveLength(1);
@@ -192,11 +204,13 @@ describe('comment form attachments', () => {
     await waitFor(() => container.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
     const articles = Array.from(container.querySelectorAll<HTMLElement>('.oc-comment'));
     expect(articles).toHaveLength(2);
-    expect(articles[0]!.querySelector('.oc-comment-item-actions')?.textContent).toContain('Edit');
-    expect(articles[0]!.querySelector('.oc-comment-item-actions')?.textContent).toContain('Delete');
     expect(articles[1]!.querySelector('.oc-comment-item-actions')).toBeNull();
-
-    const edit = Array.from(articles[0]!.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+    expect(articles[0]!.querySelector('.oc-comment-avatar .oc-avatar-md')).toBeTruthy();
+    expect(articles[0]!.querySelector('.oc-comment-content')).toBeTruthy();
+    articles[0]!.querySelector<HTMLButtonElement>('.oc-comment-icon-btn')!.click();
+    repaint();
+    expect(container.querySelectorAll('.oc-comment-menu-item')).toHaveLength(2);
+    const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-menu-item'))
       .find((button) => button.textContent === 'Edit')!;
     edit.click();
     repaint();
@@ -222,7 +236,9 @@ describe('comment form attachments', () => {
     };
     const { container, deletes, posted, toasts, repaint } = setup({ item: ownItem });
     await waitFor(() => container.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
-    const del = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+    container.querySelector<HTMLButtonElement>('.oc-comment-icon-btn')!.click();
+    repaint();
+    const del = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-menu-item'))
       .find((button) => button.textContent === 'Delete')!;
     del.click();
     repaint();
@@ -234,7 +250,9 @@ describe('comment form attachments', () => {
     expect(container.querySelector('.oc-comment-confirm')).toBeNull();
     expect(deletes).toEqual([]);
 
-    const delAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+    container.querySelector<HTMLButtonElement>('.oc-comment-icon-btn')!.click();
+    repaint();
+    const delAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-menu-item'))
       .find((button) => button.textContent === 'Delete')!;
     delAgain.click();
     repaint();
@@ -272,5 +290,31 @@ describe('comment form attachments', () => {
     showLess.click();
     repaint();
     expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(true);
+  });
+
+  test('matches the native comment timeline and attach-to-chat actions', async () => {
+    const attachItem: GuestTrackerItem = {
+      ...item,
+      comments: [
+        { id: 'c1', body: 'First comment', createdAt: null, author: { name: 'Rivera Alex', avatarUrl: null } },
+        { id: 'c2', body: 'Second comment', createdAt: null, author: { name: 'Chen Maya', avatarUrl: null } },
+      ],
+    };
+    const { container, attachedComments, attachedAll } = setup({ item: attachItem, withChatAttach: true });
+    await waitFor(() => container.querySelectorAll('.oc-comment-attach-to-chat').length === 2, 'attach to chat buttons');
+    const bulk = container.querySelector<HTMLButtonElement>('.oc-comment-bulk-action')!;
+    expect(bulk.textContent).toContain('Attach all to chat');
+    expect(bulk.querySelector('.oc-comment-action-icon')).toBeTruthy();
+    const comments = Array.from(container.querySelectorAll<HTMLElement>('.oc-comment'));
+    expect(comments[0]!.querySelector('.oc-comment-avatar .oc-avatar-md')).toBeTruthy();
+    expect(comments[0]!.querySelector('.oc-comment-content .oc-comment-head')).toBeTruthy();
+    const attachButton = comments[0]!.querySelector<HTMLButtonElement>('.oc-comment-attach-to-chat')!;
+    expect(attachButton.textContent).toBe('Attach to chat');
+    expect(attachButton.classList.contains('oc-comment-hover-action')).toBe(true);
+    expect(attachButton.querySelector('.oc-comment-action-icon')).toBeTruthy();
+    attachButton.click();
+    expect(attachedComments).toEqual(['c1']);
+    bulk.click();
+    expect(attachedAll).toEqual(['ORBIT-210']);
   });
 });

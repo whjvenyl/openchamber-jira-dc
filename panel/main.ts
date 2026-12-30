@@ -321,6 +321,33 @@ const editing = createEditingController({
   invalidatePreview: (identifier) => previewCache.invalidate(identifier),
 });
 
+const appendCommentsToComposer = async (
+  item: GuestTrackerItem,
+  entries: NonNullable<GuestTrackerItem['comments']>,
+): Promise<void> => {
+  const labeled = entries
+    .map((comment) => {
+      const author = comment.author?.name ?? 'Unknown';
+      const body = (comment.body ?? '').trim();
+      if (body === '') return '';
+      return `**${author}** on ${item.identifier}:\n${body}`;
+    })
+    .filter((entry) => entry !== '');
+  if (labeled.length === 0) return;
+  const text = labeled.length === 1
+    ? labeled[0]!
+    : `**Comments on ${item.identifier}:**\n\n${labeled.join('\n\n')}`;
+  try {
+    await host.compose({ text, mode: 'append' });
+    await host.toast({
+      kind: 'success',
+      message: labeled.length === 1 ? 'Added comment to the composer' : `Added ${labeled.length} comments to the composer`,
+    });
+  } catch {
+    await host.toast({ kind: 'error', message: 'Could not insert comment' }).catch(() => {});
+  }
+};
+
 const comments = createCommentsController({
   api,
   toast: (options) => host.toast(options),
@@ -340,6 +367,8 @@ const comments = createCommentsController({
     attachments.invalidate(item.identifier);
     await selectItem(item.identifier);
   },
+  attachCommentToChat: (comment, item) => appendCommentsToComposer(item, [comment]),
+  attachAllCommentsToChat: (item) => appendCommentsToComposer(item, item.comments ?? []),
 });
 
 const transitions = createTransitionsController({

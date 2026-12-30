@@ -456,15 +456,19 @@ describe('Jira panel integration harness', () => {
       commentArea!.value = 'Looks good from the harness';
       commentArea!.dispatchEvent(childEvent(commentArea!.ownerDocument.defaultView as unknown as Window, 'input'));
       await flush();
-      const postComment = findButton('Post comment');
+      const postComment = findButton('Comment');
       await waitFor(() => !(postComment as HTMLButtonElement).disabled, 'enabled comment button');
       postComment.click();
       await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment'), 'comment request');
       await waitFor(() => rootNode.textContent?.includes('Looks good from the harness') ?? false, 'posted comment');
       expect(toasts.some((text) => text.includes('Commented on ORBIT-210'))).toBe(true);
 
-      await waitFor(() => rootNode.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
-      const editComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-action'))
+      await waitFor(() => rootNode.querySelectorAll('.oc-comment-icon-btn').length === 1, 'own comment actions');
+      const commentMenu = rootNode.querySelector<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-icon-btn');
+      expect(commentMenu).toBeTruthy();
+      commentMenu!.click();
+      await waitFor(() => rootNode.querySelector('.oc-comment-menu') !== null, 'comment actions menu');
+      const editComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-menu-item'))
         .find((button) => button.textContent === 'Edit');
       expect(editComment).toBeTruthy();
       editComment!.click();
@@ -479,7 +483,9 @@ describe('Jira panel integration harness', () => {
       await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment-update'), 'comment update request');
       await waitFor(() => rootNode.textContent?.includes('Edited from the harness') ?? false, 'updated comment');
 
-      const deleteComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-action'))
+      rootNode.querySelector<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-icon-btn')!.click();
+      await waitFor(() => rootNode.querySelector('.oc-comment-menu') !== null, 'comment actions menu reopened');
+      const deleteComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-menu-item'))
         .find((button) => button.textContent === 'Delete');
       expect(deleteComment).toBeTruthy();
       deleteComment!.click();

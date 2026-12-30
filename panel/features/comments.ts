@@ -6,7 +6,8 @@ import { mountButton, mountTextField } from '@openchamber/sdk/ui';
 
 import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, isLongText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
 import type { PanelClient } from '../client/api.ts';
-import { avatarNode, disclosureButton, el, personNode } from '../ui/dom.ts';
+import { avatarNode, disclosureButton, el } from '../ui/dom.ts';
+import { filledIcon, mountIconButton, ATTACHMENT_ICON, CHAT_ICON, DELETE_ICON, EDIT_ICON, MORE_ICON } from '../ui/button.ts';
 import { decorateMentionLinks, type MentionPerson } from '../ui/mention-chip.ts';
 import { openMentionPopup, type MentionOption, type MentionPopupHandle } from '../ui/mention-popup.ts';
 import { renderMarkdown } from '../ui/markdown.ts';
@@ -25,6 +26,8 @@ export type CommentsControllerOptions = {
   resolvePerson: (username: string) => MentionPerson;
   onRepaint: () => void;
   onPosted: (item: GuestTrackerItem) => Promise<void>;
+  attachCommentToChat?: (comment: NonNullable<GuestTrackerItem['comments']>[number], item: GuestTrackerItem) => Promise<void> | void;
+  attachAllCommentsToChat?: (item: GuestTrackerItem) => Promise<void> | void;
 };
 
 type MentionState = { start: number; query: string; options: MentionOption[]; active: number };
@@ -65,11 +68,25 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   let editingCommentId: string | null = null;
   let editingCommentDraft = '';
   let confirmDeleteId: string | null = null;
+  let openMenuId: string | null = null;
+  let menuCloseHandler: ((event: Event) => void) | null = null;
+  let menuCloseTimer: ReturnType<typeof setTimeout> | null = null;
   let commentSaving = false;
   let currentUser: { username: string; name: string } | null = null;
   let currentUserKey: string | null = null;
   const meRequests = new Map<string, Promise<{ username: string; name: string } | null>>();
   const fallbackExpandedComments = new Set<string>();
+
+  const clearMenuClose = (): void => {
+    if (menuCloseTimer) {
+      clearTimeout(menuCloseTimer);
+      menuCloseTimer = null;
+    }
+    if (menuCloseHandler) {
+      document.removeEventListener('click', menuCloseHandler);
+      menuCloseHandler = null;
+    }
+  };
 
   const closeMentionMenu = (): void => {
     if (mentionTimer) {
@@ -92,6 +109,8 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     editingCommentId = null;
     editingCommentDraft = '';
     confirmDeleteId = null;
+    openMenuId = null;
+    clearMenuClose();
     commentSaving = false;
     closeMentionMenu();
   };
@@ -301,9 +320,26 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     const expandedComments = disclosure?.expandedComments ?? fallbackExpandedComments;
     const comments = item.comments ?? [];
     const section = el('section', 'oc-detail-section');
+    clearMenuClose();
+    const sectionHead = el('div', 'oc-section-head');
     const title = el('h3', 'oc-detail-section-title', 'Comments');
     if (comments.length > 0) title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
-    section.append(title);
+    sectionHead.append(title);
+    if (comments.length > 0 && options.attachAllCommentsToChat) {
+      const attachAll = el('button', 'oc-comment-bulk-action') as HTMLButtonElement;
+      attachAll.type = 'button';
+      attachAll.title = 'Add all comments to your message';
+      attachAll.setAttribute('aria-label', 'Attach all comments to chat');
+      attachAll.append(
+        filledIcon(ATTACHMENT_ICON, 'oc-comment-action-icon'),
+        el('span', undefined, 'Attach all to chat'),
+      );
+      attachAll.addEventListener('click', () => {
+        void Promise.resolve(options.attachAllCommentsToChat?.(item)).catch(() => {});
+      });
+      sectionHead.append(attachAll);
+    }
+    section.append(sectionHead);
     const serverKey = serverKeyOf(item);
     const cachedMe = currentUserKey === serverKey ? currentUser : null;
     const me = cachedMe ?? options.getCurrentUser();
@@ -315,6 +351,9 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     if (confirmDeleteId !== null && !comments.some((comment) => comment.id === confirmDeleteId)) {
       confirmDeleteId = null;
     }
+    if (openMenuId !== null && !comments.some((comment) => comment.id === openMenuId)) {
+      openMenuId = null;
+    }
     if (comments.length === 0) {
       section.append(el('p', 'oc-muted', 'No comments yet.'));
     } else {
@@ -324,45 +363,107 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
         const own = isOwnComment(comment, me);
         const editing = own && editingCommentId === comment.id;
         const confirming = own && confirmDeleteId === comment.id;
+        const authorName = comment.author?.name ?? 'Unknown';
+        const avatarSlot = el('span', 'oc-comment-avatar');
+        avatarSlot.append(avatarNode(authorName, comment.author?.avatarUrl ?? null, 'oc-avatar-md'));
+        article.append(avatarSlot);
+        const content = el('div', 'oc-comment-content');
         const head = el('div', 'oc-comment-head');
-        head.append(personNode(comment.author?.name ?? 'Unknown', comment.author?.avatarUrl ?? null));
+        head.append(el('span', 'oc-comment-author', authorName));
         const time = ageOf(comment.createdAt ?? undefined);
         if (time !== '') head.append(el('span', 'oc-comment-time', time));
-        if (own && !editing) {
-          const actions = el('span', 'oc-comment-item-actions');
-          const editButton = el('button', 'oc-comment-action', 'Edit') as HTMLButtonElement;
-          editButton.type = 'button';
-          editButton.disabled = posting || commentSaving;
-          editButton.addEventListener('click', () => {
-            editingCommentId = comment.id;
-            editingCommentDraft = comment.body ?? '';
-            confirmDeleteId = null;
-            error = null;
-            options.onRepaint();
-            setTimeout(() => {
-              document.querySelector<HTMLTextAreaElement>('.oc-comment-edit textarea')?.focus();
-            }, 0);
+        const actions = el('span', 'oc-comment-item-actions');
+        if (options.attachCommentToChat) {
+          const attachButton = el('button', 'oc-comment-attach-to-chat oc-comment-hover-action') as HTMLButtonElement;
+          attachButton.type = 'button';
+          attachButton.title = 'Add this comment to your message';
+          attachButton.disabled = posting || commentSaving;
+          attachButton.append(
+            filledIcon(ATTACHMENT_ICON, 'oc-comment-action-icon'),
+            el('span', undefined, 'Attach to chat'),
+          );
+          attachButton.addEventListener('click', () => {
+            void Promise.resolve(options.attachCommentToChat?.(comment, item)).catch(() => {});
           });
-          const deleteButton = el('button', 'oc-comment-action oc-danger', 'Delete') as HTMLButtonElement;
-          deleteButton.type = 'button';
-          deleteButton.disabled = posting || commentSaving;
-          deleteButton.addEventListener('click', () => {
-            confirmDeleteId = comment.id;
-            editingCommentId = null;
-            editingCommentDraft = '';
-            error = null;
-            options.onRepaint();
-          });
-          actions.append(editButton, deleteButton);
-          head.append(actions);
+          actions.append(attachButton);
         }
-        article.append(head);
+        if (own && !editing) {
+          const menuOpen = openMenuId === comment.id;
+          const menuWrap = el('span', 'oc-comment-menu-wrap');
+          const menuButton = el('button', 'oc-comment-icon-btn oc-comment-hover-action') as HTMLButtonElement;
+          menuButton.type = 'button';
+          menuButton.disabled = posting || commentSaving;
+          menuButton.setAttribute('aria-label', 'Comment actions');
+          menuButton.setAttribute('aria-haspopup', 'menu');
+          menuButton.setAttribute('aria-expanded', menuOpen ? 'true' : 'false');
+          menuButton.append(filledIcon(MORE_ICON, 'oc-comment-action-icon'));
+          menuWrap.append(menuButton);
+          if (menuOpen) {
+            menuWrap.classList.add('oc-open');
+            const menu = el('div', 'oc-comment-menu');
+            menu.setAttribute('role', 'menu');
+            menu.setAttribute('aria-label', 'Comment actions');
+            const editButton = el('button', 'oc-comment-menu-item') as HTMLButtonElement;
+            editButton.type = 'button';
+            editButton.setAttribute('role', 'menuitem');
+            editButton.disabled = posting || commentSaving;
+            editButton.append(filledIcon(EDIT_ICON, 'oc-comment-action-icon'), el('span', undefined, 'Edit'));
+            editButton.addEventListener('click', (event) => {
+              event.stopPropagation();
+              openMenuId = null;
+              editingCommentId = comment.id;
+              editingCommentDraft = comment.body ?? '';
+              confirmDeleteId = null;
+              error = null;
+              options.onRepaint();
+              setTimeout(() => {
+                document.querySelector<HTMLTextAreaElement>('.oc-comment-edit textarea')?.focus();
+              }, 0);
+            });
+            const deleteButton = el('button', 'oc-comment-menu-item oc-danger') as HTMLButtonElement;
+            deleteButton.type = 'button';
+            deleteButton.setAttribute('role', 'menuitem');
+            deleteButton.disabled = posting || commentSaving;
+            deleteButton.append(filledIcon(DELETE_ICON, 'oc-comment-action-icon'), el('span', undefined, 'Delete'));
+            deleteButton.addEventListener('click', (event) => {
+              event.stopPropagation();
+              openMenuId = null;
+              confirmDeleteId = comment.id;
+              editingCommentId = null;
+              editingCommentDraft = '';
+              error = null;
+              options.onRepaint();
+            });
+            menu.append(editButton, deleteButton);
+            menuWrap.append(menu);
+            const wrapper = menuWrap;
+            menuCloseHandler = (event) => {
+              if (wrapper.contains(event.target as Node)) return;
+              clearMenuClose();
+              openMenuId = null;
+              options.onRepaint();
+            };
+            menuCloseTimer = setTimeout(() => {
+              menuCloseTimer = null;
+              if (menuCloseHandler) document.addEventListener('click', menuCloseHandler);
+            }, 0);
+          }
+          menuButton.addEventListener('click', (event) => {
+            event.stopPropagation();
+            clearMenuClose();
+            openMenuId = openMenuId === comment.id ? null : comment.id;
+            options.onRepaint();
+          });
+          actions.append(menuWrap);
+        }
+        if (actions.childElementCount > 0) head.append(actions);
+        content.append(head);
         if (editing) {
           const editWrap = el('div', 'oc-comment-edit');
           const area = document.createElement('textarea');
           area.rows = 3;
           area.value = editingCommentDraft;
-          area.placeholder = 'Edit comment in Markdown';
+          area.placeholder = 'Edit';
           area.disabled = commentSaving;
           area.addEventListener('input', () => { editingCommentDraft = area.value; });
           area.addEventListener('keydown', (event) => {
@@ -378,15 +479,9 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
           });
           const editActions = el('div', 'oc-comment-actions');
           mountButton(editActions, {
-            label: 'Save',
-            size: 'xs',
-            loading: commentSaving,
-            onClick: () => void saveCommentEdit(item, comment.id),
-          });
-          mountButton(editActions, {
             label: 'Cancel',
             variant: 'ghost',
-            size: 'xs',
+            size: 'sm',
             disabled: commentSaving,
             onClick: () => {
               editingCommentId = null;
@@ -394,8 +489,14 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
               options.onRepaint();
             },
           });
-          editWrap.append(area, el('span', 'oc-muted', 'Markdown is converted to Jira wiki markup on save.'), editActions);
-          article.append(editWrap);
+          mountButton(editActions, {
+            label: 'Save',
+            size: 'sm',
+            loading: commentSaving,
+            onClick: () => void saveCommentEdit(item, comment.id),
+          });
+          editWrap.append(area, editActions);
+          content.append(editWrap);
         } else {
           const bodyText = comment.body ?? '';
           const longComment = isLongText(bodyText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES);
@@ -413,9 +514,9 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
               options.onRepaint();
             }, 'oc-comment-toggle');
             wrap.append(toggle);
-            article.append(wrap);
+            content.append(wrap);
           } else {
-            article.append(body);
+            content.append(body);
           }
         }
         if (confirming) {
@@ -423,25 +524,26 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
           confirm.append(el('span', undefined, 'Delete this comment?'));
           const actions = el('div', 'oc-comment-actions');
           mountButton(actions, {
-            label: 'Delete',
-            variant: 'ghost',
-            size: 'xs',
-            loading: commentSaving,
-            onClick: () => void deleteOwnComment(item, comment.id),
-          });
-          mountButton(actions, {
             label: 'Keep',
             variant: 'ghost',
-            size: 'xs',
+            size: 'sm',
             disabled: commentSaving,
             onClick: () => {
               confirmDeleteId = null;
               options.onRepaint();
             },
           });
+          mountButton(actions, {
+            label: 'Delete',
+            variant: 'destructive-confirm',
+            size: 'sm',
+            loading: commentSaving,
+            onClick: () => void deleteOwnComment(item, comment.id),
+          });
           confirm.append(actions);
-          article.append(confirm);
+          content.append(confirm);
         }
+        article.append(content);
         commentList.append(article);
       }
       section.append(commentList);
@@ -454,7 +556,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     if (error) form.append(el('p', 'oc-edit-error', error));
     const fieldWrap = el('div');
     form.append(fieldWrap);
-    let postHandle: ReturnType<typeof mountButton>;
+    let postHandle: ReturnType<typeof mountIconButton>;
     let fileError = '';
     const paintPendingFiles = (): void => {
       if (!pendingFilesList) return;
@@ -527,12 +629,12 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       paintPendingFiles();
     });
     mountTextField(fieldWrap, {
-      label: 'Leave a comment',
+      label: '',
       value: draft,
       multiline: true,
       rows: 3,
-      placeholder: 'Write a comment in Markdown — @ to mention',
-      helper: 'Markdown is converted to Jira wiki markup when posted.',
+      placeholder: 'Leave a comment',
+      helper: '',
       disabled: posting,
       onChange: (value) => {
         draft = value;
@@ -540,6 +642,13 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       },
     });
     const commentTextarea = fieldWrap.querySelector('textarea');
+    if (commentTextarea) {
+      commentTextarea.setAttribute('aria-label', 'Comment');
+      commentTextarea.title = 'Markdown is converted to Jira wiki markup when posted. @ mentions are supported.';
+      commentTextarea.spellcheck = false;
+      commentTextarea.setAttribute('autocapitalize', 'off');
+      commentTextarea.setAttribute('autocomplete', 'off');
+    }
     const mentionPreview = el('div', 'oc-mention-preview oc-hidden');
     form.append(mentionPreview);
     const paintCommentMentions = (): void => {
@@ -575,6 +684,11 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
         showMentionMenu(area, match.start, match.query);
       });
       area.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          void post(item);
+          return;
+        }
         if (!mentionState) return;
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
@@ -595,21 +709,25 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       });
     }
     const actions = el('div', 'oc-comment-actions');
-    let attachButton: ReturnType<typeof mountButton> | null = null;
-    attachButton = mountButton(actions, {
+    let attachButton: ReturnType<typeof mountIconButton> | null = null;
+    attachButton = mountIconButton(actions, {
       label: 'Attach files',
-      variant: 'outline',
-      size: 'xs',
+      variant: 'ghost',
+      size: 'sm',
       disabled: posting,
       onClick: () => attachInput.click(),
-    });
-    postHandle = mountButton(actions, {
-      label: 'Post comment',
-      size: 'xs',
+    }, ATTACHMENT_ICON);
+    attachButton.button.classList.add('oc-comment-attach-btn');
+    attachButton.button.title = 'Attach files';
+    attachButton.button.setAttribute('aria-label', 'Attach files');
+    postHandle = mountIconButton(actions, {
+      label: 'Comment',
+      size: 'sm',
       loading: posting,
       disabled: posting || (draft.trim() === '' && pendingFiles.length === 0),
       onClick: () => void post(item),
-    });
+    }, CHAT_ICON);
+    postHandle.button.title = 'Comment (Ctrl/Cmd+Enter)';
     form.append(attachInput, pendingFilesList, actions);
     paintPendingFiles();
     section.append(form);

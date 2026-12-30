@@ -211,17 +211,43 @@
     .child { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
     .child .key { font-family: var(--mono); }
     .child .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .comments { display: flex; flex-direction: column; gap: 10px; }
-    .comment { display: flex; flex-direction: column; gap: 4px; }
-    .comment-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
-    .comment-author { color: var(--fg); font-weight: 600; }
-    .comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; }
-    .comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+    .comment-section-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .comment-bulk-action { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+    .comment-bulk-action:hover, .comment-bulk-action:focus-visible { color: var(--fg); outline: none; }
+    .comment-action-icon { width: 14px; height: 14px; flex: none; }
+    .comments { display: flex; flex-direction: column; position: relative; }
+    .comment { position: relative; min-width: 0; padding-inline-start: 36px; padding-bottom: 16px; }
+    .comment:last-child { padding-bottom: 0; }
+    .comment:not(:last-child)::before { content: ''; position: absolute; inset-inline-start: 11px; top: 32px; bottom: 4px; width: 1px; background: var(--border); }
+    .comment-avatar { position: absolute; inset-inline-start: 0; top: 0; display: inline-flex; width: 24px; height: 24px; }
+    .comment-avatar .avatar { width: 24px; height: 24px; font-size: 10px; border: 1px solid var(--border); }
+    .comment-content { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; min-height: 24px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+    .comment-author { color: var(--muted); font-weight: 500; }
+    .comment-body { margin-top: 4px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+    .comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; }
+    .comment-hover-action { opacity: 0; transition: opacity 0.15s ease, color 0.15s ease; }
+    .comment:hover .comment-hover-action, .comment:focus-within .comment-hover-action, .comment-menu-wrap.open .comment-hover-action { opacity: 1; }
+    @media (pointer: coarse) { .comment-hover-action { opacity: 1; } }
+    body.shot .comment:first-child .comment-hover-action { opacity: 1; }
+    .comment-attach-to-chat { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; line-height: 1.4; cursor: pointer; }
+    .comment-attach-to-chat:hover, .comment-attach-to-chat:focus-visible { color: var(--fg); outline: none; }
+    .comment-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+    .comment-icon-btn:hover, .comment-icon-btn:focus-visible { color: var(--fg); background: var(--hover); outline: none; }
+    .comment-menu-wrap { position: relative; display: inline-flex; }
+    .comment-menu { position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 40; display: flex; flex-direction: column; width: 160px; padding: 4px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 1px); background: var(--elevated); color: var(--fg); box-shadow: 0 12px 30px rgb(0 0 0 / 0.28); }
+    .comment-menu-item { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 4px; padding: 5px 6px; background: none; color: var(--fg); font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+    .comment-menu-item:hover, .comment-menu-item:focus-visible { background: var(--hover); outline: none; }
+    .comment-menu-item.danger { color: var(--error); }
+    .comment-composer { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 16px; }
+    .comment-composer textarea { width: 100%; min-height: 82px; padding: 10px 10px 10px 12px; border: 0; border-radius: calc(var(--radius) - 3px); background: var(--elevated); color: var(--fg); font: inherit; font-size: 12px; line-height: 1.45; resize: none; outline: none; box-shadow: inset 0 0 0 1px transparent; }
+    .comment-composer textarea:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent); }
+    .comment-composer .comment-actions { justify-content: flex-end; gap: 8px; }
+    .comment-form { display: flex; flex-direction: column; gap: 6px; }
     .comment-form label { color: var(--muted); font-size: 11px; font-weight: 500; }
-    .comment-form textarea { width: 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 12px; resize: vertical; }
-    .comment-form textarea:focus { outline: none; border-color: #555; }
-    .comment-form .hint { color: var(--muted); font-size: 10.5px; }
-    .comment-actions { display: flex; gap: 6px; }
+    .comment-actions { display: flex; align-items: center; gap: 6px; }
+    .comment-attach-btn { width: 28px; padding: 0; gap: 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
     .btn.default { background: var(--primary); color: var(--primary-fg); }
     .btn.secondary { background: rgb(255 255 255 / 8%); color: var(--fg); }
@@ -229,6 +255,7 @@
     .btn.ghost { background: transparent; color: var(--muted); }
     .btn:hover { filter: brightness(1.08); }
     .btn.ghost:hover { color: var(--fg); background: var(--hover); }
+    .btn svg { width: 14px; height: 14px; flex: none; }
     .btn[disabled] { opacity: .5; pointer-events: none; }
     .detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); padding: 8px 12px; background: var(--panel); }
     .detail-footer .btn { flex: 1 1 auto; }
@@ -268,15 +295,12 @@
     .section-toggle svg, .comment-toggle svg { width: 14px; height: 14px; flex: none; pointer-events: none; }
     .comment-body-wrap { display: flex; flex-direction: column; gap: 1px; }
     .comment-body.clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
-    .comment-toggle { margin-inline-start: 15px; }
-    .comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
-    .comment-action { border: 0; border-radius: 4px; padding: 1px 4px; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; cursor: pointer; }
-    .comment-action:hover { color: var(--fg); background: var(--hover); }
-    .comment-action.danger { color: var(--error); }
-    .comment-edit { display: flex; flex-direction: column; gap: 5px; padding-inline-start: 21px; }
-    .comment-edit textarea { width: 100%; min-height: 70px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 12px; resize: vertical; outline: none; }
-    .comment-edit textarea:focus { border-color: #555; }
-    .comment-confirm { display: flex; align-items: center; gap: 8px; margin-inline-start: 21px; padding: 5px 7px; border: 1px solid var(--error); border-radius: 7px; background: var(--muted-surface); color: var(--fg); font-size: 11px; }
+    .comment-toggle { margin-inline-start: -6px; }
+    .comment-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+    .comment-edit textarea { width: 100%; min-height: 82px; padding: 10px 10px 10px 12px; border: 0; border-radius: calc(var(--radius) - 3px); background: var(--elevated); color: var(--fg); font: inherit; font-size: 12px; line-height: 1.45; resize: none; outline: none; box-shadow: inset 0 0 0 1px transparent; }
+    .comment-edit textarea:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent); }
+    .comment-edit .comment-actions { justify-content: flex-end; }
+    .comment-confirm { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 5px 7px; border: 1px solid var(--error); border-radius: calc(var(--radius) - 2px); background: var(--muted-surface); color: var(--fg); font-size: 11px; }
     .comment-confirm .comment-actions { margin-inline-start: auto; }
     .jql-preview { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); background: var(--muted-surface); font-size: 11px; }
     .jql-preview .jql-label { color: var(--muted); font-size: 10px; font-weight: 600; }
@@ -296,6 +320,7 @@
     .link-target { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 2px 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
     .link-target:hover .link-title { color: var(--fg); }
     .link-target .state-glyph { margin-top: 0; }
+    .link-target svg { width: 13px; height: 13px; flex: none; }
     .link-key { flex: none; font-family: var(--mono); color: var(--muted); }
     .link-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
     .comment-file-list { display: flex; flex-direction: column; gap: 4px; }
@@ -303,7 +328,7 @@
     .comment-file .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
     .comment-file .size, .comment-file .status { flex: none; color: var(--muted); font-size: 10px; }
     .comment-file .remove { flex: none; border: 0; padding: 0 3px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
-    .comment-attachments { display: flex; flex-wrap: wrap; gap: 4px 6px; padding-inline-start: 21px; }
+    .comment-attachments { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
     .comment-attachment { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--muted-surface); color: var(--muted); font-size: 10px; }
     .create-overlay { position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 22px 10px 10px; background: rgb(0 0 0 / 38%); }
     .create-dialog { display: flex; flex-direction: column; width: min(430px, 100%); max-height: calc(100% - 24px); overflow: hidden; border: 1px solid #3a3a3a; border-radius: 12px; background: var(--panel); box-shadow: 0 18px 48px rgb(0 0 0 / 60%); }
@@ -396,7 +421,7 @@
             <li><strong>Grouped pickers and favourite filters:</strong> Scope opens with <em>Defined filters</em> (including Jira favourite filters), then <em>Boards</em>, <em>Active sprints</em> and <em>Projects</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Raw JQL and preview:</strong> type ordinary words for text search or an issue key, or start with <code class="inline">jql:</code> to pass raw JQL straight through (for example <code class="inline">jql: project = ORBIT AND statusCategory != Done</code>). The JQL preview updates below the search box.</li>
             <li><strong>Create an issue:</strong> click <em>New</em> to open the create dialog with project and issue type selectors, required-field validation, searchable people/labels pickers and checkbox multi-selects. Creating adds a fictional issue and opens its preview.</li>
-            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment; comments authored by the demo user have Edit and Delete actions with inline editing and confirmation. Long descriptions, custom values and comments clamp with the same chevron Expand/Collapse control as OpenChamber's native issue view, and the metadata header keeps core fields visible behind Show more fields.</li>
+            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with the paperclip Add attachment action, sub-issues, comments and pinned actions. Comments use OpenChamber's native timeline layout with avatars, connector line, hover-revealed Attach to chat and an actions menu for Edit and Delete with inline editing and confirmation; the composer matches the native elevated textarea with an icon-only Attach files button and Comment button. Long descriptions, custom values and comments clamp with the same chevron Expand/Collapse control as OpenChamber's native issue view, and the metadata header keeps core fields visible behind Show more fields.</li>
             <li><strong>Inline editing and comments:</strong> pencil icons edit title, description, priority, due date, story points and generic custom fields inline, while assignee, labels, components and fix versions open searchable pickers; typing <code class="inline">@</code> in the comment box inserts Jira <code class="inline">[~username]</code> mention chips.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
@@ -581,6 +606,7 @@
       editingCommentId: null,
       editingCommentDraft: '',
       confirmDeleteId: null,
+      openCommentMenuId: null,
       disclosureIssueId: null,
       showAllFields: false,
       expandedValues: {},
@@ -1052,7 +1078,7 @@
         main.append(sub);
         row.append(main);
         row.addEventListener('click', () => {
-          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = ''; state.commentFiles = []; state.editingCommentId = null; state.confirmDeleteId = null;
+          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = ''; state.commentFiles = []; state.editingCommentId = null; state.confirmDeleteId = null; state.openCommentMenuId = null;
           state.openSelect = null; state.selectQuery = '';
           renderPanel();
         });
@@ -1114,7 +1140,7 @@
       textarea.focus();
       textarea.setSelectionRange(nextCaret, nextCaret);
       closeChoicePopup();
-      const postButton = document.querySelector('.comment-form .btn.default');
+      const postButton = document.querySelector('.comment-composer .btn.default');
       if (postButton) postButton.disabled = next.trim() === '' && state.commentFiles.length === 0;
     }
 
@@ -1280,6 +1306,12 @@
     const OPEN_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>';
     const REFRESH_ICON = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/></svg>';
     const PENCIL_ICON = '<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z"/><path d="M14 5l5 5"/></svg>';
+    const ATTACHMENT_ICON = 'M14.8287 7.75737L9.1718 13.4142C8.78127 13.8047 8.78127 14.4379 9.1718 14.8284C9.56232 15.219 10.1955 15.219 10.586 14.8284L16.2429 9.17158C17.4144 8.00001 17.4144 6.10052 16.2429 4.92894C15.0713 3.75737 13.1718 3.75737 12.0002 4.92894L6.34337 10.5858C4.39075 12.5384 4.39075 15.7042 6.34337 17.6569C8.29599 19.6095 11.4618 19.6095 13.4144 17.6569L19.0713 12L20.4855 13.4142L14.8287 19.0711C12.095 21.8047 7.66283 21.8047 4.92916 19.0711C2.19549 16.3374 2.19549 11.9053 4.92916 9.17158L10.586 3.51473C12.5386 1.56211 15.7045 1.56211 17.6571 3.51473C19.6097 5.46735 19.6097 8.63317 17.6571 10.5858L12.0002 16.2427C10.8287 17.4142 8.92916 17.4142 7.75759 16.2427C6.58601 15.0711 6.58601 13.1716 7.75759 12L13.4144 6.34316L14.8287 7.75737Z';
+    const CHAT_ICON = 'M10 3H14C18.4183 3 22 6.58172 22 11C22 15.4183 18.4183 19 14 19V22.5C9 20.5 2 17.5 2 11C2 6.58172 5.58172 3 10 3ZM12 17H14C17.3137 17 20 14.3137 20 11C20 7.68629 17.3137 5 14 5H10C6.68629 5 4 7.68629 4 11C4 14.61 6.46208 16.9656 12 19.4798V17Z';
+    const MORE_ICON = 'M4.5 10.5C3.675 10.5 3 11.175 3 12C3 12.825 3.675 13.5 4.5 13.5C5.325 13.5 6 12.825 6 12C6 11.175 5.325 10.5 4.5 10.5ZM19.5 10.5C18.675 10.5 18 11.175 18 12C18 12.825 18.675 13.5 19.5 13.5C20.325 13.5 21 12.825 21 12C21 11.175 20.325 10.5 19.5 10.5ZM12 10.5C11.175 10.5 10.5 11.175 10.5 12C10.5 12.825 11.175 13.5 12 13.5C12.825 13.5 13.5 12.825 13.5 12C13.5 11.175 12.825 10.5 12 10.5Z';
+    const EDIT_ICON = 'M6.41421 15.89L16.5563 5.74785L15.1421 4.33363L5 14.4758V15.89H6.41421ZM7.24264 17.89H3V13.6473L14.435 2.21231C14.8256 1.82179 15.4587 1.82179 15.8492 2.21231L18.6777 5.04074C19.0682 5.43126 19.0682 6.06443 18.6777 6.45495L7.24264 17.89ZM3 19.89H21V21.89H3V19.89Z';
+    const DELETE_ICON = 'M17 6H22V8H20V21C20 21.5523 19.5523 22 19 22H5C4.44772 22 4 21.5523 4 21V8H2V6H7V3C7 2.44772 7.44772 2 8 2H16C16.5523 2 17 2.44772 17 3V6ZM18 8H6V20H18V8ZM9 11H11V17H9V11ZM13 11H15V17H13V11ZM9 4V6H15V4H9Z';
+    const filledSvg = (path, className = '') => `<svg${className ? ` class="${className}"` : ''} viewBox="0 0 24 24" aria-hidden="true"><path d="${path}" fill="currentColor"/></svg>`;
 
     function markdownToHtml(text) {
       const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1710,7 +1742,8 @@
         }
         section.append(list);
         const upload = el('div', 'attachment-upload');
-        const uploadButton = el('button', 'btn outline', 'Add attachment');
+        const uploadButton = el('button', 'btn outline');
+        uploadButton.innerHTML = `${filledSvg(ATTACHMENT_ICON)}<span>Add attachment</span>`;
         const fileInput = el('input');
         fileInput.type = 'file';
         fileInput.multiple = true;
@@ -1797,13 +1830,29 @@
       }
 
       const comments = el('section', 'section');
+      const commentHead = el('div', 'comment-section-head');
       const title = el('h3', 'section-title', 'Comments');
       if (detail.comments.length > 0) title.append(el('span', 'section-count', String(detail.comments.length)));
-      comments.append(title);
-      if (detail.comments.length === 0) comments.append(el('p', '', 'No comments yet.'));
+      commentHead.append(title);
       if (!issue.comments) issue.comments = detail.comments;
       const commentItems = issue.comments;
       commentItems.forEach((comment, index) => { if (!comment.id) comment.id = `comment-${index}`; });
+      if (detail.comments.length > 0) {
+        const attachAll = el('button', 'comment-bulk-action');
+        attachAll.type = 'button';
+        attachAll.title = 'Add all comments to your message';
+        attachAll.setAttribute('aria-label', 'Attach all comments to chat');
+        attachAll.innerHTML = `${filledSvg(ATTACHMENT_ICON, 'comment-action-icon')}<span>Attach all to chat</span>`;
+        attachAll.addEventListener('click', () => {
+          const labeled = commentItems.map((comment) => `**${comment.author}** on ${issue.id}:\n${comment.body}`).join('\n\n');
+          state.commentDraft = `**Comments on ${issue.id}:**\n\n${labeled}`;
+          renderPanel();
+          setTimeout(() => document.querySelector('#demo-comment')?.focus(), 0);
+        });
+        commentHead.append(attachAll);
+      }
+      comments.append(commentHead);
+      if (detail.comments.length === 0) comments.append(el('p', '', 'No comments yet.'));
       if (state.editingCommentId && !commentItems.some((comment) => comment.id === state.editingCommentId)) {
         state.editingCommentId = null;
         state.editingCommentDraft = '';
@@ -1811,46 +1860,91 @@
       if (state.confirmDeleteId && !commentItems.some((comment) => comment.id === state.confirmDeleteId)) {
         state.confirmDeleteId = null;
       }
+      if (state.openCommentMenuId && !commentItems.some((comment) => comment.id === state.openCommentMenuId)) {
+        state.openCommentMenuId = null;
+      }
       const list = el('div', 'comments');
-      commentItems.forEach((comment, index) => {
+      commentItems.forEach((comment) => {
         const own = comment.author === currentUser.name || comment.author === currentUser.username;
         const editing = own && state.editingCommentId === comment.id;
         const confirming = own && state.confirmDeleteId === comment.id;
         const article = el('article', 'comment');
+        const avatarSlot = el('span', 'comment-avatar');
+        avatarSlot.append(avatar(comment.author));
+        article.append(avatarSlot);
+        const content = el('div', 'comment-content');
         const head = el('div', 'comment-head');
-        head.append(avatar(comment.author), el('span', 'comment-author', comment.author), el('span', '', comment.time));
+        head.append(el('span', 'comment-author', comment.author), el('span', 'comment-time', comment.time));
+        const actions = el('span', 'comment-item-actions');
+        const attachChat = el('button', 'comment-attach-to-chat comment-hover-action');
+        attachChat.type = 'button';
+        attachChat.title = 'Add this comment to your message';
+        attachChat.innerHTML = `${filledSvg(ATTACHMENT_ICON, 'comment-action-icon')}<span>Attach to chat</span>`;
+        attachChat.addEventListener('click', () => {
+          state.commentDraft = `**${comment.author}** on ${issue.id}:\n${comment.body}`;
+          renderPanel();
+          setTimeout(() => document.querySelector('#demo-comment')?.focus(), 0);
+        });
+        actions.append(attachChat);
         if (own && !editing) {
-          const actions = el('span', 'comment-item-actions');
-          const edit = el('button', 'comment-action', 'Edit');
-          edit.type = 'button';
-          edit.addEventListener('click', () => {
-            state.editingCommentId = comment.id;
-            state.editingCommentDraft = comment.body;
-            state.confirmDeleteId = null;
-            renderPanel();
-            setTimeout(() => {
-              const area = document.querySelector('#demo-comment-edit');
-              if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }
-            }, 0);
-          });
-          const del = el('button', 'comment-action danger', 'Delete');
-          del.type = 'button';
-          del.addEventListener('click', () => {
-            state.confirmDeleteId = comment.id;
-            state.editingCommentId = null;
-            state.editingCommentDraft = '';
+          const menuOpen = state.openCommentMenuId === comment.id;
+          const menuWrap = el('span', `comment-menu-wrap ${menuOpen ? 'open' : ''}`);
+          const menuButton = el('button', 'comment-icon-btn comment-hover-action');
+          menuButton.type = 'button';
+          menuButton.setAttribute('aria-label', 'Comment actions');
+          menuButton.setAttribute('aria-haspopup', 'menu');
+          menuButton.setAttribute('aria-expanded', menuOpen ? 'true' : 'false');
+          menuButton.innerHTML = filledSvg(MORE_ICON, 'comment-action-icon');
+          menuButton.addEventListener('click', (event) => {
+            event.stopPropagation();
+            state.openCommentMenuId = menuOpen ? null : comment.id;
             renderPanel();
           });
-          actions.append(edit, del);
-          head.append(actions);
+          menuWrap.append(menuButton);
+          if (menuOpen) {
+            const menu = el('div', 'comment-menu');
+            menu.setAttribute('role', 'menu');
+            const edit = el('button', 'comment-menu-item');
+            edit.type = 'button';
+            edit.setAttribute('role', 'menuitem');
+            edit.innerHTML = `${filledSvg(EDIT_ICON, 'comment-action-icon')}<span>Edit</span>`;
+            edit.addEventListener('click', (event) => {
+              event.stopPropagation();
+              state.openCommentMenuId = null;
+              state.editingCommentId = comment.id;
+              state.editingCommentDraft = comment.body;
+              state.confirmDeleteId = null;
+              renderPanel();
+              setTimeout(() => {
+                const area = document.querySelector('#demo-comment-edit');
+                if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }
+              }, 0);
+            });
+            const del = el('button', 'comment-menu-item danger');
+            del.type = 'button';
+            del.setAttribute('role', 'menuitem');
+            del.innerHTML = `${filledSvg(DELETE_ICON, 'comment-action-icon')}<span>Delete</span>`;
+            del.addEventListener('click', (event) => {
+              event.stopPropagation();
+              state.openCommentMenuId = null;
+              state.confirmDeleteId = comment.id;
+              state.editingCommentId = null;
+              state.editingCommentDraft = '';
+              renderPanel();
+            });
+            menu.append(edit, del);
+            menuWrap.append(menu);
+          }
+          actions.append(menuWrap);
         }
-        article.append(head);
+        head.append(actions);
+        content.append(head);
         if (editing) {
           const editWrap = el('div', 'comment-edit');
           const area = el('textarea');
           area.id = 'demo-comment-edit';
           area.value = state.editingCommentDraft;
-          area.placeholder = 'Edit comment in Markdown';
+          area.placeholder = 'Edit';
           area.addEventListener('input', () => { state.editingCommentDraft = area.value; });
           area.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') {
@@ -1864,6 +1958,9 @@
             }
           });
           const editActions = el('div', 'comment-actions');
+          const cancel = el('button', 'btn ghost', 'Cancel');
+          cancel.type = 'button';
+          cancel.addEventListener('click', () => { state.editingCommentId = null; state.editingCommentDraft = ''; renderPanel(); });
           const save = el('button', 'btn default', 'Save');
           save.type = 'button';
           save.addEventListener('click', () => {
@@ -1874,12 +1971,9 @@
             state.editingCommentDraft = '';
             renderPanel();
           });
-          const cancel = el('button', 'btn ghost', 'Cancel');
-          cancel.type = 'button';
-          cancel.addEventListener('click', () => { state.editingCommentId = null; state.editingCommentDraft = ''; renderPanel(); });
-          editActions.append(save, cancel);
-          editWrap.append(area, el('span', 'hint', 'Markdown is converted to Jira wiki markup on save.'), editActions);
-          article.append(editWrap);
+          editActions.append(cancel, save);
+          editWrap.append(area, editActions);
+          content.append(editWrap);
         } else {
           const bodyText = String(comment.body || '');
           const longComment = isLongDemo(bodyText, 520, 10);
@@ -1899,22 +1993,25 @@
               'comment-toggle',
             );
             wrap.append(toggle);
-            article.append(wrap);
+            content.append(wrap);
           } else {
-            article.append(body);
+            content.append(body);
           }
           if ((comment.attachments || []).length > 0) {
             const files = el('div', 'comment-attachments');
             for (const attachment of comment.attachments) {
               files.append(el('span', 'comment-attachment', attachment.name));
             }
-            article.append(files);
+            content.append(files);
           }
         }
         if (confirming) {
           const confirm = el('div', 'comment-confirm');
           confirm.append(el('span', '', 'Delete this comment?'));
           const confirmActions = el('div', 'comment-actions');
+          const keep = el('button', 'btn ghost', 'Keep');
+          keep.type = 'button';
+          keep.addEventListener('click', () => { state.confirmDeleteId = null; renderPanel(); });
           const del = el('button', 'btn default', 'Delete');
           del.type = 'button';
           del.addEventListener('click', () => {
@@ -1923,26 +2020,24 @@
             state.confirmDeleteId = null;
             renderPanel();
           });
-          const keep = el('button', 'btn ghost', 'Keep');
-          keep.type = 'button';
-          keep.addEventListener('click', () => { state.confirmDeleteId = null; renderPanel(); });
-          confirmActions.append(del, keep);
+          confirmActions.append(keep, del);
           confirm.append(confirmActions);
-          article.append(confirm);
+          content.append(confirm);
         }
+        article.append(content);
         list.append(article);
       });
       comments.append(list);
-      const form = el('div', 'comment-form');
-      const label = el('label', '', 'Leave a comment');
-      label.htmlFor = 'demo-comment';
+      const form = el('div', 'comment-composer');
       const textarea = el('textarea');
       textarea.id = 'demo-comment';
-      textarea.placeholder = 'Write a comment in Markdown — @ to mention';
+      textarea.placeholder = 'Leave a comment';
+      textarea.setAttribute('aria-label', 'Comment');
       textarea.value = state.commentDraft;
+      let post = null;
       textarea.addEventListener('input', () => {
         state.commentDraft = textarea.value;
-        post.disabled = textarea.value.trim() === '' && state.commentFiles.length === 0;
+        if (post) post.disabled = textarea.value.trim() === '' && state.commentFiles.length === 0;
         const caret = textarea.selectionStart ?? textarea.value.length;
         const before = textarea.value.slice(0, caret);
         const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
@@ -1951,8 +2046,12 @@
       });
       textarea.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') closeChoicePopup();
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          if (post && !post.disabled) post.click();
+        }
       });
-      form.append(label, textarea, el('span', 'hint', 'Markdown is converted to Jira wiki markup when posted.'));
+      form.append(textarea);
       if (state.commentFiles.length > 0) {
         const filesBox = el('div', 'comment-file-list');
         for (const file of state.commentFiles) {
@@ -1983,9 +2082,16 @@
         renderPanel();
       });
       const row = el('div', 'comment-actions');
-      const attach = el('button', 'btn outline', 'Attach files');
+      const attach = el('button', 'btn ghost comment-attach-btn');
+      attach.type = 'button';
+      attach.title = 'Attach files';
+      attach.setAttribute('aria-label', 'Attach files');
+      attach.innerHTML = `${filledSvg(ATTACHMENT_ICON)}<span class="sr-only">Attach files</span>`;
       attach.addEventListener('click', () => fileInput.click());
-      const post = el('button', 'btn default', 'Post comment');
+      post = el('button', 'btn default');
+      post.type = 'button';
+      post.title = 'Comment (Ctrl/Cmd+Enter)';
+      post.innerHTML = `${filledSvg(CHAT_ICON)}<span>Comment</span>`;
       post.disabled = state.commentDraft.trim() === '' && state.commentFiles.length === 0;
       post.addEventListener('click', () => {
         const text = state.commentDraft.trim();

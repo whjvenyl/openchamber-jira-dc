@@ -58,6 +58,19 @@ export const mentionQueryAtCaret = (text: string, caret: number): { start: numbe
   return { start: position - query.length - 1, query };
 };
 
+export const mentionQueryFromStart = (
+  text: string,
+  caret: number,
+  start: number,
+): { start: number; query: string } | null => {
+  const position = Math.max(0, Math.min(text.length, caret));
+  if (!Number.isInteger(start) || start < 0 || start >= position || text[start] !== '@') return null;
+  const query = text.slice(start + 1, position);
+  if (query.length > 128) return null;
+  if (!/^[\p{L}\p{N}._-]*(?:[ \t]+[\p{L}\p{N}._-]+)*[ \t]*$/u.test(query)) return null;
+  return { start, query };
+};
+
 export const insertMentionToken = (
   text: string,
   caret: number,

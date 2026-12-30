@@ -14,6 +14,7 @@ import {
   issueKeyFromInput,
   jiraMentionUsernameFromUrl,
   mentionQueryAtCaret,
+  mentionQueryFromStart,
   MAX_RECENT_PEOPLE,
   parseRecentPeople,
   recentPeopleKey,
@@ -269,6 +270,10 @@ describe('Jira rail panel helpers', () => {
     expect(mentionQueryAtCaret('@', 1)).toEqual({ start: 0, query: '' });
     expect(mentionQueryAtCaret('Hello @alex ', 13)).toBeNull();
     expect(mentionQueryAtCaret('foo@bar', 7)).toBeNull();
+    expect(mentionQueryFromStart('Hi @Tobias Christoph', 20, 3)).toEqual({ start: 3, query: 'Tobias Christoph' });
+    expect(mentionQueryFromStart('Hi @Tobias Christoph ', 21, 3)).toEqual({ start: 3, query: 'Tobias Christoph ' });
+    expect(mentionQueryFromStart('Hi @Tobias, please', 19, 3)).toBeNull();
+    expect(mentionQueryFromStart('Hi @Tobias\nplease', 17, 3)).toBeNull();
     expect(insertMentionToken('Hi @al and more', 6, 3, 'Rivera Alex')).toEqual({
       text: 'Hi @Rivera Alex and more',
       caret: 15,

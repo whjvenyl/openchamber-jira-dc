@@ -56,7 +56,7 @@ const waitFor = async (check: () => boolean, label: string): Promise<void> => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 
-const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> }; withChatAttach?: boolean; olderComments?: Array<{ id: string; body: string; createdAt: string | null; author: { name: string | null; avatarUrl: string | null } | null }> } = {}) => {
+const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> }; withChatAttach?: boolean; olderComments?: Array<{ id: string; body: string; createdAt: string | null; author: { name: string | null; avatarUrl: string | null } | null }>; peopleCatalog?: Array<{ id: string; label: string; hint?: string }> } = {}) => {
   const target = options.item ?? item;
   const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
   const comments: string[] = [];
@@ -108,7 +108,7 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
     toast: (notification) => { toasts.push(notification.message); },
     getIssueUrl: () => target.url,
     getPeopleProject: () => ({}),
-    getPeopleCatalog: () => [],
+    getPeopleCatalog: () => options.peopleCatalog ?? [],
     loadPeopleCatalog: async () => {},
     onPeopleFound: () => {},
     getCurrentUser: () => null,
@@ -323,6 +323,51 @@ describe('comment form attachments', () => {
     expect(attachedComments).toEqual(['c1']);
     bulk.click();
     expect(attachedAll).toEqual(['ORBIT-210']);
+  });
+});
+
+describe('mention picker search', () => {
+  test('searches full names with spaces, ids and token order and does not reopen after selection', async () => {
+    const peopleCatalog = [
+      { id: 'user:aebi', label: 'Aebi Tobias Christoph CY', hint: 'x69204806' },
+      { id: 'user:aerni', label: 'Aerni Tobias BAZG', hint: 'u80800135' },
+      { id: 'user:chen', label: 'Chen Maya', hint: 'mchen' },
+    ];
+    const { container } = setup({ peopleCatalog });
+    const area = container.querySelector<HTMLTextAreaElement>('.oc-comment-form textarea')!;
+    const type = async (value: string): Promise<void> => {
+      area.focus();
+      area.value = value;
+      area.setSelectionRange(value.length, value.length);
+      area.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    };
+    await type('@tobias');
+    await waitFor(() => document.querySelectorAll('.oc-mention-popup .oc-sdk-option').length === 2, 'tobias suggestions');
+    await type('@Tobias Christoph');
+    await waitFor(
+      () => document.querySelectorAll('.oc-mention-popup .oc-sdk-option').length === 1,
+      'multi-word name suggestions',
+    );
+    expect(document.querySelector('.oc-mention-popup .oc-sdk-option')?.textContent).toContain('Aebi Tobias Christoph CY');
+    await type('@x69204806');
+    await waitFor(() => document.querySelector('.oc-mention-popup')?.textContent?.includes('Aebi Tobias Christoph CY') ?? false, 'id search');
+    await type('@CY Aebi');
+    await waitFor(() => document.querySelector('.oc-mention-popup')?.textContent?.includes('Aebi Tobias Christoph CY') ?? false, 'token order search');
+    const area2 = container.querySelector<HTMLTextAreaElement>('.oc-comment-form textarea')!;
+    area2.focus();
+    area2.value = '@cy aebi';
+    area2.setSelectionRange(area2.value.length, area2.value.length);
+    area2.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+    await waitFor(() => document.querySelector('.oc-mention-popup')?.textContent?.includes('Aebi Tobias Christoph CY') ?? false, 'token order suggestion');
+    area2.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }) as unknown as Event);
+    expect(area2.value).toBe('@Aebi Tobias Christoph CY ');
+    expect(document.querySelector('.oc-mention-popup')).toBeNull();
+    area2.value = `${area2.value}please check`;
+    area2.setSelectionRange(area2.value.length, area2.value.length);
+    area2.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    expect(document.querySelector('.oc-mention-popup')).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@
 import type { GuestTrackerItem } from '@openchamber/sdk';
 import { mountButton, mountTextField } from '@openchamber/sdk/ui';
 
-import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, isLongText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
+import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, isLongText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES, mentionQueryAtCaret, mentionQueryFromStart, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
 import type { PanelClient } from '../client/api.ts';
 import { avatarNode, disclosureButton, el } from '../ui/dom.ts';
 import { filledIcon, mountIconButton, ATTACHMENT_ICON, CHAT_ICON, DELETE_ICON, EDIT_ICON, MORE_ICON } from '../ui/button.ts';
@@ -53,12 +53,12 @@ const foldSearchText = (value: string): string =>
   value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 const filterMentionOptions = (options: readonly PersonOption[], query: string): MentionOption[] => {
-  const needle = foldSearchText(query.trim());
+  const tokens = foldSearchText(query).split(/\s+/).filter((token) => token !== '');
   return options
     .filter((option) => {
-      if (needle === '') return true;
+      if (tokens.length === 0) return true;
       const text = foldSearchText(`${option.label} ${option.hint ?? ''} ${option.id.replace(/^user:/, '')}`);
-      return text.includes(needle);
+      return tokens.every((token) => text.includes(token));
     })
     .slice(0, 10)
     .map((option) => ({ id: option.id, label: option.label, ...(option.hint ? { hint: option.hint } : {}) }));
@@ -792,7 +792,8 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       area.addEventListener('input', () => {
         paintCommentMentions();
         const caret = area.selectionStart ?? draft.length;
-        const match = mentionQueryAtCaret(draft, caret);
+        const extended = mentionState ? mentionQueryFromStart(draft, caret, mentionState.start) : null;
+        const match = extended ?? mentionQueryAtCaret(draft, caret);
         if (!match) {
           closeMentionMenu();
           return;

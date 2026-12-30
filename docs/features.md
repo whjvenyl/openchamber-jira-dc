@@ -30,7 +30,7 @@ Images on the issue render as thumbnails through the editing-token service route
 
 Native tracker comments and session comments use the provider path. The panel's **Leave a comment** box posts Markdown through `/edit/comment`, stages attachments with **Attach files** and refreshes the thread. When an issue has older comments beyond the first page, **Load older comments** pages them in through `/edit/comments` (50 at a time, Markdown-converted, merged chronologically) until all are shown. Your own comments have **Edit** and **Delete** actions: editing opens an inline Markdown editor and saves through `/edit/comment-update`; deleting asks for confirmation and calls `/edit/comment-delete`; both require Jira permission on that comment.
 
-Typing `@` opens a mention picker over the People catalogue with Jira search on demand. Selecting a person inserts `@Display Name` in the editor, shows a mention chip preview under the draft, and posts it as the Jira wiki mention `[~username]`. Jira's `[~username]` mentions render as compact avatar/@name chips in descriptions and comments.
+Typing `@` opens a mention picker over the People catalogue with Jira search on demand. Search matches every token in any order across display name, username and id, and keeps the query open across spaces, so `@Tobias Christoph`, `@Aebi Tobias` and `@x69204806` all narrow to the same person. Selecting a person inserts `@Display Name` in the editor, shows a mention chip preview under the draft, and posts it as the Jira wiki mention `[~username]`. Jira's `[~username]` mentions render as compact avatar/@name chips in descriptions and comments.
 
 ### State transitions
 

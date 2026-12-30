@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { openMentionPopup } from './mention-popup.ts';
+import { computeMentionPopupPlacement, openMentionPopup } from './mention-popup.ts';
 
 const window = new Window();
 
@@ -111,18 +111,57 @@ describe('comment mention popup', () => {
       onClose: () => {},
     });
     const node = document.querySelector<HTMLElement>('.oc-mention-popup')!;
-    expect(Number.parseFloat(node.style.top)).toBe(284);
+    expect(Number.parseFloat(node.style.top)).toBe(196);
     top = 520;
     popup.update([{ id: 'user:arivera', label: 'Rivera Alex' }], 0);
-    expect(Number.parseFloat(node.style.top)).toBe(604);
+    expect(Number.parseFloat(node.style.top)).toBe(516);
     top = 640;
     const extra = document.createElement('div');
     document.body.append(extra);
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    expect(Number.parseFloat(node.style.top)).toBe(724);
+    expect(Number.parseFloat(node.style.top)).toBe(636);
     extra.remove();
     popup.close();
     textarea.remove();
+  });
+
+  test('prefers above the textarea and caps height inside the scroll viewport', () => {
+    const above = computeMentionPopupPlacement({
+      anchor: { left: 40, top: 500, right: 400, bottom: 580 },
+      horizontalBounds: { left: 0, right: 448 },
+      verticalBounds: { top: 20, bottom: 620 },
+      viewportWidth: 600,
+      viewportHeight: 700,
+      width: 280,
+      height: 180,
+      maxHeight: 260,
+    });
+    expect(above).toEqual({ left: 40, top: 316, maxHeight: 260 });
+
+    const tight = computeMentionPopupPlacement({
+      anchor: { left: 40, top: 110, right: 400, bottom: 190 },
+      horizontalBounds: { left: 0, right: 448 },
+      verticalBounds: { top: 20, bottom: 220 },
+      viewportWidth: 600,
+      viewportHeight: 700,
+      width: 280,
+      height: 180,
+      maxHeight: 260,
+    });
+    expect(tight).toEqual({ left: 40, top: 28, maxHeight: 78 });
+
+    const below = computeMentionPopupPlacement({
+      anchor: { left: 400, top: 40, right: 440, bottom: 120 },
+      horizontalBounds: { left: 0, right: 448 },
+      verticalBounds: { top: 20, bottom: 620 },
+      viewportWidth: 600,
+      viewportHeight: 700,
+      width: 280,
+      height: 180,
+      maxHeight: 260,
+    });
+    expect(below.left).toBe(160);
+    expect(below.top).toBe(124);
   });
 
   test('updates options and active row in place', () => {

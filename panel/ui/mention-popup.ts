@@ -26,6 +26,49 @@ const makeButton = (className: string): HTMLButtonElement => {
   return node;
 };
 
+export type MentionPopupPlacement = { left: number; top: number; maxHeight: number };
+
+export const computeMentionPopupPlacement = (input: {
+  anchor: { left: number; top: number; right: number; bottom: number };
+  horizontalBounds: { left: number; right: number } | null;
+  verticalBounds: { top: number; bottom: number } | null;
+  viewportWidth: number;
+  viewportHeight: number;
+  width: number;
+  height: number;
+  maxHeight: number;
+}): MentionPopupPlacement => {
+  const margin = 8;
+  const gap = 4;
+  const leftBound = Math.max(margin, input.horizontalBounds ? input.horizontalBounds.left + margin : margin);
+  const rightBound = Math.min(input.viewportWidth - margin, input.horizontalBounds ? input.horizontalBounds.right - margin : input.viewportWidth - margin);
+  const maxLeft = Math.max(leftBound, rightBound - input.width);
+  const left = Math.round(Math.max(leftBound, Math.min(input.anchor.left, maxLeft)));
+  const topBound = Math.max(margin, input.verticalBounds ? input.verticalBounds.top + margin : margin);
+  const bottomBound = Math.min(input.viewportHeight - margin, input.verticalBounds ? input.verticalBounds.bottom - margin : input.viewportHeight - margin);
+  const available = Math.max(0, bottomBound - topBound);
+  const cap = Math.max(0, Math.min(input.maxHeight, available));
+  const desired = Math.min(Math.max(0, input.height), cap);
+  const roomAbove = Math.max(0, input.anchor.top - gap - topBound);
+  const roomBelow = Math.max(0, bottomBound - input.anchor.bottom - gap);
+  let maxHeight = cap;
+  let top: number;
+  if (desired <= roomAbove) {
+    top = input.anchor.top - desired - gap;
+  } else if (desired <= roomBelow) {
+    top = input.anchor.bottom + gap;
+  } else if (roomAbove >= roomBelow) {
+    maxHeight = Math.min(cap, roomAbove);
+    top = input.anchor.top - maxHeight - gap;
+  } else {
+    maxHeight = Math.min(cap, roomBelow);
+    top = input.anchor.bottom + gap;
+  }
+  const visibleHeight = Math.min(desired, maxHeight);
+  top = Math.max(topBound, Math.min(top, Math.max(topBound, bottomBound - visibleHeight)));
+  return { left, top: Math.round(top), maxHeight: Math.floor(maxHeight) };
+};
+
 export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle => {
   let options = props.options;
   let activeIndex = props.activeIndex;
@@ -41,21 +84,27 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
   const position = (): void => {
     if (closed) return;
     const rect = props.anchor.getBoundingClientRect();
-    const bounds = props.anchor.closest('.oc-panel, .board-detail')?.getBoundingClientRect();
+    const horizontalBounds = props.anchor.closest('.oc-panel, .board-detail')?.getBoundingClientRect() ?? null;
+    const verticalBounds = props.anchor.closest('.oc-detail-scroll')?.getBoundingClientRect() ?? horizontalBounds;
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+    const maxCap = Math.min(260, Math.max(0, Math.floor(viewportHeight * 0.4)));
+    popup.style.maxHeight = `${maxCap}px`;
     const width = popup.offsetWidth || 280;
-    const height = popup.offsetHeight || 0;
-    const minLeft = bounds ? Math.max(8, bounds.left + 8) : 8;
-    const maxLeft = Math.max(minLeft, bounds ? bounds.right - width - 8 : viewportWidth - width - 8);
-    popup.style.left = `${Math.round(Math.max(minLeft, Math.min(rect.left, maxLeft)))}px`;
-    const minTop = bounds ? Math.max(8, bounds.top + 8) : 8;
-    const maxTop = Math.max(minTop, (bounds ? Math.min(bounds.bottom, viewportHeight) : viewportHeight) - height - 8);
-    const roomBelow = (bounds ? Math.min(bounds.bottom, viewportHeight) : viewportHeight) - rect.bottom - 8;
-    const roomAbove = rect.top - minTop;
-    let top = rect.bottom + 4;
-    if (height > roomBelow && roomAbove > roomBelow) top = rect.top - height - 4;
-    popup.style.top = `${Math.round(Math.max(minTop, Math.min(top, maxTop)))}px`;
+    const height = Math.min(popup.offsetHeight || 0, maxCap);
+    const placement = computeMentionPopupPlacement({
+      anchor: rect,
+      horizontalBounds,
+      verticalBounds,
+      viewportWidth,
+      viewportHeight,
+      width,
+      height,
+      maxHeight: maxCap,
+    });
+    popup.style.left = `${placement.left}px`;
+    popup.style.top = `${placement.top}px`;
+    popup.style.maxHeight = `${placement.maxHeight}px`;
   };
 
   const close = (): void => {
@@ -77,6 +126,10 @@ export const openMentionPopup = (props: MentionPopupProps): MentionPopupHandle =
   };
   const onScroll = (event: Event): void => {
     if (event.target instanceof Node && popup.contains(event.target)) return;
+    if (event.target === props.anchor) {
+      position();
+      return;
+    }
     close();
   };
 

@@ -455,11 +455,11 @@ export const createEditingController = (options: EditingControllerOptions) => {
         const fieldWrap = el('div');
         wrap.append(fieldWrap);
         mountTextField(fieldWrap, {
-          label: customField.name,
+          label: '',
           value: edit.value,
           multiline: true,
           rows: 5,
-          placeholder: customField.name,
+          placeholder: 'Write in Markdown',
           helper: 'Markdown is converted to Jira wiki markup on save.',
           disabled: inlineSaving,
           onChange: setText,

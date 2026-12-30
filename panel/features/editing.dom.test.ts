@@ -234,4 +234,31 @@ describe('inline editing controller', () => {
     expect(updated).toEqual(['ORBIT-210']);
     expect(toasts.at(-1)).toEqual({ kind: 'success', message: 'Updated customer tier' });
   });
+
+  test('renders a textarea custom field editor without repeating its section heading', async () => {
+    const { controller, detailScroll } = setup({
+      meta: meta({
+        customFields: [{
+          id: 'customfield_10020',
+          name: 'Acceptance criteria',
+          kind: 'textarea',
+          required: false,
+          value: '- Criterion one',
+          selected: [],
+          options: [],
+          editable: true,
+        }],
+      }),
+    });
+    await controller.openInlineEdit(item, 'custom:customfield_10020');
+    expect(controller.inlineEdit?.field).toBe('custom:customfield_10020');
+    const editor = controller.renderInlineFieldEditor('custom:customfield_10020', controller.inlineEdit!);
+    detailScroll.append(editor);
+    const caption = editor.querySelector<HTMLElement>('.oc-sdk-field-label');
+    expect(caption?.textContent).toBe('');
+    expect(caption?.hidden).toBe(true);
+    const area = editor.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(area.value).toBe('- Criterion one');
+    expect(area.placeholder).toBe('Write in Markdown');
+  });
 });

@@ -136,6 +136,8 @@ bun run check      # tsc + tests + openchamber-guest-check
 bun run demo:shots # regenerate docs/screenshots/*.png from docs/index.html
 ```
 
+The test suite includes a happy-dom harness (`scripts/panel.integration.test.ts`) that runs the built panel bundle against a fake OpenChamber host protocol, covering filters, issue opening, inline editing, state transitions and comments.
+
 The built `panel/main.js`, `status/main.js`, `background/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
 The demo page needs no server or OpenChamber: open `docs/index.html` directly, and use `?shot=list|project|people|preview|inline|edit` for isolated panel stages. Every name, project and issue in the demo is fictional.

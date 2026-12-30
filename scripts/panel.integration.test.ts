@@ -1,0 +1,368 @@
+import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk';
+import { Window } from 'happy-dom';
+
+// End-to-end harness for the built panel bundle and SDK host protocol. The
+// fake host behaves like OpenChamber's frame host: tracker reads, storage,
+// edit service routes, toasts and URLs all travel over postMessage.
+
+const root = resolve(import.meta.dir, '..');
+const CHANNEL = 'openchamber.sdk';
+const V = 1;
+
+type Message = Record<string, any>;
+
+const fire = (target: Window, message: Message, source: unknown) => {
+  const ctor = (target as unknown as {
+    MessageEvent: new (type: string, init: { data: unknown; source?: unknown }) => unknown;
+  }).MessageEvent;
+  (target as unknown as { dispatchEvent: (event: unknown) => boolean })
+    .dispatchEvent(new ctor('message', { data: message, source }));
+};
+
+const flush = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+const waitFor = async (check: () => boolean, label: string): Promise<void> => {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, 2));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+};
+
+const THEME = {
+  background: '#1b1d21', elevated: '#25272c', foreground: '#e6e8eb',
+  muted: '#9aa0a8', subtle: '#232529', border: '#33363d', hover: '#2f3239',
+  selection: '#35507a', focus: '#4d7cc4', primary: '#4d7cc4',
+  mutedSurface: '#222429', elevatedForeground: '#e6e8eb',
+  active: '#3a3e46', selectionForeground: '#e8eefb', primaryForeground: '#ffffff',
+  primaryText: '#7ba6e8',
+  successText: '#5dbb7a', warningText: '#e0a84c', errorText: '#e06c60', infoText: '#5fb0e8',
+  success: '#2c6a44', warning: '#7a5a21', error: '#7a342e', info: '#2c5a7a',
+  font: 'system-ui,sans-serif',
+  mono: 'ui-monospace,monospace',
+  radius: '8px',
+};
+
+const issueUrl = 'https://jira.example.com/browse/ORBIT-210';
+const summary = (): GuestTrackerItemSummary => ({
+  provider: 'ext-jira-datacenter',
+  id: 'ORBIT-210',
+  identifier: 'ORBIT-210',
+  title: 'Design system and frontend framework',
+  url: issueUrl,
+  state: { id: '1', name: 'Open', category: 'todo' },
+  priority: 'high',
+  labels: [{ id: 'frontend', name: 'Frontend', color: null }],
+  assignee: { name: 'Rivera Alex', avatarUrl: null },
+  container: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+  updatedAt: '2026-12-29T12:00:00.000Z',
+});
+
+const fullItem = (): GuestTrackerItem => ({
+  ...summary(),
+  description: '## Goal\n\nUnify the **frontend framework** and design system.',
+  comments: [{ id: 'c1', body: 'Initial thread', createdAt: '2026-12-29T13:00:00.000Z', author: { name: 'Chen Maya', avatarUrl: null } }],
+});
+
+const runPanel = async (scenario: (ctx: {
+  child: Window;
+  rootNode: HTMLElement;
+  serviceCalls: Array<{ path: string; body: Message }>;
+  trackerCalls: Array<{ op: string; options?: Message }>;
+  toasts: string[];
+}) => Promise<void>) => {
+  const [html, bundle] = await Promise.all([
+    readFile(resolve(root, 'panel/index.html'), 'utf8'),
+    readFile(resolve(root, 'panel/main.js'), 'utf8'),
+  ]);
+  const pageBody = (/<body[^>]*>([\s\S]*?)<\/body>/i.exec(html)?.[1] ?? '').replace(/<script[\s\S]*?<\/script>/gi, '');
+  const child = new Window({
+    url: 'http://localhost/panel/index.html',
+    settings: { disableJavaScriptFileLoading: true, disableJavaScriptEvaluation: false },
+  });
+  child.document.body.innerHTML = pageBody;
+  const rootNode = child.document.getElementById('root') as unknown as HTMLElement;
+  if (!rootNode) throw new Error('Panel root missing');
+
+  let item = fullItem();
+  let meta = {
+    identifier: 'ORBIT-210',
+    summary: item.title,
+    description: item.description,
+    assignee: 'arivera',
+    assigneeLabel: 'Rivera Alex',
+    priority: '2',
+    priorityOptions: [{ id: '2', name: 'High' }, { id: '3', name: 'Medium' }],
+    labels: 'Frontend',
+    dueDate: '',
+    components: { selected: [], options: [] },
+    fixVersions: { selected: [], options: [] },
+    storyPoints: { label: 'Story Points', value: '8' },
+    editable: {
+      summary: true, description: true, assignee: true, priority: true,
+      labels: true, dueDate: false, components: true, fixVersions: true, storyPoints: true,
+    },
+  };
+  const calls: Array<{ path: string; body: Message }> = [];
+  const trackerCalls: Array<{ op: string; options?: Message }> = [];
+  const toasts: string[] = [];
+  const storage = new Map<string, unknown>();
+  let closed = false;
+  const hostPort = {
+    postMessage: (message: Message) => {
+      if (closed || !message || message.channel !== CHANNEL) return;
+      const respond = (payload?: unknown, ok = true, error?: string) => {
+        queueMicrotask(() => {
+          if (closed) return;
+          fire(child, {
+            channel: CHANNEL, v: V, type: 'result', id: message.id, ok,
+            ...(ok ? { payload } : { error, code: 'HOST_REJECTED' }),
+          }, hostPort);
+        });
+      };
+      if (message.type === 'hello') {
+        queueMicrotask(() => {
+          if (closed) return;
+          fire(child, {
+            channel: CHANNEL, v: V, type: 'ready',
+            payload: {
+              theme: { mode: 'dark', tokens: THEME },
+              locale: 'en',
+              directory: '/demo/orbit',
+              session: { id: 'ses-demo', title: 'Design system', busy: false },
+              surface: 'panel',
+              connection: { connected: true, account: 'Demo Account' },
+              settings: {},
+              item: null,
+            },
+          }, hostPort);
+        });
+        return;
+      }
+      if (message.type === 'tracker') {
+        const payload = message.payload as Message;
+        if (payload.op === 'filters') {
+          respond({ op: 'filters', result: { name: 'Jira Data Center', stateFilters: ['open', 'all', 'todo', 'in-progress', 'done'], people: true, priority: true } });
+          return;
+        }
+        if (payload.op === 'list') {
+          trackerCalls.push({ op: 'list', options: payload.options ?? {} });
+          respond({ op: 'list', result: { connected: true, items: [summary()], cursor: null, hasMore: false } });
+          return;
+        }
+        if (payload.op === 'get') {
+          trackerCalls.push({ op: 'get' });
+          respond({ op: 'get', result: { connected: true, item: payload.id === 'ORBIT-210' ? item : null } });
+          return;
+        }
+        respond(undefined, false, 'Unknown tracker call');
+        return;
+      }
+      if (message.type === 'storage') {
+        const p = message.payload as { op: string; key?: string; value?: unknown };
+        if (p.op === 'get') {
+          const key = p.key ?? '';
+          const found = storage.has(key);
+          respond({ storage: true, op: 'get', found, ...(found ? { value: storage.get(key) } : {}) });
+        } else if (p.op === 'set') {
+          if (p.key !== undefined) storage.set(p.key, p.value);
+          respond({ storage: true, op: 'set' });
+        } else if (p.op === 'delete') {
+          if (p.key !== undefined) storage.delete(p.key);
+          respond({ storage: true, op: 'delete' });
+        } else {
+          respond({ storage: true, op: 'keys', keys: [...storage.keys()] });
+        }
+        return;
+      }
+      if (message.type === 'service-request') {
+        const request = message.payload as { path: string; body?: string };
+        const body = request.body ? JSON.parse(request.body) as Message : {};
+        calls.push({ path: request.path, body });
+        const ok = (data: unknown) => respond({ status: 200, body: JSON.stringify({ ok: true, data }) });
+        if (request.path === '/edit/containers') {
+          ok({
+            containers: [
+              { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+              { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } },
+              { id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
+            ],
+          });
+          return;
+        }
+        if (request.path === '/edit/people') {
+          ok({ people: [{ username: 'arivera', name: 'Rivera Alex' }, { username: 'mchen', name: 'Chen Maya' }] });
+          return;
+        }
+        if (request.path === '/edit/meta') {
+          ok(meta);
+          return;
+        }
+        if (request.path === '/edit/me') {
+          ok({ user: { username: 'arivera', name: 'Rivera Alex' } });
+          return;
+        }
+        if (request.path === '/edit/attachments') {
+          ok({ identifier: 'ORBIT-210', attachments: [] });
+          return;
+        }
+        if (request.path === '/edit/update') {
+          const fields = body.fields as Message;
+          if (typeof fields.summary === 'string') {
+            item = { ...item, title: fields.summary };
+            meta = { ...meta, summary: fields.summary };
+          }
+          ok({ identifier: 'ORBIT-210', updated: true });
+          return;
+        }
+        if (request.path === '/edit/comment') {
+          const commentBody = String(body.body ?? '');
+          const existing = item.comments ?? [];
+          item = {
+            ...item,
+            comments: [...existing, { id: `c${existing.length + 1}`, body: commentBody, createdAt: null, author: { name: 'Rivera Alex', avatarUrl: null } }],
+          };
+          ok({ identifier: 'ORBIT-210', commentId: 'c2' });
+          return;
+        }
+        if (request.path === '/edit/transitions') {
+          ok({
+            identifier: 'ORBIT-210',
+            transitions: [
+              { id: '21', name: 'Start progress', toId: '3', toName: 'In Progress', toCategory: 'in-progress' },
+              { id: '41', name: 'Close', toId: '5', toName: 'Closed', toCategory: 'done' },
+            ],
+          });
+          return;
+        }
+        if (request.path === '/edit/transition') {
+          if (String(body.transitionId) === '21') {
+            item = { ...item, state: { id: '3', name: 'In Progress', category: 'in-progress' } };
+          }
+          ok({ identifier: 'ORBIT-210', transitioned: true });
+          return;
+        }
+        respond({ status: 404, body: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No fixture route.' } }) });
+        return;
+      }
+      if (message.type === 'toast') {
+        toasts.push(String(message.payload?.message ?? ''));
+        respond(undefined);
+        return;
+      }
+      if (message.type === 'open-url' || message.type === 'clipboard-write') {
+        respond(undefined);
+        return;
+      }
+      if (message.id) respond(undefined);
+    },
+  };
+  Object.defineProperty(child, 'parent', { value: hostPort, configurable: true });
+  Object.defineProperty(child, 'open', { value: () => null, configurable: true });
+  Object.defineProperty(child.document, 'defaultView', { value: child, configurable: true });
+
+  try {
+    child.eval(bundle);
+    await scenario({ child, rootNode, serviceCalls: calls, trackerCalls, toasts });
+  } finally {
+    closed = true;
+    await child.happyDOM.close();
+  }
+};
+
+describe('Jira panel integration harness', () => {
+  test('renders the issue list, opens an issue and drives edit, transition, comment and filter flows', async () => {
+    await runPanel(async ({ rootNode, serviceCalls, trackerCalls, toasts }) => {
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'issue row');
+      await waitFor(
+        () => serviceCalls.some((call) => call.path === '/edit/containers') && serviceCalls.some((call) => call.path === '/edit/people'),
+        'scope and people catalog requests',
+      );
+      await flush();
+
+      const findButton = (label: string, within: ParentNode = rootNode): HTMLElement => {
+        const found = Array.from(within.querySelectorAll('button')).find((button) => button.textContent?.trim() === label);
+        if (!found) throw new Error(`Button "${label}" not found.`);
+        return found as unknown as HTMLElement;
+      };
+
+      findButton('In progress').click();
+      await waitFor(() => trackerCalls.some((call) => call.options?.state === 'in-progress'), 'state filter request');
+      findButton('My open').click();
+      await waitFor(() => trackerCalls.at(-1)?.options?.state === 'open', 'reset to open state');
+
+      const scopeTrigger = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-sdk-trigger'))
+        .find((button) => button.textContent?.includes('All projects'));
+      expect(scopeTrigger).toBeTruthy();
+      scopeTrigger!.click();
+      await waitFor(
+        () => rootNode.textContent?.includes('Orbit Scrum') ?? false,
+        'scope picker with boards and sprints',
+      );
+      expect(rootNode.textContent).toContain('Boards');
+      expect(rootNode.textContent).toContain('Active sprints');
+      const boardOption = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
+        .find((button) => button.textContent?.includes('Orbit Scrum'));
+      expect(boardOption).toBeTruthy();
+      boardOption!.click();
+      await waitFor(() => trackerCalls.some((call) => call.options?.containerId === 'board-11'), 'board scope request');
+
+      const row = rootNode.querySelector<HTMLButtonElement>('.oc-issue-row');
+      expect(row).toBeTruthy();
+      row!.click();
+      await waitFor(() => rootNode.textContent?.includes('Unify the frontend framework') ?? false, 'issue detail');
+      await waitFor(() => rootNode.querySelector('.oc-state-pill-label')?.textContent === 'Open', 'open state pill');
+
+      const titlePencil = rootNode.querySelector<HTMLButtonElement>('button[title="Edit title"]');
+      expect(titlePencil).toBeTruthy();
+      titlePencil!.click();
+      await waitFor(() => rootNode.querySelector<HTMLInputElement>('.oc-inline-title input') !== null, 'title editor');
+      const titleInput = rootNode.querySelector<HTMLInputElement>('.oc-inline-title input')!;
+      titleInput.value = 'Updated frontend framework title';
+      titleInput.dispatchEvent(childEvent(titleInput.ownerDocument.defaultView as unknown as Window, 'input'));
+      await flush();
+      const saveTitle = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-inline-title .oc-inline-actions button'))
+        .find((button) => button.textContent?.trim() === 'Save');
+      expect(saveTitle).toBeTruthy();
+      saveTitle!.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/update'), 'title update request');
+      await waitFor(() => rootNode.textContent?.includes('Updated frontend framework title') ?? false, 'updated title');
+
+      const stateButton = rootNode.querySelector<HTMLButtonElement>('.oc-state-pill-button');
+      expect(stateButton).toBeTruthy();
+      stateButton!.click();
+      await waitFor(
+        () => Array.from(rootNode.ownerDocument.querySelectorAll('.oc-choice-popup .oc-sdk-option')).some((node) => node.textContent?.includes('In Progress')) || false,
+        'state transitions menu',
+      );
+      const move = Array.from(rootNode.ownerDocument.querySelectorAll<HTMLButtonElement>('.oc-choice-popup .oc-sdk-option'))
+        .find((button) => button.textContent?.includes('In Progress'));
+      move!.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/transition'), 'transition request');
+      await waitFor(() => rootNode.querySelector('.oc-state-pill-label')?.textContent === 'In Progress', 'new state pill');
+
+      const commentArea = rootNode.querySelector<HTMLTextAreaElement>('.oc-comment-form textarea');
+      expect(commentArea).toBeTruthy();
+      commentArea!.value = 'Looks good from the harness';
+      commentArea!.dispatchEvent(childEvent(commentArea!.ownerDocument.defaultView as unknown as Window, 'input'));
+      await flush();
+      const postComment = findButton('Post comment');
+      await waitFor(() => !(postComment as HTMLButtonElement).disabled, 'enabled comment button');
+      postComment.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment'), 'comment request');
+      await waitFor(() => rootNode.textContent?.includes('Looks good from the harness') ?? false, 'posted comment');
+      expect(toasts.some((text) => text.includes('Commented on ORBIT-210'))).toBe(true);
+    });
+  });
+});
+
+const childEvent = (win: Window, type: string): Event =>
+  new win.Event(type, { bubbles: true }) as unknown as Event;

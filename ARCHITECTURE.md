@@ -87,5 +87,6 @@ These are enforced by `scripts/architecture.test.ts`:
   feature rules.
 - **Tests cross the public seam.** Pure logic tests live beside model/domain
   modules; controller tests mount the module with fake ports (see
-  `panel/features/*.dom.test.ts`). The architecture guards fail the build
-  when imports drift.
+  `panel/features/*.dom.test.ts`), and `scripts/panel.integration.test.ts`
+  drives the built `panel/main.js` through the real OpenChamber frame protocol
+  with a fake host. The architecture guards fail the build when imports drift.

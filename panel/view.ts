@@ -396,6 +396,19 @@ export const presetToFilters = (id: string): { people: string; state: string; qu
   };
 };
 
+export const applyCommentMentions = (text: string, mentions: ReadonlyMap<string, string>): string => {
+  let result = text;
+  const entries = [...mentions.entries()].sort((left, right) => right[0].length - left[0].length);
+  for (const [name, username] of entries) {
+    if (name.trim() === '' || username.trim() === '') continue;
+    const token = `@${name.trim()}`;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`${escaped}(?![\\p{L}\\p{N}_])`, 'gu');
+    result = result.replace(pattern, `[~${username.trim()}]`);
+  }
+  return result;
+};
+
 export const recentKey = (accountName: string | null): string => `jira:recent:${accountName?.trim() || 'anon'}`;
 
 export const shouldStoreRecent = (value: string): boolean => {

@@ -24,6 +24,7 @@ import {
   createPreviewCache,
   dedupeRecent,
   ageOf,
+  applyCommentMentions,
   childrenProgress,
   commentsCountLabel,
   detailMetaRows,
@@ -55,6 +56,7 @@ import {
 } from './view.ts';
 import { previewJql } from './jql-assist.ts';
 import { openChoicePopover, type ChoiceOption } from './choice-popover.ts';
+import { openMentionPopup, type MentionOption, type MentionPopupHandle } from './mention-popup.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
 
@@ -131,8 +133,13 @@ let inlineError: string | null = null;
 let inlineMetaKey: string | null = null;
 let inlineMeta: EditMeta | null = null;
 let commentDraft = '';
+const commentMentions = new Map<string, string>();
 let commentPosting = false;
 let commentError: string | null = null;
+let mentionState: { start: number; query: string; options: MentionOption[]; active: number } | null = null;
+let mentionPopup: MentionPopupHandle | null = null;
+let mentionSeq = 0;
+let mentionTimer: ReturnType<typeof setTimeout> | null = null;
 
 const el = (tag: string, className?: string, text?: string): HTMLElement => {
   const node = document.createElement(tag);
@@ -478,6 +485,8 @@ style.textContent = `
   .oc-choice-spacer { flex: 1 1 auto; }
   .oc-choice-footer .oc-sdk-btn { flex: none; }
   .oc-choice-create .oc-sdk-option-label { color: var(--oc-primary-text); }
+  .oc-mention-popup { display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 16px); max-height: min(260px, 40vh); padding: 4px; overflow: hidden; }
+  .oc-mention-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
   .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
@@ -1449,7 +1458,7 @@ const paintList = (): void => {
 };
 
 const postComment = async (item: GuestTrackerItem): Promise<void> => {
-  const body = commentDraft.trim();
+  const body = applyCommentMentions(commentDraft.trim(), commentMentions).trim();
   if (body === '' || commentPosting) return;
   commentPosting = true;
   commentError = null;
@@ -1461,6 +1470,7 @@ const postComment = async (item: GuestTrackerItem): Promise<void> => {
       body,
     });
     commentDraft = '';
+    commentMentions.clear();
     commentPosting = false;
     previewCache.clear();
     await host.toast({ kind: 'success', message: `Commented on ${item.identifier}` });
@@ -1810,7 +1820,120 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
   return wrap;
 };
 
+const closeMentionMenu = (): void => {
+  if (mentionTimer) {
+    clearTimeout(mentionTimer);
+    mentionTimer = null;
+  }
+  mentionSeq += 1;
+  const popup = mentionPopup;
+  mentionPopup = null;
+  mentionState = null;
+  popup?.close();
+};
+
+const foldSearchText = (value: string): string =>
+  value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+const filterMentionOptions = (options: readonly PersonOption[], query: string): MentionOption[] => {
+  const needle = foldSearchText(query.trim());
+  return options
+    .filter((option) => {
+      if (needle === '') return true;
+      const text = foldSearchText(`${option.label} ${option.hint ?? ''} ${option.id.replace(/^user:/, '')}`);
+      return text.includes(needle);
+    })
+    .slice(0, 10)
+    .map((option) => ({ id: option.id, label: option.label, ...(option.hint ? { hint: option.hint } : {}) }));
+};
+
+const searchPeopleForMention = async (query: string): Promise<PersonOption[]> => {
+  const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
+  if (!issueUrl) return [];
+  const tokens = query.trim().split(/\s+/).filter((token) => token !== '');
+  const remoteQuery = tokens.length > 1
+    ? [...tokens].sort((left, right) => right.length - left.length)[0] ?? query.trim()
+    : query.trim();
+  if (remoteQuery === '') return [];
+  try {
+    const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+      issueUrl,
+      ...(projectFilter !== null ? { project: projectFilter } : {}),
+      query: remoteQuery,
+    });
+    const incoming = personOptionsFrom(answer.people);
+    if (incoming.length > 0) {
+      peopleCatalog = mergePersonOptions(peopleCatalog, incoming);
+      updatePeopleSelect();
+    }
+    return incoming;
+  } catch {
+    return [];
+  }
+};
+
+const insertMention = (textarea: HTMLTextAreaElement, option: MentionOption): void => {
+  if (!mentionState || !selected) return;
+  const username = option.id.startsWith('user:') ? option.id.slice(5) : option.id;
+  const caret = textarea.selectionStart ?? commentDraft.length;
+  const before = commentDraft.slice(0, mentionState.start);
+  const after = commentDraft.slice(caret);
+  const token = `@${option.label}`;
+  commentMentions.set(option.label, username);
+  const next = `${before}${token} ${after}`;
+  const nextCaret = before.length + token.length + 1;
+  closeMentionMenu();
+  textarea.value = next;
+  textarea.focus();
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  commentDraft = next;
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+const showMentionMenu = (textarea: HTMLTextAreaElement, start: number, query: string): void => {
+  const options = filterMentionOptions(peopleCatalog, query);
+  mentionState = { start, query, options, active: 0 };
+  if (!mentionPopup) {
+    mentionPopup = openMentionPopup({
+      anchor: textarea,
+      options,
+      activeIndex: 0,
+      emptyText: 'No people found',
+      onPick: (option) => insertMention(textarea, option),
+      onClose: () => {
+        mentionPopup = null;
+        mentionState = null;
+      },
+    });
+  } else {
+    mentionPopup.update(options, 0);
+  }
+  const seq = ++mentionSeq;
+  if (mentionTimer) clearTimeout(mentionTimer);
+  mentionTimer = setTimeout(async () => {
+    if (seq !== mentionSeq || !mentionState) return;
+    let incoming: PersonOption[] = [];
+    if (query === '') {
+      if (peopleCatalog.length === 0) {
+        incoming = await searchPeopleForMention('');
+        if (incoming.length === 0 && knownIssueUrl) {
+          await loadPeopleCatalog();
+        }
+      }
+    } else {
+      incoming = await searchPeopleForMention(query);
+    }
+    if (seq !== mentionSeq || !mentionState) return;
+    const merged = incoming.length > 0 ? mergePersonOptions(peopleCatalog, incoming) : peopleCatalog;
+    const nextOptions = filterMentionOptions(merged, mentionState.query);
+    mentionState.options = nextOptions;
+    mentionState.active = Math.min(mentionState.active, Math.max(0, nextOptions.length - 1));
+    mentionPopup?.update(nextOptions, mentionState.active);
+  }, 180);
+};
+
 const paintDetail = (): void => {
+  closeMentionMenu();
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
   detailFooter.classList.add('oc-hidden');
@@ -2003,7 +2126,7 @@ const paintDetail = (): void => {
       value: commentDraft,
       multiline: true,
       rows: 3,
-      placeholder: 'Write a comment in Markdown',
+      placeholder: 'Write a comment in Markdown — @ to mention',
       helper: 'Markdown is converted to Jira wiki markup when posted.',
       disabled: commentPosting,
       onChange: (value) => {
@@ -2011,6 +2134,41 @@ const paintDetail = (): void => {
         postHandle.update({ disabled: commentPosting || value.trim() === '' });
       },
     });
+    const commentTextarea = fieldWrap.querySelector('textarea');
+    if (commentTextarea) {
+      const area = commentTextarea;
+      area.addEventListener('input', () => {
+        const caret = area.selectionStart ?? commentDraft.length;
+        const before = commentDraft.slice(0, caret);
+        const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
+        if (!match) {
+          closeMentionMenu();
+          return;
+        }
+        const query = match[2] ?? '';
+        const start = caret - query.length - 1;
+        showMentionMenu(area, start, query);
+      });
+      area.addEventListener('keydown', (event) => {
+        if (!mentionState) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const count = mentionState.options.length;
+          if (count === 0) return;
+          const delta = event.key === 'ArrowDown' ? 1 : -1;
+          mentionState.active = (mentionState.active + delta + count) % count;
+          mentionPopup?.update(mentionState.options, mentionState.active);
+        } else if (event.key === 'Enter' || event.key === 'Tab') {
+          if (mentionState.options.length === 0) return;
+          event.preventDefault();
+          const option = mentionState.options[mentionState.active] ?? mentionState.options[0];
+          if (option) insertMention(area, option);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          closeMentionMenu();
+        }
+      });
+    }
     const actions = el('div', 'oc-comment-actions');
     postHandle = mountButton(actions, {
       label: 'Post comment',
@@ -2178,6 +2336,7 @@ const reload = async (): Promise<void> => {
   inlineError = null;
   inlineSaving = false;
   commentDraft = '';
+  commentMentions.clear();
   commentPosting = false;
   commentError = null;
   paintDetail();
@@ -2203,6 +2362,7 @@ const selectItem = async (identifier: string): Promise<void> => {
         inlineMeta = null;
         inlineMetaKey = null;
         commentDraft = '';
+        commentMentions.clear();
         commentPosting = false;
         commentError = null;
       }

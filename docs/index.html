@@ -321,7 +321,7 @@
             <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
             <li><strong>Issue peek &amp; inline edit:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions. Use the pencil icons in the header, description or metadata rows to edit title, description, assignee, priority, labels or due date in place.</li>
-            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee, labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service.</li>
+            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee, labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service, and typing <code class="inline">@</code> opens a mention picker that inserts Jira <code class="inline">[~username]</code> mentions.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
         </aside>
@@ -356,6 +356,7 @@
         <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, priority, due date and story points.</figcaption></figure>
         <figure><img src="screenshots/label-picker.png" alt="Searchable label picker with checkboxes and create row" loading="lazy" /><figcaption>Labels open a searchable multi-select picker with free-text creation.</figcaption></figure>
         <figure><img src="screenshots/assignee-picker.png" alt="Searchable people picker for the assignee field" loading="lazy" /><figcaption>Assignee opens the searchable People picker with username hints.</figcaption></figure>
+        <figure><img src="screenshots/mention-picker.png" alt="Mention suggestions while typing in the comment box" loading="lazy" /><figcaption>Typing @ in a comment opens mention suggestions and posts Jira <code class="inline">[~username]</code> mentions.</figcaption></figure>
       </div>
     </section>
 
@@ -469,6 +470,7 @@
       inlineEdit: null,
       popoverField: null,
       shotPopover: null,
+      shotMention: false,
     };
     let remotePeople = [];
     let remoteTimer = null;
@@ -819,6 +821,54 @@
       if (choiceOutside) { document.removeEventListener('pointerdown', choiceOutside, true); choiceOutside = null; }
       state.popoverField = null;
     }
+    function openMentionPopup(textarea, query) {
+      closeChoicePopup();
+      const popup = el('div', 'choice-popup mention-popup');
+      const list = el('div', 'choice-list');
+      popup.append(list);
+      const needle = fold(query.trim());
+      const matches = people.filter((person) => !needle || fold(`${person.name} ${person.username}`).includes(needle)).slice(0, 8);
+      if (matches.length === 0) list.append(el('div', 'select-empty', 'No people found'));
+      for (const person of matches) {
+        const row = el('button', 'choice-option');
+        row.append(el('span', 'choice-option-label', person.name), el('span', 'choice-option-hint', person.username));
+        row.addEventListener('pointerdown', (event) => event.preventDefault());
+        row.addEventListener('click', () => insertMention(textarea, person));
+        list.append(row);
+      }
+      document.body.append(popup);
+      const rect = textarea.getBoundingClientRect();
+      const panelRect = document.querySelector('#panel-window')?.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+      const width = popup.offsetWidth || 280;
+      const minLeft = panelRect ? Math.max(8, panelRect.left + 8) : 8;
+      const maxLeft = panelRect ? panelRect.right - width - 8 : viewportWidth - width - 8;
+      popup.style.left = `${Math.round(Math.max(minLeft, Math.min(rect.left, maxLeft)))}px`;
+      popup.style.top = `${Math.round(rect.top - (popup.offsetHeight || 220) - 4)}px`;
+      if (parseFloat(popup.style.top) < 8) popup.style.top = `${Math.round(rect.bottom + 4)}px`;
+      choiceOutside = (event) => {
+        if (event.target instanceof Node && (popup.contains(event.target) || textarea.contains(event.target))) return;
+        closeChoicePopup();
+      };
+      document.addEventListener('pointerdown', choiceOutside, true);
+    }
+    function insertMention(textarea, person) {
+      const caret = textarea.selectionStart ?? textarea.value.length;
+      const before = textarea.value.slice(0, caret).replace(/@[\p{L}\p{N}._-]*$/u, '');
+      const after = textarea.value.slice(caret);
+      const token = `@${person.name} `;
+      const next = `${before}${token}${after}`;
+      textarea.value = next;
+      state.commentDraft = next;
+      const nextCaret = before.length + token.length;
+      textarea.focus();
+      textarea.setSelectionRange(nextCaret, nextCaret);
+      closeChoicePopup();
+      const postButton = document.querySelector('.comment-form .btn.default');
+      if (postButton) postButton.disabled = next.trim() === '';
+    }
+
     const POPOVER_FIELDS = ['assignee', 'labels', 'components', 'fixVersions'];
     function openChoicePopup({ field, anchor, issue, detail }) {
       closeChoicePopup();
@@ -1283,9 +1333,20 @@
       label.htmlFor = 'demo-comment';
       const textarea = el('textarea');
       textarea.id = 'demo-comment';
-      textarea.placeholder = 'Write a comment in Markdown';
+      textarea.placeholder = 'Write a comment in Markdown — @ to mention';
       textarea.value = state.commentDraft;
-      textarea.addEventListener('input', () => { state.commentDraft = textarea.value; post.disabled = textarea.value.trim() === ''; });
+      textarea.addEventListener('input', () => {
+        state.commentDraft = textarea.value;
+        post.disabled = textarea.value.trim() === '';
+        const caret = textarea.selectionStart ?? textarea.value.length;
+        const before = textarea.value.slice(0, caret);
+        const match = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
+        if (match) openMentionPopup(textarea, match[2] || '');
+        else closeChoicePopup();
+      });
+      textarea.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeChoicePopup();
+      });
       form.append(label, textarea, el('span', 'hint', 'Markdown is converted to Jira wiki markup when posted.'));
       const row = el('div', 'comment-actions');
       const post = el('button', 'btn default', 'Post comment');
@@ -1333,6 +1394,10 @@
       } else if (shot === 'labels' || shot === 'assignee') {
         state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
         state.shotPopover = shot;
+      } else if (shot === 'mention') {
+        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
+        state.commentDraft = '@alex ';
+        state.shotMention = true;
       }
     }
 
@@ -1344,6 +1409,14 @@
         const detail = issue ? detailOf(issue) : null;
         const anchor = document.querySelector(`[data-popover-field="${state.shotPopover}"]`);
         if (issue && detail && anchor) openChoicePopup({ field: state.shotPopover, anchor, issue, detail });
+      }, 0);
+    }
+    if (state.shotMention) {
+      setTimeout(() => {
+        const scroller = document.querySelector('.detail-scroll');
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+        const textarea = document.querySelector('#demo-comment');
+        if (textarea) openMentionPopup(textarea, 'alex');
       }, 0);
     }
   </script>

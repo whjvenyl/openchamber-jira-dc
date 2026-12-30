@@ -116,4 +116,9 @@ describe('Jira wiki markup conversion', () => {
     const slash = String.fromCharCode(92);
     expect(wikiToMarkdown(`line${slash}${slash}\nnext`)).toBe('line  \nnext');
   });
+
+  test('keeps Jira user mention syntax when converting Markdown comments', () => {
+    expect(markdownToWiki('Hi [~arivera] and **bold**')).toBe('Hi [~arivera] and *bold*');
+    expect(wikiToMarkdown('Hi [~arivera]')).toBe('Hi @arivera');
+  });
 });

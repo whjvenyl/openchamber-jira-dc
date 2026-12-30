@@ -36,7 +36,7 @@ OpenChamber already knows your sessions, linked issues and agent. This extension
 
 Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, searchable label/assignee pickers and comments.
 
-For README images, `?shot=list|project|people|preview|inline|labels|assignee` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
+For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
 | Saved quick filters and rich issue rows | Grouped Project picker |
 | :--: | :--: |
@@ -45,8 +45,10 @@ For README images, `?shot=list|project|people|preview|inline|labels|assignee` re
 | ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
 | **Inline editing in the issue view** | **Searchable label picker** |
 | ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Searchable label picker with checkboxes and create row](docs/screenshots/label-picker.png) |
-| **Searchable assignee picker** | **Try it in the demo** |
-| ![Searchable people picker for the assignee field](docs/screenshots/assignee-picker.png) | Open [`docs/index.html`](docs/index.html) to click through the grouped pickers, saved views, inline editors and issue preview with fictional data only. |
+| **Searchable assignee picker** | **Mention picker in comments** |
+| ![Searchable people picker for the assignee field](docs/screenshots/assignee-picker.png) | ![Mention suggestions while typing in the comment box](docs/screenshots/mention-picker.png) |
+
+Open [`docs/index.html`](docs/index.html) to click through the grouped pickers, saved views, inline editors, issue preview and comment mentions with fictional data only.
 
 Every repository, user, project key and issue in the demo is fictional.
 
@@ -84,7 +86,7 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 - **Grouped pickers in the panel.** Project and People dropdowns show **Defined filters** first, then **Projects** / **People**. Matching is token-based in any word order across names, hints and usernames (for example `alex riv` finds `Rivera Alex` and `arivera` matches the username), folding accents; people not in the first page are fetched from Jira on demand.
 - **Saved views stay yours.** Quick filters (`My open`, `In progress`, `My bugs`) sit beside your own **Save view** snapshots of project, state, people and search. Saved views persist per account in `host.storage`, apply with one click and remove with ×; Save view is disabled when the current filters already match the default, a built-in preset or an existing saved view. **Clear** resets all filters.
 - **Pencils edit in place.** The issue header has an edit-title pencil, refresh, copy-link and a **Jira Data Center** link. Description, priority, due date and story points edit inline with Save/Cancel; assignee opens the searchable People picker with Unassigned, labels open a searchable multi-select list with checkmarks and create-label, and components/fix versions open multi-select pickers. Jira custom-field errors map to their display names.
-- **Comments, both ways.** Native tracker comments and session comments use the provider path; the panel's **Leave a comment** box posts Markdown through `/edit/comment` and refreshes the thread.
+- **Comments, both ways.** Native tracker comments and session comments use the provider path; the panel's **Leave a comment** box posts Markdown through `/edit/comment` and refreshes the thread. Typing `@` opens a mention picker over the People catalog (with Jira search on demand); selecting a person inserts `@Display Name` in the editor and posts it as the Jira wiki mention `[~username]`.
 
 ## Limits and Data Center notes
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   ageOf,
+  applyCommentMentions,
   createPreviewCache,
   dedupeRecent,
   detailMetaRows,
@@ -157,6 +158,14 @@ describe('Jira rail panel helpers', () => {
     expect(quickFilterMatchesSnapshot(personSaved, { project: null, state: 'all', people: 'user:x2', search: '' })).toBe(true);
     expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: '' }, { project: null, state: 'open', people: 'me', search: '' })).toBe(true);
     expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: 'bug' }, { project: 'ORBIT', state: 'open', people: 'me', search: 'bug' })).toBe(false);
+  });
+
+  test('replaces selected comment mentions with Jira wiki mention syntax', () => {
+    const mentions = new Map([['Rivera Alex', 'arivera'], ['Chen Maya', 'mchen']]);
+    expect(applyCommentMentions('Hi @Rivera Alex, please ask @Chen Maya.', mentions))
+      .toBe('Hi [~arivera], please ask [~mchen].');
+    expect(applyCommentMentions('Email foo@Rivera Alex', mentions)).toBe('Email foo[~arivera]');
+    expect(applyCommentMentions('Nothing here', mentions)).toBe('Nothing here');
   });
 
   test('maps state options, presets and recent searches', () => {

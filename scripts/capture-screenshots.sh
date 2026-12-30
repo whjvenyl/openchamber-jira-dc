@@ -26,5 +26,6 @@ shoot preview 480 1080 issue-preview.png
 shoot inline   480 980  inline-edit.png
 shoot labels   480 900  label-picker.png
 shoot assignee 480 900  assignee-picker.png
+shoot mention  480 980  mention-picker.png
 
 echo "Wrote screenshots to $OUT"

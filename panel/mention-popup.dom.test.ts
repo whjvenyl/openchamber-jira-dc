@@ -1,0 +1,70 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+
+import { openMentionPopup } from './mention-popup.ts';
+
+const window = new Window();
+
+beforeAll(() => {
+  const globalWindow = window as unknown as Window & typeof globalThis;
+  Object.assign(globalThis, {
+    window: globalWindow,
+    document: window.document,
+    Node: window.Node,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    Event: window.Event,
+  });
+});
+
+afterAll(() => {
+  window.close();
+});
+
+describe('comment mention popup', () => {
+  test('renders people options, picks one and closes', () => {
+    const textarea = document.createElement('textarea');
+    document.body.append(textarea);
+    const picked: string[] = [];
+    let closed = 0;
+    const popup = openMentionPopup({
+      anchor: textarea,
+      options: [
+        { id: 'user:arivera', label: 'Rivera Alex', hint: 'arivera' },
+        { id: 'user:arivera2', label: 'Rivera Alexandra', hint: 'arivera2' },
+      ],
+      activeIndex: 0,
+      onPick: (option) => picked.push(option.id),
+      onClose: () => { closed += 1; },
+    });
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.oc-mention-popup .oc-sdk-option'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.dataset.active).toBe('true');
+    expect(rows[0]?.textContent).toContain('Rivera Alex');
+    rows[1]!.click();
+    expect(picked).toEqual(['user:arivera2']);
+    popup.close();
+    expect(closed).toBe(1);
+    expect(document.querySelector('.oc-mention-popup')).toBeNull();
+    textarea.remove();
+  });
+
+  test('updates options and active row in place', () => {
+    const textarea = document.createElement('textarea');
+    document.body.append(textarea);
+    const popup = openMentionPopup({
+      anchor: textarea,
+      options: [],
+      activeIndex: 0,
+      onPick: () => {},
+      onClose: () => {},
+    });
+    expect(document.querySelector('.oc-mention-popup .oc-sdk-popup-empty')?.textContent).toBe('No people found');
+    popup.update([{ id: 'user:mchen', label: 'Chen Maya', hint: 'mchen' }], 0);
+    const row = document.querySelector<HTMLButtonElement>('.oc-mention-popup .oc-sdk-option');
+    expect(row?.textContent).toContain('Chen Maya');
+    expect(row?.dataset.active).toBe('true');
+    popup.close();
+    textarea.remove();
+  });
+});

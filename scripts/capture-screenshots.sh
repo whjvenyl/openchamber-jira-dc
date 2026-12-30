@@ -21,7 +21,7 @@ shoot() {
 
 # Panel shots share one viewport so the README grid has identical size and zoom.
 shoot list     480 900  rail-list.png
-shoot project  480 900  project-filter.png
+shoot project  480 900  scope-picker.png
 shoot people   480 900  people-search.png
 shoot preview  480 900  issue-preview.png
 shoot inline   480 900  inline-edit.png

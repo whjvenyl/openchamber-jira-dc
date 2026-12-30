@@ -199,7 +199,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   const editingCustomId = inlineEdit?.field.startsWith('custom:')
     ? inlineEdit.field.slice('custom:'.length)
     : null;
-  const richCustomRows = customRows.filter((entry) => entry.custom.kind === 'textarea' && entry.display !== 'None');
+  const richCustomRows = customRows.filter((entry) => entry.custom.kind === 'textarea');
   const metaCustomRows = customRows.filter((entry) => !richCustomRows.includes(entry));
   const visibleCustomRows = (() => {
     if (disclosure.showAllFields) return metaCustomRows;
@@ -380,10 +380,14 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       const longField = isLongText(display, LONG_DESCRIPTION_CHARS, LONG_DESCRIPTION_LINES);
       const expandedField = disclosure.expandedValues.has(custom.id);
       const collapsedField = longField && !expandedField;
-      const body = el('div', `oc-description oc-md${collapsedField ? ' oc-clamped' : ''}`);
-      body.append(renderMarkdown(document, display));
-      decorateMentionLinks(body, resolveMentionPerson);
-      section.append(body);
+      if (display === 'None') {
+        section.append(el('p', 'oc-muted', 'None'));
+      } else {
+        const body = el('div', `oc-description oc-md${collapsedField ? ' oc-clamped' : ''}`);
+        body.append(renderMarkdown(document, display));
+        decorateMentionLinks(body, resolveMentionPerson);
+        section.append(body);
+      }
       if (longField) {
         section.append(disclosureButton(expandedField ? 'Collapse' : 'Expand', expandedField, () => {
           if (expandedField) disclosure.expandedValues.delete(custom.id);

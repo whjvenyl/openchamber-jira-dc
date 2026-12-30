@@ -107,6 +107,10 @@ const meta: EditMeta = {
       id: 'customfield_7', name: 'Long plain note', kind: 'text', required: false,
       value: 'Long plain note value. '.repeat(12), selected: [], options: [], editable: true,
     },
+    {
+      id: 'customfield_8', name: 'Definition of done', kind: 'textarea', required: false,
+      value: '', selected: [], options: [], editable: true,
+    },
   ],
 };
 
@@ -194,6 +198,7 @@ describe('issue detail progressive disclosure', () => {
     expect(labels).not.toContain('Reporter');
     expect(labels).not.toContain('Sprint');
     expect(labels).not.toContain('Acceptance criteria');
+    expect(labels).not.toContain('Definition of done');
     expect(labels).toContain('Customer tier');
     expect(labels).toContain('Target end');
     expect(labels).toContain('Long plain note');
@@ -215,8 +220,14 @@ describe('issue detail progressive disclosure', () => {
     expect(detailScroll.querySelector('.oc-description-toggle')?.classList.contains('oc-disclosure')).toBe(true);
     expect(detailScroll.querySelector('.oc-description-toggle .oc-disclosure-icon')).not.toBeNull();
     expect(detailScroll.querySelector('.oc-meta-value-text')?.classList.contains('oc-clamped')).toBe(true);
-    const richSection = detailScroll.querySelector('.oc-detail-rich-field');
-    expect(richSection?.querySelector('.oc-detail-section-title')?.textContent).toBe('Acceptance criteria');
+    const richSections = Array.from(detailScroll.querySelectorAll('.oc-detail-rich-field'));
+    expect(richSections.map((node) => node.querySelector('.oc-detail-section-title')?.textContent)).toEqual(['Acceptance criteria', 'Definition of done']);
+    const emptyRichSection = richSections[1]!;
+    expect(emptyRichSection.querySelector('.oc-muted')?.textContent).toBe('None');
+    expect(emptyRichSection.querySelector('.oc-md')).toBeNull();
+    expect(emptyRichSection.querySelector('button[title="Edit definition of done"]')).toBeTruthy();
+    const richSection = richSections[0]!;
+    expect(richSection.querySelector('.oc-detail-section-title')?.textContent).toBe('Acceptance criteria');
     expect(richSection?.querySelector('.oc-md h4')?.textContent).toBe('Acceptance criteria');
     expect(richSection?.querySelector('.oc-md ul li')?.textContent).toContain('Criterion 1');
     expect(richSection?.querySelector('.oc-field-toggle')?.textContent).toBe('Expand');
@@ -242,7 +253,8 @@ describe('issue detail progressive disclosure', () => {
     expect(detailScroll.querySelector('.oc-value-toggle')?.textContent).toBe('Collapse');
 
     detailScroll.querySelector<HTMLButtonElement>('.oc-field-toggle')!.click();
-    expect(detailScroll.querySelector('.oc-detail-rich-field .oc-description')?.classList.contains('oc-clamped')).toBe(false);
+    const expandedRichSection = detailScroll.querySelector('.oc-detail-rich-field');
+    expect(expandedRichSection?.querySelector('.oc-description')?.classList.contains('oc-clamped')).toBe(false);
     expect(detailScroll.querySelector('.oc-field-toggle')?.textContent).toBe('Collapse');
 
     disclosure.reset();

@@ -20,6 +20,10 @@ export type GroupedSelectProps = {
   searchPlaceholder?: string;
   disabled?: boolean;
   onSearch?: (query: string) => void;
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
+  loadMoreLabel?: string;
+  onClose?: () => void;
 };
 
 export type GroupedSelectHandle = {
@@ -173,6 +177,13 @@ export const mountGroupedSelect = (root: Element, initial: GroupedSelectProps): 
   listbox.setAttribute('role', 'listbox');
   listbox.tabIndex = -1;
   popup.append(listbox);
+  const loadMore = makeButton('oc-sdk-load-more');
+  loadMore.textContent = 'Load more';
+  loadMore.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!props.loadingMore) props.onLoadMore?.();
+  });
+  popup.append(loadMore);
 
   const visible = (): GroupedSelectOption[] =>
     filterGroupedSelectOptions(props.options, props.searchable ? query : '');
@@ -252,12 +263,14 @@ export const mountGroupedSelect = (root: Element, initial: GroupedSelectProps): 
   };
 
   const close = (): void => {
+    const wasOpen = closePopup !== null;
     const dispose = closePopup;
     closePopup = null;
     dispose?.();
     query = '';
     search.value = '';
     trigger.setAttribute('aria-expanded', 'false');
+    if (wasOpen) props.onClose?.();
   };
 
   const open = (): void => {
@@ -345,6 +358,9 @@ export const mountGroupedSelect = (root: Element, initial: GroupedSelectProps): 
     setText(value, current?.label ?? props.placeholder ?? 'Select');
     value.dataset.empty = current ? 'false' : 'true';
     trigger.disabled = Boolean(props.disabled);
+    loadMore.hidden = !props.onLoadMore;
+    loadMore.disabled = Boolean(props.loadingMore);
+    loadMore.textContent = props.loadingMore ? 'Loading…' : (props.loadMoreLabel ?? 'Load more');
     if (closePopup) paintOptions();
   };
 

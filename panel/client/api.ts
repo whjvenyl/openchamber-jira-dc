@@ -9,6 +9,7 @@ import {
   type EditAttachmentDownload,
   type EditAttachmentsData,
   type EditBoardData,
+  type EditBoardScopesData,
   type EditCommentData,
   type EditCommentDeleteData,
   type EditCommentUpdateData,
@@ -46,6 +47,7 @@ export type PanelClient = {
   upload: (item: IssueRef, input: { filename: string; mime: string; base64: string }) => Promise<EditUploadData>;
   links: (item: IssueRef) => Promise<EditLinksData>;
   board: (input: { issueUrl: string; containerId: string; containerName?: string; queryJql?: string }) => Promise<EditBoardData>;
+  boardScopes: (input: { issueUrl: string; query?: string; startAt?: number }) => Promise<EditBoardScopesData>;
   filters: (issueUrl: string) => Promise<EditFiltersData>;
   createMeta: (input: { issueUrl: string; project?: string; issueType?: string }) => Promise<EditCreateMetaData>;
   create: (input: { issueUrl: string; project: string; issueType: string; fields: Record<string, unknown> }) => Promise<EditCreateData>;
@@ -93,6 +95,7 @@ export const createPanelClient = (host: ServiceRequestHost): PanelClient => {
     upload: (item, input) => serviceCall<EditUploadData>(host, EDIT_ROUTES.upload, { ...target(item), ...input }),
     links: (item) => serviceCall<EditLinksData>(host, EDIT_ROUTES.links, target(item)),
     board: (input) => serviceCall<EditBoardData>(host, EDIT_ROUTES.board, input),
+    boardScopes: (input) => serviceCall<EditBoardScopesData>(host, EDIT_ROUTES.boardScopes, input),
     filters: (issueUrl) => serviceCall<EditFiltersData>(host, EDIT_ROUTES.filters, { issueUrl }),
     createMeta: (input) => serviceCall<EditCreateMetaData>(host, EDIT_ROUTES.createMeta, input),
     create: (input) => serviceCall<EditCreateData>(host, EDIT_ROUTES.create, input),

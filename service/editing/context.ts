@@ -235,7 +235,7 @@ export const createEditingContext = ({
       if (!key || name === '' || seen.has(key)) continue;
       seen.add(key);
       list.push({ key, name: truncate(name, 256) });
-      if (list.length >= 500) break;
+      if (list.length >= 2_000) break;
     }
     list.sort((left, right) => left.key.localeCompare(right.key));
     rememberCapped(projectCache, server, { projects: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });

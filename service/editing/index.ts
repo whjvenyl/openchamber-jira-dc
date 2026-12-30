@@ -3,6 +3,7 @@ import { OperationTimeoutError, withTimeout } from '../timeout.ts';
 import { createAttachmentHandlers } from './attachments.ts';
 import { createCatalogHandlers } from './catalog.ts';
 import { createBoardHandlers } from './board.ts';
+import { createBoardScopeHandlers } from './board-scopes.ts';
 import { createCommentHandlers } from './comments.ts';
 import { createContainerHandlers } from './containers.ts';
 import { createCreateHandlers } from './create.ts';
@@ -41,6 +42,7 @@ export const createJiraEditing = (options: JiraEditingOptions) => {
     ...createFilterHandlers(ctx),
     ...createLinkHandlers(ctx),
     ...createBoardHandlers(ctx),
+    ...createBoardScopeHandlers(ctx),
   };
 
   return {

@@ -22,6 +22,7 @@ export const EDIT_ROUTES = {
   upload: '/edit/upload',
   links: '/edit/links',
   board: '/edit/board',
+  boardScopes: '/edit/board-scopes',
 } as const;
 
 export type EditRoute = (typeof EDIT_ROUTES)[keyof typeof EDIT_ROUTES];
@@ -145,4 +146,11 @@ export type EditBoardData = {
   scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' | 'filter' | 'all' };
   columns: EditBoardColumn[];
   issues: EditBoardIssue[];
+};
+export type EditBoardScopesData = {
+  boards: EditContainer[];
+  sprints: EditContainer[];
+  projects: EditContainer[];
+  hasMoreBoards: boolean;
+  nextBoardStartAt: number | null;
 };

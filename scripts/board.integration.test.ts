@@ -203,13 +203,24 @@ const runBoard = async (scenario: (ctx: {
         const body = request.body ? JSON.parse(request.body) as Message : {};
         calls.push({ path: request.path, body });
         const ok = (data: unknown) => respond({ status: 200, body: JSON.stringify({ ok: true, data }) });
-        if (request.path === '/edit/containers') {
+        if (request.path === '/edit/board-scopes') {
+          const startAt = Number(body.startAt ?? 0);
+          if (startAt >= 50) {
+            ok({
+              boards: [{ id: 'board-12', key: null, name: 'Orbit Kanban', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+              sprints: [],
+              projects: [],
+              hasMoreBoards: false,
+              nextBoardStartAt: null,
+            });
+            return;
+          }
           ok({
-            containers: [
-              { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
-              { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } },
-              { id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
-            ],
+            boards: [{ id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } }],
+            sprints: [{ id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } }],
+            projects: [{ id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' }],
+            hasMoreBoards: true,
+            nextBoardStartAt: 50,
           });
           return;
         }
@@ -314,12 +325,26 @@ describe('Jira board page integration harness', () => {
       expect(scopePopup.textContent).toContain('Defined filters');
       expect(scopePopup.textContent).toContain('Boards');
       expect(scopePopup.textContent).toContain('My open filter');
+      const loadMore = scopePopup.querySelector<HTMLButtonElement>('.oc-sdk-load-more')!;
+      expect(loadMore.hidden).toBe(false);
+      loadMore.click();
+      await waitFor(
+        () => serviceCalls.some((call) => call.path === '/edit/board-scopes' && call.body.startAt === 50),
+        'load more boards request',
+      );
+      await waitFor(() => scopePopup.textContent?.includes('Orbit Kanban') ?? false, 'second board page');
       const scopeSearch = scopePopup.querySelector<HTMLInputElement>('.oc-sdk-popup-search input')!;
       scopeSearch.value = 'orbit';
       scopeSearch.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
-      expect(scopePopup.textContent).toContain('Orbit Scrum');
+      await waitFor(
+        () => serviceCalls.some((call) => call.path === '/edit/board-scopes' && call.body.query === 'orbit'),
+        'remote scope search request',
+      );
+      await waitFor(() => scopePopup.textContent?.includes('Orbit Scrum') ?? false, 'remote scope results');
       expect(scopePopup.textContent).toContain('ORBIT');
-      scopePopup.querySelector<HTMLButtonElement>('.oc-sdk-option')!.click();
+      const orbitBoard = Array.from(scopePopup.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
+        .find((button) => button.textContent?.includes('Orbit Scrum'))!;
+      orbitBoard.click();
 
       peopleTrigger.click();
       const peoplePopup = rootNode.querySelector<HTMLElement>('.oc-sdk-popup')!;

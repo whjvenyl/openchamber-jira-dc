@@ -11,6 +11,9 @@ export const BOARD_STYLE = `
   .board-filters .oc-sdk-trigger { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); color: var(--oc-fg); font: inherit; font-size: 12px; }
   .board-filters .oc-sdk-trigger-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .board-filters .oc-sdk-popup { position: fixed; z-index: 9000; min-width: 280px; max-width: min(420px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); overflow: hidden; }
+  .board-filters .oc-sdk-load-more { display: block; width: calc(100% - 8px); height: 28px; margin: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--oc-muted); font: inherit; font-size: 11px; text-align: center; cursor: pointer; }
+  .board-filters .oc-sdk-load-more:hover, .board-filters .oc-sdk-load-more:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
+  .board-filters .oc-sdk-load-more:disabled { opacity: 0.6; cursor: default; }
   .board-search { flex: 1.3 1 220px; width: auto; min-width: 180px; height: 28px; padding: 0 9px; border: 0; border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); color: var(--oc-fg); font: inherit; font-size: 12px; outline: none; }
   .board-search:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-fg) 45%, transparent); }
   .board-status { flex: none; padding: 8px 14px; color: var(--oc-muted); font-size: 12px; }

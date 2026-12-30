@@ -22,7 +22,6 @@ import {
   groupSelectOptions,
   mergePersonOptions,
   personOptionsFrom,
-  scopeOptionsFrom,
   type PersonOption,
   type ProjectOption,
   type RecentPerson,
@@ -63,6 +62,7 @@ const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('Missing #root');
 
 const BOARD_SCOPE_KEY = 'jira-board-scope';
+const BOARD_SCOPE_LABEL_KEY = 'jira-board-scope-label';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
 const BOARD_PEOPLE_KEY = 'jira-board-people';
 const LINK_PREFIX = 'jira-board-link:';
@@ -77,8 +77,18 @@ let connected = false;
 let ready = false;
 let baseIssueUrl: string | null = null;
 let providerId = 'jira-datacenter';
-let containers: EditContainer[] = [];
+let scopeBoards: ProjectOption[] = [];
+let scopeSprints: ProjectOption[] = [];
+let scopeProjects: ProjectOption[] = [];
+const scopeById = new Map<string, EditContainer>();
 let selectedContainerId = '';
+let selectedScopeLabel = '';
+let hasMoreBoards = false;
+let nextBoardStartAt: number | null = null;
+let loadingMoreBoards = false;
+let scopeSeq = 0;
+let scopeQuery = '';
+let scopeSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let boardData: EditBoardData | null = null;
 let boardByKey = new Map<string, EditBoardIssue>();
 let loading = false;
@@ -90,7 +100,6 @@ let peopleServiceTried = false;
 let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let peopleSearchSeq = 0;
 let favouriteFilters: Array<{ id: string; name: string }> = [];
-let scopeCatalog: ProjectOption[] = [];
 let errorMessage: string | null = null;
 let projects: GuestProject[] = [];
 let selectedProjectId = '';
@@ -128,10 +137,16 @@ const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
   options: [{ id: 'all', label: 'All issues' }],
   searchable: true,
   searchPlaceholder: 'Search filters, boards, sprints, projects',
+  onSearch: (value) => scheduleScopeRemoteSearch(value),
+  onLoadMore: () => loadMoreScopes(),
+  onClose: () => handleScopeClosed(),
+  loadMoreLabel: 'Load more boards',
   onChange: (id) => {
     if (id.startsWith('group:')) return;
     selectedContainerId = id;
+    selectedScopeLabel = scopeLabelFor(id);
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
+    void persistSetting(BOARD_SCOPE_LABEL_KEY, selectedScopeLabel);
     closeDetail();
     void loadBoard();
   },
@@ -232,26 +247,62 @@ detailAside.append(hiddenListPane);
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
 const detailDisclosure = createDetailDisclosureController();
 
-const scopeOptions = (): GroupedSelectOption[] => groupSelectOptions([
-  {
-    id: 'defined-projects',
-    label: 'Defined filters',
-    options: [
-      { id: 'all', label: 'All issues' },
-      ...favouriteFilters.map((filter) => ({
-        id: `filter-${filter.id}`,
-        label: filter.name,
-        hint: 'Favourite filter',
-      })),
-    ],
-  },
-  { id: 'boards', label: 'Boards', options: scopeCatalog.filter((option) => option.id.startsWith('board-')) },
-  { id: 'sprints', label: 'Active sprints', options: scopeCatalog.filter((option) => option.id.startsWith('sprint-')) },
-  { id: 'projects', label: 'Projects', options: scopeCatalog.filter((option) => option.id !== 'all' && !option.id.startsWith('board-') && !option.id.startsWith('sprint-')) },
-]);
+const scopeOptionOfContainer = (container: EditContainer): ProjectOption => {
+  if (container.kind === 'project') {
+    const label = container.key ?? container.id;
+    const hint = container.name && container.name !== label ? container.name : undefined;
+    return { id: container.id, label, ...(hint ? { hint } : {}) };
+  }
+  const hint = container.parent?.name && container.parent.name !== container.name
+    ? container.parent.name
+    : (container.kind === 'board' ? 'Board' : 'Active sprint');
+  return { id: container.id, label: container.name, ...(hint && hint !== container.name ? { hint } : {}) };
+};
+
+const scopeOptions = (): GroupedSelectOption[] => {
+  const defined: GroupedSelectOption[] = [
+    { id: 'all', label: 'All issues' },
+    ...favouriteFilters.map((filter) => ({ id: `filter-${filter.id}`, label: filter.name, hint: 'Favourite filter' })),
+  ];
+  const boards = [...scopeBoards];
+  const sprints = [...scopeSprints];
+  const projects = [...scopeProjects];
+  const present = [...defined, ...boards, ...sprints, ...projects].some((option) => option.id === selectedContainerId);
+  if (selectedContainerId !== '' && !present) {
+    const option: GroupedSelectOption = { id: selectedContainerId, label: selectedScopeLabel || selectedContainerId };
+    if (selectedContainerId.startsWith('filter-')) defined.push({ ...option, hint: 'Favourite filter' });
+    else if (selectedContainerId.startsWith('board-')) boards.push(option);
+    else if (selectedContainerId.startsWith('sprint-')) sprints.push(option);
+    else projects.push({ ...option, hint: selectedScopeLabel && selectedScopeLabel !== selectedContainerId ? selectedScopeLabel : undefined });
+  }
+  return groupSelectOptions([
+    { id: 'defined-projects', label: 'Defined filters', options: defined },
+    { id: 'boards', label: 'Boards', options: boards },
+    { id: 'sprints', label: 'Active sprints', options: sprints },
+    { id: 'projects', label: 'Projects', options: projects },
+  ]);
+};
+
+const scopeLabelFor = (id: string): string => {
+  if (id === 'all') return 'All issues';
+  const filter = favouriteFilters.find((entry) => `filter-${entry.id}` === id);
+  if (filter) return filter.name;
+  const option = [...scopeBoards, ...scopeSprints, ...scopeProjects].find((entry) => entry.id === id);
+  if (option) return option.label;
+  const container = scopeById.get(id);
+  if (container) return scopeOptionOfContainer(container).label;
+  if (id === selectedContainerId && selectedScopeLabel !== '') return selectedScopeLabel;
+  return id;
+};
 
 const paintScopeSelect = (): void => {
-  scopeSelect.update({ options: scopeOptions(), value: selectedContainerId || 'all' });
+  scopeSelect.update({
+    options: scopeOptions(),
+    value: selectedContainerId || 'all',
+    loadingMore: loadingMoreBoards,
+    loadMoreLabel: 'Load more boards',
+    onLoadMore: hasMoreBoards ? () => loadMoreScopes() : undefined,
+  });
 };
 
 const peopleOptions = (): GroupedSelectOption[] => groupSelectOptions([
@@ -282,21 +333,40 @@ const paintProjectSelect = (): void => {
   });
 };
 
-const selectedContainer = (): EditContainer | undefined => containers.find((container) => container.id === selectedContainerId);
-
-const scopeOptionLabel = (id: string): string => {
-  const option = scopeOptions().find((entry) => !entry.disabled && entry.id === id);
-  if (option) return option.label;
-  if (id === 'all') return 'All issues';
-  return id;
-};
+const selectedContainer = (): EditContainer | undefined => scopeById.get(selectedContainerId);
 
 const peopleProjectParam = (): { project?: string } => {
   const container = selectedContainer();
   if (!container) return {};
   if (container.kind === 'project' && container.key) return { project: container.key };
   const parentKey = container.parent?.key;
-  return parentKey ? { project: parentKey } : {};
+  if (parentKey) return { project: parentKey };
+  if (container.kind === 'sprint' && container.parent?.id) {
+    const board = scopeById.get(container.parent.id);
+    if (board?.parent?.key) return { project: board.parent.key };
+  }
+  return {};
+};
+
+const scheduleScopeRemoteSearch = (value: string): void => {
+  if (scopeSearchTimer) clearTimeout(scopeSearchTimer);
+  const queryText = value.trim();
+  scopeSearchTimer = setTimeout(() => {
+    scopeSearchTimer = null;
+    scopeQuery = queryText;
+    void loadBoardScopes({ query: queryText, append: false });
+  }, 180);
+};
+
+const loadMoreScopes = (): void => {
+  if (!hasMoreBoards || nextBoardStartAt === null || loadingMoreBoards) return;
+  void loadBoardScopes({ query: scopeQuery, append: true });
+};
+
+const handleScopeClosed = (): void => {
+  if (scopeQuery === '') return;
+  scopeQuery = '';
+  void loadBoardScopes({ query: '', append: false });
 };
 
 const schedulePeopleRemoteSearch = (value: string): void => {
@@ -848,6 +918,52 @@ const paintBoard = (): void => {
   }
 };
 
+async function loadBoardScopes(opts: { query: string; append: boolean }): Promise<void> {
+  if (!baseIssueUrl) return;
+  const seq = ++scopeSeq;
+  const startAt = opts.append ? nextBoardStartAt ?? 0 : 0;
+  if (opts.append) {
+    loadingMoreBoards = true;
+    paintScopeSelect();
+  }
+  try {
+    const answer = await api.boardScopes({
+      issueUrl: baseIssueUrl,
+      ...(opts.query !== '' ? { query: opts.query } : {}),
+      ...(startAt > 0 ? { startAt } : {}),
+    });
+    if (seq !== scopeSeq) return;
+    const boards = answer.boards.map(scopeOptionOfContainer);
+    const sprints = answer.sprints.map(scopeOptionOfContainer);
+    const projects = answer.projects.map(scopeOptionOfContainer);
+    for (const container of [...answer.boards, ...answer.sprints, ...answer.projects]) scopeById.set(container.id, container);
+    if (opts.append) {
+      const merge = (current: ProjectOption[], incoming: ProjectOption[]): ProjectOption[] => {
+        const map = new Map(current.map((option) => [option.id, option]));
+        for (const option of incoming) map.set(option.id, option);
+        return [...map.values()];
+      };
+      scopeBoards = merge(scopeBoards, boards);
+      scopeSprints = merge(scopeSprints, sprints);
+      scopeProjects = merge(scopeProjects, projects);
+    } else {
+      scopeBoards = boards;
+      scopeSprints = sprints;
+      scopeProjects = projects;
+    }
+    hasMoreBoards = answer.hasMoreBoards;
+    nextBoardStartAt = answer.nextBoardStartAt;
+  } catch (error) {
+    if (!opts.append) throw error;
+    await host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
+  } finally {
+    if (seq === scopeSeq) {
+      loadingMoreBoards = false;
+      paintScopeSelect();
+    }
+  }
+}
+
 async function loadBoard(): Promise<void> {
   if (!baseIssueUrl || selectedContainerId === '') return;
   const seq = ++loadSeq;
@@ -860,7 +976,7 @@ async function loadBoard(): Promise<void> {
     const data = await api.board({
       issueUrl: baseIssueUrl,
       containerId: selectedContainerId,
-      containerName: selectedContainer()?.name ?? scopeOptionLabel(selectedContainerId),
+      containerName: selectedContainer()?.name ?? selectedScopeLabel ?? scopeLabelFor(selectedContainerId),
       ...(queryJql !== '' ? { queryJql } : {}),
     });
     if (seq !== loadSeq) return;
@@ -969,30 +1085,19 @@ const initializeBoard = async (): Promise<void> => {
     }
     baseIssueUrl = first.url;
     providerId = first.provider;
-    const [containerAnswer, filterAnswer] = await Promise.all([
-      api.containers(baseIssueUrl),
-      api.filters(baseIssueUrl).catch(() => ({ filters: [] })),
-    ]);
-    containers = [...containerAnswer.containers];
-    for (const summary of list.items) {
-      const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
-      const key = keyMatch?.[1] ?? null;
-      if (!key || containers.some((container) => container.kind === 'project' && container.key === key)) continue;
-      const name = summary.container?.kind === 'project' && summary.container.key === key && summary.container.name
-        ? summary.container.name
-        : key;
-      containers.push({ id: key, key, name, kind: 'project' } as EditContainer);
-    }
-    scopeCatalog = scopeOptionsFrom(containers);
+    const filterAnswer = await api.filters(baseIssueUrl).catch(() => ({ filters: [] }));
     favouriteFilters = filterAnswer.filters.map((filter) => ({ id: filter.id, name: filter.name }));
     let storedScope = '';
+    let storedScopeLabel = '';
     let storedPeople = '';
     try {
-      const [scopeValue, peopleValue] = await Promise.all([
+      const [scopeValue, scopeLabelValue, peopleValue] = await Promise.all([
         host.storage.get(BOARD_SCOPE_KEY),
+        host.storage.get(BOARD_SCOPE_LABEL_KEY),
         host.storage.get(BOARD_PEOPLE_KEY),
       ]);
       if (typeof scopeValue === 'string') storedScope = scopeValue;
+      if (typeof scopeLabelValue === 'string') storedScopeLabel = scopeLabelValue;
       if (typeof peopleValue === 'string') storedPeople = peopleValue;
     } catch {
       storedScope = '';
@@ -1000,12 +1105,26 @@ const initializeBoard = async (): Promise<void> => {
     peopleFilter = ['any', 'me', 'created', 'unassigned'].includes(storedPeople) || storedPeople.startsWith('user:')
       ? storedPeople
       : 'any';
-    const validScopes = new Set(scopeOptions().filter((option) => !option.disabled).map((option) => option.id));
-    const preferred = scopeCatalog.find((option) => option.id.startsWith('board-'))
-      ?? scopeCatalog.find((option) => option.id.startsWith('sprint-'))
-      ?? scopeCatalog.find((option) => !option.id.startsWith('board-') && !option.id.startsWith('sprint-'))
-      ?? { id: 'all' };
-    selectedContainerId = validScopes.has(storedScope) ? storedScope : preferred.id;
+    await loadBoardScopes({ query: '', append: false });
+    for (const summary of list.items) {
+      const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
+      const key = keyMatch?.[1] ?? null;
+      if (!key || scopeProjects.some((option) => option.id === key)) continue;
+      const name = summary.container?.kind === 'project' && summary.container.key === key && summary.container.name
+        ? summary.container.name
+        : key;
+      const container: EditContainer = { id: key, key, name, kind: 'project' };
+      scopeById.set(key, container);
+      scopeProjects.push(scopeOptionOfContainer(container));
+    }
+    if (storedScope !== '') {
+      selectedContainerId = storedScope;
+      selectedScopeLabel = storedScopeLabel || scopeLabelFor(storedScope);
+    } else {
+      const preferred = scopeBoards[0] ?? scopeSprints[0] ?? scopeProjects[0] ?? { id: 'all', label: 'All issues' };
+      selectedContainerId = preferred.id;
+      selectedScopeLabel = preferred.label;
+    }
     paintScopeSelect();
     paintPeopleSelect();
     void loadPeopleCatalog();
@@ -1016,7 +1135,7 @@ const initializeBoard = async (): Promise<void> => {
       getDefaultProject: () => {
         const container = selectedContainer();
         if (container) return container.kind === 'project' ? container.key : container.parent?.key ?? null;
-        return containers.find((entry) => entry.kind === 'project' && entry.key)?.key ?? null;
+        return scopeProjects[0]?.id ?? null;
       },
       toast: (options) => host.toast(options),
       onCreated: async (result) => {

@@ -430,6 +430,68 @@ describe('Jira panel editing service', () => {
     expect(containers.some((entry) => entry.id === 'sprint-701' && entry.name === 'PISA Sprint 1')).toBe(true);
   });
 
+  test('pages and searches board scopes without a fixed board cap', async () => {
+    const request: JiraJsonRequester = async (_method, url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      if (path.endsWith('/rest/api/2/project')) {
+        return json([
+          { key: 'PISA', name: 'PISA New Generation' },
+          { key: 'ENG', name: 'Engineering' },
+        ]);
+      }
+      if (path.endsWith('/rest/agile/1.0/board')) {
+        const name = parsed.searchParams.get('name');
+        if (name === 'pisa') {
+          return json({
+            values: [{ id: 77, name: 'PISA New Generation Board', type: 'scrum', location: { projectKey: 'PISA', projectName: 'PISA New Generation' } }],
+            isLast: true,
+          });
+        }
+        const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+        if (startAt >= 50) {
+          return json({ values: [{ id: 51, name: 'Later Board', type: 'kanban', location: { projectKey: 'ENG', projectName: 'Engineering' } }], isLast: true });
+        }
+        return json({
+          values: Array.from({ length: 50 }, (_, index) => ({
+            id: index + 1, name: `Board ${index + 1}`, type: index === 0 ? 'scrum' : 'kanban',
+            location: { projectKey: 'ENG', projectName: 'Engineering' },
+          })),
+          isLast: false,
+        });
+      }
+      if (path.endsWith('/rest/agile/1.0/board/1/sprint')) return json({ values: [{ id: 501, name: 'Sprint 1' }] });
+      return json({}, 404);
+    };
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      request,
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+    });
+    const first = await editing.handle('/edit/board-scopes', JSON.stringify({ issueUrl: 'https://jira.example.com/browse/PISA-7' }));
+    expect(first.status).toBe(200);
+    const firstData = (first.body as { ok: true; data: Record<string, any> }).data;
+    expect(firstData.boards).toHaveLength(50);
+    expect(firstData.hasMoreBoards).toBe(true);
+    expect(firstData.nextBoardStartAt).toBe(50);
+    expect(firstData.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'PISA', name: 'PISA New Generation', kind: 'project' }),
+    ]));
+    expect(firstData.sprints).toEqual([expect.objectContaining({ id: 'sprint-501', name: 'Sprint 1' })]);
+
+    const next = await editing.handle('/edit/board-scopes', JSON.stringify({ issueUrl: 'https://jira.example.com/browse/PISA-7', startAt: 50 }));
+    expect(next.status).toBe(200);
+    const nextData = (next.body as { ok: true; data: Record<string, any> }).data;
+    expect(nextData.boards).toEqual([expect.objectContaining({ id: 'board-51', name: 'Later Board' })]);
+    expect(nextData.hasMoreBoards).toBe(false);
+
+    const searched = await editing.handle('/edit/board-scopes', JSON.stringify({ issueUrl: 'https://jira.example.com/browse/PISA-7', query: 'pisa' }));
+    expect(searched.status).toBe(200);
+    const searchedData = (searched.body as { ok: true; data: Record<string, any> }).data;
+    expect(searchedData.boards).toEqual([expect.objectContaining({ id: 'board-77', name: 'PISA New Generation Board' })]);
+    expect(searchedData.projects).toEqual([expect.objectContaining({ id: 'PISA', name: 'PISA New Generation' })]);
+  });
+
   test('lists projects, boards and active sprints as scopes', async () => {
     const { editing } = fakeJira();
     const listed = await editing.handle('/edit/containers', JSON.stringify({ issueUrl }));

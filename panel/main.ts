@@ -13,20 +13,17 @@ import {
   applyHostReady,
   mountButton,
   mountEmpty,
-  mountSearchField,
   mountSelect,
   mountSpinner,
   mountTextField,
 } from '@openchamber/sdk/ui';
 
 
-import { branchHintFor, detectKeys, summarizeForChat } from '../background/helpers.ts';
+import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
 import {
   createPreviewCache,
-  dedupeRecent,
   groupSelectOptions,
   hasActivePanelFilters,
-  issueKeyFromInput,
   isProjectScope,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
@@ -51,12 +48,9 @@ import {
   PEOPLE_OPTIONS,
   PRESET_DEFS,
   presetToFilters,
-  recentKey,
-  shouldStoreRecent,
   stateOptionsOf,
 } from './view.ts';
 import type { MentionPerson } from './mention-chip.ts';
-import { previewJql } from './jql-assist.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { installPanelStyle } from './styles.ts';
 import { createPanelClient } from './client.ts';
@@ -65,6 +59,7 @@ import { createCommentsController } from './comments.ts';
 import { createTransitionsController } from './transitions.ts';
 import { renderIssueDetail } from './detail.ts';
 import { createListController, LIST_KEYS } from './list.ts';
+import { createSearchController } from './search.ts';
 import {
   createEditingController,
 } from './editing.ts';
@@ -91,19 +86,12 @@ let connected = false;
 let accountName: string | null = null;
 let stateFilter = 'open';
 let peopleFilter = 'me';
-let search = '';
-let query: string | null = null;
 let items: GuestTrackerItemSummary[] = [];
 let cursor: string | null = null;
 let hasMore = false;
 let loading = false;
 let selected: GuestTrackerItem | null = null;
 let requestSeq = 0;
-let suggestSeq = 0;
-let recent: string[] = [];
-let recentTimer: ReturnType<typeof setTimeout> | null = null;
-let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-let latestPreview: { jql: string; warning?: string } = { jql: '' };
 let projectFilter: string | null = null;
 let projectCatalog: ProjectOption[] = [];
 let projectServiceTried = false;
@@ -226,14 +214,14 @@ function currentFiltersActive(): boolean {
     project: projectFilter,
     state: stateFilter,
     people: peopleFilter,
-    search,
+    search: searchUi.getSearch(),
     activePreset,
     activeSavedFilter,
   });
 }
 
 function currentViewIsAlreadySaved(): boolean {
-  const snapshot = { project: projectFilter, state: stateFilter, people: peopleFilter, search };
+  const snapshot = { project: projectFilter, state: stateFilter, people: peopleFilter, search: searchUi.getSearch() };
   return PRESET_DEFS.some((preset) => presetMatchesSnapshot(preset, snapshot))
     || savedFilters.some((filter) => quickFilterMatchesSnapshot(filter, snapshot));
 }
@@ -245,23 +233,15 @@ function syncClearButton(): void {
 }
 
 function clearAllFilters(): void {
-  if (reloadTimer) {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
-  }
   projectFilter = null;
   stateFilter = 'all';
   peopleFilter = 'any';
-  search = '';
-  query = null;
   activePreset = null;
   activeSavedFilter = null;
   projectSelect.update({ value: 'all' });
   stateSelect.update({ value: stateFilter });
   updatePeopleSelect();
-  searchField.update({ value: '' });
-  suggestBox.classList.add('oc-hidden');
-  updatePreview('');
+  searchUi.clear();
   if (saveFilterOpen) closeSaveFilter();
   syncPresetButtons();
   paintSavedFilters();
@@ -315,16 +295,8 @@ function applySavedFilter(filter: SavedQuickFilter): void {
     projectFilter = null;
   }
   updateProjectSelect();
-  search = filter.query;
-  query = search.trim() === '' ? null : (issueKeyFromInput(search) ?? search.trim());
-  searchField.update({ value: search });
-  suggestBox.classList.add('oc-hidden');
-  updatePreview(search);
+  searchUi.setValue(filter.query);
   syncClearButton();
-  if (reloadTimer) {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
-  }
   void reload();
 }
 
@@ -453,7 +425,7 @@ const peopleSelect = mountGroupedSelect(filterRow, {
     peopleFilter = id === 'created' || id === 'any' ? id : (id.startsWith('user:') ? id : 'me');
     updatePeopleSelect();
     clearQuickSelection();
-    updatePreview(search);
+    searchUi.refreshPreview();
     void reload();
   },
 });
@@ -561,7 +533,7 @@ function saveCurrentView(): void {
     people: person ? 'any' : peopleFilter,
     person,
     state: stateFilter,
-    query: search.trim().slice(0, 300),
+    query: searchUi.getSearch().trim().slice(0, 300),
     project,
   });
   savedFilters = result.list;
@@ -649,24 +621,6 @@ const loadPeopleCatalog = async (): Promise<void> => {
   }
 };
 
-const searchWrap = el('div');
-filters.append(searchWrap);
-const suggestBox = el('div', 'oc-suggest oc-hidden');
-filters.append(suggestBox);
-const jqlPreviewBox = el('div', 'oc-jql-preview oc-hidden');
-const jqlPreviewLabel = el('div', 'oc-jql-label', 'JQL preview');
-const jqlPreviewText = el('div', 'oc-jql-text');
-const jqlPreviewWarning = el('div', 'oc-jql-warning');
-const jqlPreviewActions = el('div', 'oc-jql-actions');
-jqlPreviewBox.append(jqlPreviewLabel, jqlPreviewText, jqlPreviewWarning, jqlPreviewActions);
-filters.append(jqlPreviewBox);
-const recentBox = el('div', 'oc-recents oc-hidden');
-filters.append(recentBox);
-
-let applyButton: ReturnType<typeof mountButton>;
-let updatePreview: (value: string) => void = () => {};
-let searchField: ReturnType<typeof mountSearchField>;
-
 const applyPreviewFilters = (jql: string) => {
   const explicitAssignee = /assignee\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(jql);
   const currentUserAssignee = /assignee\s*=\s*currentUser\(\)/i.test(jql);
@@ -697,52 +651,17 @@ const applyPreviewFilters = (jql: string) => {
   void reload();
 };
 
-applyButton = mountButton(jqlPreviewActions, {
-  label: 'Apply',
-  variant: 'secondary',
-  size: 'xs',
-  disabled: true,
-  onClick: () => {
-    if (!connected || !latestPreview.jql || latestPreview.warning) return;
-    applyPreviewFilters(latestPreview.jql);
-  },
-});
-
-searchField = mountSearchField(searchWrap, {
-  value: search,
-  placeholder: 'Search, or paste an issue ID or link',
-  label: 'Search Jira issues',
-  onChange: (value) => {
-    search = value;
-    const key = issueKeyFromInput(value);
-    query = value.trim() === '' ? null : (key ?? value.trim());
-    clearQuickSelection();
-    scheduleSuggest(value);
-    updatePreview(value);
-    scheduleRecentPersist(value);
-    if (reloadTimer) clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => void reload(), 180);
-  },
-});
-
-const searchInput = searchWrap.querySelector('input');
-searchInput?.addEventListener('paste', (event) => {
-  const clipboard = (event as ClipboardEvent).clipboardData;
-  const key = issueKeyFromInput(clipboard?.getData('text') ?? '');
-  if (key === null) return;
-  event.preventDefault();
-  search = key;
-  query = key;
-  searchField.update({ value: key });
-  suggestBox.classList.add('oc-hidden');
-  updatePreview(key);
-  scheduleRecentPersist(key);
-  if (reloadTimer) {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
-  }
-  previewCache.invalidate(key);
-  void selectItem(key);
+const searchUi = createSearchController({
+  parent: filters,
+  storage: host.storage,
+  previewCache,
+  getAccountName: () => accountName,
+  isConnected: () => connected,
+  getPeopleFilterUsername: () => selectedPersonUsername(),
+  clearQuickSelection,
+  onReload: () => void reload(),
+  onSelect: (identifier) => void selectItem(identifier),
+  onApplyJql: (jql) => applyPreviewFilters(jql),
 });
 
 const spinnerBox = el('div', 'oc-spinner oc-hidden');
@@ -810,63 +729,6 @@ detailScroll.addEventListener('click', (event) => {
 const detailFooter = el('div', 'oc-detail-footer oc-hidden');
 detailPane.append(detailFooter);
 
-const paintRecent = (): void => {
-  recentBox.replaceChildren();
-  if (recent.length === 0) {
-    recentBox.classList.add('oc-hidden');
-    return;
-  }
-  recentBox.classList.remove('oc-hidden');
-  recentBox.append(el('span', 'oc-chip-label', 'Recent'));
-  for (const value of recent) {
-    mountButton(recentBox, {
-      label: value,
-      variant: 'ghost',
-      size: 'xs',
-      onClick: () => {
-        const key = issueKeyFromInput(value);
-        search = key ?? value;
-        query = key ?? value;
-        searchField.update({ value: search });
-        updatePreview(search);
-        void reload();
-      },
-    });
-  }
-  mountButton(recentBox, {
-    label: 'Clear',
-    variant: 'ghost',
-    size: 'xs',
-    onClick: () => void clearRecent(),
-  });
-};
-
-const clearRecent = async (): Promise<void> => {
-  recent = [];
-  paintRecent();
-  try {
-    await host.storage.delete(recentKey(accountName));
-  } catch {
-    // storage is optional for this view
-  }
-};
-
-const hydrateRecent = async (): Promise<void> => {
-  try {
-    const stored = await host.storage.get(recentKey(accountName));
-    if (Array.isArray(stored)) {
-      recent = (stored as unknown[])
-        .filter((value): value is string => typeof value === 'string' && value.trim() !== '' && value.trim().length <= 100)
-        .slice(0, 3);
-    } else {
-      recent = [];
-    }
-  } catch {
-    recent = [];
-  }
-  paintRecent();
-};
-
 const hydrateRecentPeople = async (): Promise<void> => {
   try {
     recentPeople = parseRecentPeople(await host.storage.get(recentPeopleKey(accountName)));
@@ -893,21 +755,6 @@ const hydrateSavedFilters = async (): Promise<void> => {
   paintSavedFilters();
 };
 
-const scheduleRecentPersist = (value: string): void => {
-  if (!shouldStoreRecent(value)) return;
-  const trimmed = value.trim();
-  if (recentTimer) clearTimeout(recentTimer);
-  recentTimer = setTimeout(async () => {
-    recent = dedupeRecent(recent, trimmed);
-    paintRecent();
-    try {
-      await host.storage.set(recentKey(accountName), recent);
-    } catch {
-      // storage is optional for this view
-    }
-  }, 200);
-};
-
 const applyPreset = async (id: string): Promise<void> => {
   const preset = presetToFilters(id);
   activePreset = id;
@@ -916,13 +763,9 @@ const applyPreset = async (id: string): Promise<void> => {
   paintSavedFilters();
   peopleFilter = preset.people === 'created' || preset.people === 'any' ? preset.people : 'me';
   stateFilter = preset.state;
-  search = preset.query;
-  query = preset.query.trim() === '' ? null : (issueKeyFromInput(preset.query) ?? preset.query.trim());
   updatePeopleSelect();
   stateSelect.update({ value: stateFilter });
-  searchField.update({ value: search });
-  suggestBox.classList.add('oc-hidden');
-  updatePreview(search);
+  searchUi.setValue(preset.query);
   syncClearButton();
   if (preset.jql) {
     void host.toast({ kind: 'info', message: preset.jql, copy: { text: preset.jql } }).catch(() => {});
@@ -936,69 +779,6 @@ const showError = (message: string | null): void => {
 };
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-updatePreview = (value: string): void => {
-  const preview = previewJql(value, selectedPersonUsername());
-  latestPreview = preview;
-  if (value.trim() === '' || (preview.jql === '' && !preview.warning)) {
-    jqlPreviewBox.classList.add('oc-hidden');
-    applyButton.update({ disabled: true });
-    return;
-  }
-  jqlPreviewBox.classList.remove('oc-hidden');
-  if (preview.warning) {
-    jqlPreviewText.textContent = '';
-    jqlPreviewWarning.textContent = preview.warning;
-    jqlPreviewWarning.style.display = '';
-    applyButton.update({ disabled: true });
-  } else {
-    jqlPreviewText.textContent = preview.jql;
-    jqlPreviewWarning.textContent = '';
-    jqlPreviewWarning.style.display = 'none';
-    applyButton.update({ disabled: !connected || !!preview.warning || !preview.jql });
-  }
-};
-
-const scheduleSuggest = (value: string): void => {
-  const seq = ++suggestSeq;
-  const keys = detectKeys(value).slice(0, 5);
-  if (keys.length === 0) {
-    suggestBox.classList.add('oc-hidden');
-    suggestBox.replaceChildren();
-    return;
-  }
-  setTimeout(async () => {
-    if (seq !== suggestSeq) return;
-    const fetched = (await Promise.all(keys.map((key) => previewCache.fetch(key).catch(() => null))))
-      .filter((item): item is GuestTrackerItem => item !== null)
-      .slice(0, 5);
-    if (seq !== suggestSeq) return;
-    suggestBox.replaceChildren();
-    if (fetched.length === 0) {
-      suggestBox.classList.add('oc-hidden');
-      return;
-    }
-    for (const item of fetched) {
-      const row = el('button', 'oc-suggest-row') as HTMLButtonElement;
-      row.type = 'button';
-      row.append(
-        el('span', 'oc-suggest-key', item.identifier),
-        el('span', 'oc-suggest-title', item.title),
-        el('span', 'oc-suggest-state', item.state?.name ?? ''),
-      );
-      row.addEventListener('click', () => {
-        search = item.identifier;
-        query = item.identifier;
-        searchField.update({ value: search });
-        suggestBox.classList.add('oc-hidden');
-        updatePreview(search);
-        void selectItem(item.identifier);
-      });
-      suggestBox.append(row);
-    }
-    suggestBox.classList.remove('oc-hidden');
-  }, 200);
-};
 
 const copyIssueLink = async (): Promise<void> => {
   if (!selected?.url) return;
@@ -1213,6 +993,7 @@ const read = async (append: boolean): Promise<void> => {
   spinnerBox.classList.remove('oc-hidden');
   paintList();
   try {
+    const query = searchUi.getQuery();
     const personUsername = selectedPersonUsername();
     const personClause = personUsername === null ? null : `assignee = "${escapeJqlValue(personUsername)}"`;
     const requestQuery = personClause === null
@@ -1264,10 +1045,7 @@ const read = async (append: boolean): Promise<void> => {
 };
 
 const reload = async (): Promise<void> => {
-  if (reloadTimer) {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
-  }
+  searchUi.cancelReload();
   selected = null;
   editing.resetEditState();
   comments.reset();
@@ -1422,7 +1200,7 @@ host.onReady((context: HostReadyContext) => {
   void host.tracker.filters().then((answer) => {
     stateSelect.update({ options: stateOptionsOf(answer.stateFilters), value: stateFilter });
   }).catch(() => {});
-  void hydrateRecent();
+  void searchUi.hydrateRecent();
   void hydrateSavedFilters();
   void hydrateRecentPeople();
   void reload();
@@ -1434,8 +1212,8 @@ host.onConnection((connection) => {
   connected = connection.connected;
   accountName = connection.connected ? connection.account : null;
   paintStatus();
-  applyButton.update({ disabled: !connected || !!latestPreview.warning || !latestPreview.jql });
-  void hydrateRecent();
+  searchUi.syncConnection();
+  void searchUi.hydrateRecent();
   void hydrateSavedFilters();
   void hydrateRecentPeople();
   if (!connection.connected) {

@@ -58,13 +58,24 @@ type StoredBlock = string;
 const inlineWikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}): string => {
   const inlineCode: string[] = [];
   const stashInline = (text: string): string => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
-  let text = input.replace(/\{\{([^{}]+)\}\}/g, (_match, code: string) => {
+  const hardBreak = input.endsWith('\\\\');
+  let text = hardBreak ? input.slice(0, -2) : input;
+  text = text.replace(/\{\{([^{}]+)\}\}/g, (_match, code: string) => {
     const safe = code.replace(/`/g, '\\`');
     return stashInline(`\`${safe}\``);
   });
 
   text = text.replace(/\{color:[^}]*\}([\s\S]*?)\{color\}/gi, '$1');
+  text = text.replace(/\{status:([^}]*)\}/gi, (_match, status: string) => stashInline(`**${status.trim()}**`));
+  text = text.replace(/\{anchor:[^}]*\}|\{toc(?::[^}]*)?\}/gi, '');
+  text = text.replace(/\?\?([^?\n]+)\?\?/g, (_match, content: string) => {
+    const core = content.trim();
+    return core === '' ? content : stashInline(`*${core}*`);
+  });
+  text = text.replace(/\^([^^\n]+)\^/g, (_match, content: string) => `<sup>${content.trim()}</sup>`);
+  text = text.replace(/(^|[^\w~])~([^~\n]+)~(?=[^\w~]|$)/g, (_match, before: string, content: string) => `${before}<sub>${content.trim()}</sub>`);
 
+  const base = options.baseUrl?.replace(/\/+$/, '') ?? '';
   // Jira links: [text|url], [^attachment], [url], [~mention], [ISSUE-1].
   text = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, (_match, label: string, target: string) => {
     const url = resolveWikiTarget(target, options);
@@ -75,10 +86,17 @@ const inlineWikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}
     const url = options.attachments?.get(name) ?? resolveWikiTarget(name, options);
     return stashInline(`[${name}](${url})`);
   });
-  text = text.replace(/\[~([^\]]+)\]/g, (_match, user: string) => `@${user.trim()}`);
+  text = text.replace(/\[~([^\]]+)\]/g, (_match, rawUser: string) => {
+    const user = rawUser.trim();
+    if (base === '') return `@${user}`;
+    return stashInline(`[@${user}](${base}/secure/ViewProfile.jspa?name=${encodeURIComponent(user)})`);
+  });
   text = text.replace(/\[([^\]]+)\]/g, (_match, body: string) => {
     const value = body.trim();
-    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value)) return value;
+    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value)) {
+      if (base === '') return value;
+      return stashInline(`[${value}](${base}/browse/${encodeURIComponent(value.toUpperCase())})`);
+    }
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith('/')) {
       const url = resolveWikiTarget(value, options);
       return stashInline(`[${value}](${url})`);
@@ -111,10 +129,9 @@ const inlineWikiToMarkdown = (input: string, options: WikiToMarkdownOptions = {}
     const core = trimInline(content);
     return core === '' ? `${before}${content}` : `${before}<u>${core}</u>`;
   });
-  text = text.replace(/\\n/g, '  \n');
 
   text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index: string) => inlineCode[Number(index)] ?? '');
-  return text;
+  return hardBreak ? `${text}  ` : text;
 };
 
 const splitTableCells = (line: string): string[] | null => {

@@ -107,6 +107,13 @@
           "icon": "chat-new",
           "where": "selection",
           "mode": "background"
+        },
+        {
+          "id": "start-session-from-jira",
+          "label": "Start session from Jira issue",
+          "icon": "rocket",
+          "where": "selection",
+          "mode": "background"
         }
       ]
     }

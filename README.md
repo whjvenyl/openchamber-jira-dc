@@ -61,8 +61,11 @@ Multiple account/server pairs can be connected and switched.
   remain additive with state, people, priority, saved filter and group scopes.
 - **Epic Link**: company-managed Epic Link issues resolve to their parent epic
   and an epic lists its Epic Link children alongside subtasks, with progress.
-- **Attachments**: wiki attachment and image references become clickable
-  absolute Jira links instead of broken relative paths.
+- **Attachments and wiki links**: wiki attachment/image references, issue keys
+  and user mentions become clickable absolute Jira links; status/color/citation/
+  superscript/subscript macros and line breaks are converted; a huge issue's
+  description, children and comments are trimmed to stay inside the tracker's
+  2 MB response limit.
 - **Saved filter scopes**: the account's favourite Jira filters appear as a
   scope; the filter is applied in JQL and evaluated by Jira.
 - **Item rows**: type, epic name, sprint, story points, due date, components,
@@ -79,10 +82,12 @@ Multiple account/server pairs can be connected and switched.
   **Link Jira issues in message** message action attach keys found in chat; the
   **Copy Jira branch name** selection action copies `feature/KEY-slug`; the
   **Summarize Jira issue to chat** selection action appends the issue and its
-  newest comments to the composer; and agent instructions describe the Jira
-  surfaces and Data Center limits. The extension does not add a duplicate rail
-  panel: the issues board, composer picker, chips and issue detail already
-  cover listing, filtering, detail, state changes and comments.
+  newest comments to the composer; the **Start session from Jira issue**
+  selection action creates a new worktree/branch and session with the issue
+  attached; and agent instructions describe the Jira surfaces and Data Center
+  limits. The extension does not add a duplicate rail panel: the issues board,
+  composer picker, chips and issue detail already cover listing, filtering,
+  detail, state changes and comments.
 
 ## Development
 

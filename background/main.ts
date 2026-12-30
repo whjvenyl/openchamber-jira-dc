@@ -63,7 +63,7 @@ const actionText = (item: GuestActionItem): string =>
   'text' in item && typeof item.text === 'string' ? item.text : '';
 
 const runAction = async (item: GuestActionItem) => {
-  await readyPromise;
+  const context = await readyPromise;
   const text = actionText(item);
   if (item.action === 'link-jira-issue' || item.action === 'link-jira-issues-in-message') {
     const keys = detectKeys(text).slice(0, 5);
@@ -88,7 +88,7 @@ const runAction = async (item: GuestActionItem) => {
     });
     return;
   }
-  if (item.action === 'copy-jira-branch' || item.action === 'summarize-jira-issue') {
+  if (item.action === 'copy-jira-branch' || item.action === 'summarize-jira-issue' || item.action === 'start-session-from-jira') {
     const keys = detectKeys(text);
     if (keys.length === 0) throw new Error('No Jira issue key found. Select an issue key like PROJ-123.');
     const key = keys[0];
@@ -100,6 +100,23 @@ const runAction = async (item: GuestActionItem) => {
       const hint = branchHintFor(result.item);
       await host.writeClipboard(hint);
       await host.toast({ kind: 'success', message: `Copied ${hint}` });
+      return;
+    }
+    if (item.action === 'start-session-from-jira') {
+      if (!context.directory) throw new Error('Open a project before starting a session from a Jira issue.');
+      const hint = branchHintFor(result.item);
+      const started = await host.startSession({
+        ...chipOf(result.item),
+        worktree: { kind: 'new', name: hint },
+        navigation: 'open',
+      });
+      if (started.sessionId === null) {
+        throw new Error(`Worktree ${started.directory} was created, but the session could not start (${started.failure}).`);
+      }
+      await host.toast({
+        kind: started.linked === false ? 'info' : 'success',
+        message: started.linked === false ? `Started ${hint}, but the issue link was not saved` : `Started ${hint}`,
+      });
       return;
     }
     const summary = summarizeForChat(result.item);

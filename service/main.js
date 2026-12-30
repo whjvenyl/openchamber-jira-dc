@@ -290,6 +290,7 @@ var TRACKER_PROVIDER_METHODS = [
   "comments.create"
 ];
 var TRACKER_PROVIDER_WRITE_METHODS = ["items.updateState", "comments.create"];
+var TRACKER_PROVIDER_RESPONSE_MAX = 2000000;
 var TRACKER_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
 var TRACKER_PROVIDER_LIVE_SUMMARIES_MAX = 50;
@@ -1010,11 +1011,22 @@ var codeLanguageOf = (header) => {
 var inlineWikiToMarkdown = (input, options = {}) => {
   const inlineCode = [];
   const stashInline = (text) => INLINE_PLACEHOLDER(inlineCode.push(text) - 1);
-  let text = input.replace(/\{\{([^{}]+)\}\}/g, (_match, code) => {
+  const hardBreak = input.endsWith("\\\\");
+  let text = hardBreak ? input.slice(0, -2) : input;
+  text = text.replace(/\{\{([^{}]+)\}\}/g, (_match, code) => {
     const safe = code.replace(/`/g, "\\`");
     return stashInline(`\`${safe}\``);
   });
   text = text.replace(/\{color:[^}]*\}([\s\S]*?)\{color\}/gi, "$1");
+  text = text.replace(/\{status:([^}]*)\}/gi, (_match, status) => stashInline(`**${status.trim()}**`));
+  text = text.replace(/\{anchor:[^}]*\}|\{toc(?::[^}]*)?\}/gi, "");
+  text = text.replace(/\?\?([^?\n]+)\?\?/g, (_match, content) => {
+    const core = content.trim();
+    return core === "" ? content : stashInline(`*${core}*`);
+  });
+  text = text.replace(/\^([^^\n]+)\^/g, (_match, content) => `<sup>${content.trim()}</sup>`);
+  text = text.replace(/(^|[^\w~])~([^~\n]+)~(?=[^\w~]|$)/g, (_match, before, content) => `${before}<sub>${content.trim()}</sub>`);
+  const base = options.baseUrl?.replace(/\/+$/, "") ?? "";
   text = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, (_match, label, target) => {
     const url = resolveWikiTarget(target, options);
     return stashInline(`[${label.trim()}](${url})`);
@@ -1024,11 +1036,19 @@ var inlineWikiToMarkdown = (input, options = {}) => {
     const url = options.attachments?.get(name) ?? resolveWikiTarget(name, options);
     return stashInline(`[${name}](${url})`);
   });
-  text = text.replace(/\[~([^\]]+)\]/g, (_match, user) => `@${user.trim()}`);
+  text = text.replace(/\[~([^\]]+)\]/g, (_match, rawUser) => {
+    const user = rawUser.trim();
+    if (base === "")
+      return `@${user}`;
+    return stashInline(`[@${user}](${base}/secure/ViewProfile.jspa?name=${encodeURIComponent(user)})`);
+  });
   text = text.replace(/\[([^\]]+)\]/g, (_match, body) => {
     const value = body.trim();
-    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value))
-      return value;
+    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value)) {
+      if (base === "")
+        return value;
+      return stashInline(`[${value}](${base}/browse/${encodeURIComponent(value.toUpperCase())})`);
+    }
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith("/")) {
       const url = resolveWikiTarget(value, options);
       return stashInline(`[${value}](${url})`);
@@ -1061,10 +1081,8 @@ var inlineWikiToMarkdown = (input, options = {}) => {
     const core = trimInline(content);
     return core === "" ? `${before}${content}` : `${before}<u>${core}</u>`;
   });
-  text = text.replace(/\\n/g, `  
-`);
   text = text.replace(/\u0000WI(\d+)\u0000/g, (_match, index) => inlineCode[Number(index)] ?? "");
-  return text;
+  return hardBreak ? `${text}  ` : text;
 };
 var splitTableCells = (line) => {
   const trimmed = line.trim();
@@ -1536,6 +1554,58 @@ var LIST_FIELDS = "summary,status,priority,labels,assignee,reporter,issuetype,pr
 var PAGE_SIZE = 50;
 var COMMENT_MAX = 100;
 var PRIORITY_CACHE_TTL_MS = 5 * 60 * 1000;
+var RESPONSE_SAFE_BYTES = TRACKER_PROVIDER_RESPONSE_MAX - 150000;
+var serializedBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+var clipToBytes = (value, maxBytes) => {
+  if (Buffer.byteLength(value, "utf8") <= maxBytes)
+    return value;
+  let low = 0;
+  let high = value.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(value.slice(0, middle), "utf8") <= maxBytes)
+      low = middle;
+    else
+      high = middle - 1;
+  }
+  return value.slice(0, low);
+};
+var fitItemBase = (item) => {
+  if (serializedBytes(item) <= RESPONSE_SAFE_BYTES)
+    return;
+  if (item.children) {
+    while (item.children.length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+      const nextLength = Math.max(0, Math.floor(item.children.length / 2));
+      item.children = item.children.slice(0, nextLength === item.children.length ? nextLength - 1 : nextLength);
+      item.childrenMore = true;
+    }
+    if (item.children.length === 0) {
+      delete item.children;
+      delete item.progress;
+    } else {
+      item.progress = {
+        total: item.children.length,
+        done: item.children.filter((child) => child.state?.category === "done").length,
+        more: true
+      };
+    }
+  }
+  if (serializedBytes(item) > RESPONSE_SAFE_BYTES && item.description) {
+    const original = item.description;
+    let length = Math.floor(original.length / 2);
+    while (length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+      item.description = `${original.slice(0, length)}… (truncated)`;
+      length = Math.floor(length / 2);
+    }
+    if (serializedBytes(item) > RESPONSE_SAFE_BYTES)
+      item.description = null;
+  }
+  if (serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+    delete item.parent;
+    delete item.fields;
+    delete item.labels;
+  }
+};
 var itemUrl = (instance, key) => `${instance.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`;
 var seg2 = encodeURIComponent;
 var absoluteJiraUrl = (instance, raw) => {
@@ -1997,14 +2067,44 @@ var createHandlers = (client) => {
         more: truncated
       };
     }
+    fitItemBase(item);
     if (withComments) {
       const answer = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/comment`, {
         query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const comments = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment, wikiOptions)).filter((comment) => comment !== null).reverse();
-      if (comments.length > 0)
-        item.comments = comments;
+      const newestFirst = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment, wikiOptions)).filter((comment) => comment !== null);
+      let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4096;
+      const kept = [];
+      for (const comment of newestFirst) {
+        const size = serializedBytes(comment) + 2;
+        if (size <= remaining) {
+          kept.push(comment);
+          remaining -= size;
+          continue;
+        }
+        if (kept.length === 0 && remaining > 1024) {
+          const suffix = "… (truncated)";
+          const empty = serializedBytes({ ...comment, body: "" }) + 2;
+          const maxBody = remaining - empty - 16;
+          if (maxBody > 0) {
+            const clipped = {
+              ...comment,
+              body: `${clipToBytes(comment.body, Math.max(0, maxBody - Buffer.byteLength(suffix, "utf8")))}${suffix}`
+            };
+            if (serializedBytes(clipped) + 2 <= remaining)
+              kept.push(clipped);
+          }
+        }
+        break;
+      }
+      if (kept.length > 0) {
+        item.comments = kept.reverse();
+        while (item.comments.length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES)
+          item.comments.shift();
+        if (item.comments.length === 0)
+          delete item.comments;
+      }
     }
     return item;
   };
@@ -2135,14 +2235,20 @@ var createHandlers = (client) => {
         }
       });
       const issues = issueListOf(answer);
-      const items = issues.flatMap((issue) => {
+      const mapped = issues.flatMap((issue) => {
         const summary = summaryOf(call.instance, issue, false, ids);
         return summary ? [summary] : [];
       });
+      let items = mapped;
+      let next = startAt + issues.length;
+      while (items.length > 1 && serializedBytes(items) > RESPONSE_SAFE_BYTES) {
+        items = items.slice(0, Math.floor(items.length / 2));
+      }
+      if (items.length < issues.length)
+        next = startAt + items.length;
       const record = answer;
       const total = typeof record.total === "number" && Number.isFinite(record.total) && record.total >= 0 ? record.total : startAt + issues.length;
-      const next = startAt + issues.length;
-      const hasMore = issues.length > 0 && next < total;
+      const hasMore = items.length > 0 && next < total;
       return { items, cursor: hasMore ? String(next) : null, hasMore };
     },
     "items.get": async (call, input) => {
@@ -2516,7 +2622,7 @@ var createServiceServer = ({ token, tracker }) => {
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, and Summarize Jira issue to chat adds the issue description and newest comments to the composer.
+- Issues use keys like PROJ-123 and links like /browse/PROJ-123. OpenChamber's issues board, composer issue picker, chips and issue detail read Jira through the native tracker account. Natural-language search works in the board/picker search field: phrases like my open bugs in ENG this sprint become JQL filters (my/assigned to me, reported/created by me, open/done/todo/in progress, bug/task/story/epic/sub-task, sprint/backlog, overdue/due today/this week/this month, high/low priority or p1-p5, label:x, uppercase project keys, quoted text); plain text still searches issue text and keys. The /jira command links an issue by key or search; the Link Jira issue selection/message actions attach keys found in chat, Copy Jira branch name copies feature/KEY-slug, Summarize Jira issue to chat adds the issue description and newest comments to the composer, and Start session from Jira issue creates a worktree/branch and session with the issue attached.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, Jira projects and Jira Software boards with their active sprints as group scopes.
 - Issue rows include the Jira project, state, priority, labels, assignee, and (when present) sprint, story points, due date, components and fix version.
 - Descriptions and comments are shown as Markdown, converted from Jira Data Center wiki markup. Comments written in OpenChamber are converted back to wiki markup.

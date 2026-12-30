@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { TrackerOutboundError, type SourceControlOutboundRequest, type SourceControlOutboundResponse, type TrackerOutbound, type TrackerProviderRequest, type TrackerProviderResult } from '@openchamber/sdk';
+import { TRACKER_PROVIDER_RESPONSE_MAX, TrackerOutboundError, type SourceControlOutboundRequest, type SourceControlOutboundResponse, type TrackerOutbound, type TrackerProviderRequest, type TrackerProviderResult } from '@openchamber/sdk';
 import { trackerProviderSchemasV1 } from '@openchamber/sdk/schemas';
 
 import { createJiraTrackerProvider } from './provider.ts';
@@ -708,6 +708,30 @@ describe('Jira Data Center tracker provider', () => {
     if (!child.ok) return;
     const childItem = (child.data as { item: any }).item;
     expect(childItem.parent).toMatchObject({ id: 'PROJ-9', identifier: 'PROJ-9', title: 'Epic title' });
+  });
+
+  test('trims huge issue comments to stay inside the tracker response budget', async () => {
+    const comments = Array.from({ length: 40 }, (_, index) => ({
+      id: String(40 - index),
+      body: 'x'.repeat(80_000),
+      author: { displayName: 'Mona Lisa' },
+      created: '2026-01-03T00:00:00.000+0000',
+    }));
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/issue/PROJ-1') return json(issueFixture());
+      if (request.path === '/rest/api/2/issue/PROJ-1/comment') return json({ comments });
+      return json({}, 404);
+    });
+    const result = await app.ask('items.get', { id: 'PROJ-1' });
+    assertShape('items.get', result);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(Buffer.byteLength(JSON.stringify({ ok: true, data: result.data }), 'utf8')).toBeLessThanOrEqual(TRACKER_PROVIDER_RESPONSE_MAX);
+    const item = (result.data as { item: any }).item;
+    expect(item.comments.length).toBeGreaterThan(0);
+    expect(item.comments.length).toBeLessThan(40);
+    expect(item.comments.at(-1).id).toBe('40');
+    expect(item.comments[0].id).not.toBe('1');
   });
 
   test('returns malformed-answer and outbound failures as tracker errors', async () => {

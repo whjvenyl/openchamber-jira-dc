@@ -102,4 +102,18 @@ describe('Jira wiki markup conversion', () => {
     expect(markdown).toContain('[notes.pdf](https://jira.example.com/secure/attachment/2/notes.pdf)');
     expect(markdown).toContain('[browse](https://jira.example.com/browse/PROJ-1)');
   });
+
+  test('links issue keys, user mentions, macros and line breaks', () => {
+    const markdown = wikiToMarkdown('[PROJ-123] [~mona] {status:Green} ??cite?? ^sup^ ~sub~', {
+      baseUrl: 'https://jira.example.com',
+    });
+    expect(markdown).toContain('[PROJ-123](https://jira.example.com/browse/PROJ-123)');
+    expect(markdown).toContain('[@mona](https://jira.example.com/secure/ViewProfile.jspa?name=mona)');
+    expect(markdown).toContain('**Green**');
+    expect(markdown).toContain('*cite*');
+    expect(markdown).toContain('<sup>sup</sup>');
+    expect(markdown).toContain('<sub>sub</sub>');
+    const slash = String.fromCharCode(92);
+    expect(wikiToMarkdown(`line${slash}${slash}\nnext`)).toBe('line  \nnext');
+  });
 });

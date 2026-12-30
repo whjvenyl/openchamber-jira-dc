@@ -4,6 +4,7 @@ import {
   TRACKER_PROVIDER_HEALTH_REASON_MAX,
   TRACKER_PROVIDER_LIST_MAX,
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
+  TRACKER_PROVIDER_RESPONSE_MAX,
   TrackerOutboundError,
   isTrackerProviderWriteMethod,
   readTrackerProviderRequest,
@@ -85,6 +86,56 @@ const LIST_FIELDS = 'summary,status,priority,labels,assignee,reporter,issuetype,
 const PAGE_SIZE = 50;
 const COMMENT_MAX = 100;
 const PRIORITY_CACHE_TTL_MS = 5 * 60 * 1_000;
+
+const RESPONSE_SAFE_BYTES = TRACKER_PROVIDER_RESPONSE_MAX - 150_000;
+const serializedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
+
+const clipToBytes = (value: string, maxBytes: number): string => {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value;
+  let low = 0;
+  let high = value.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(value.slice(0, middle), 'utf8') <= maxBytes) low = middle;
+    else high = middle - 1;
+  }
+  return value.slice(0, low);
+};
+
+const fitItemBase = (item: TrackerProviderItem): void => {
+  if (serializedBytes(item) <= RESPONSE_SAFE_BYTES) return;
+  if (item.children) {
+    while (item.children.length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+      const nextLength = Math.max(0, Math.floor(item.children.length / 2));
+      item.children = item.children.slice(0, nextLength === item.children.length ? nextLength - 1 : nextLength);
+      item.childrenMore = true;
+    }
+    if (item.children.length === 0) {
+      delete item.children;
+      delete item.progress;
+    } else {
+      item.progress = {
+        total: item.children.length,
+        done: item.children.filter((child) => child.state?.category === 'done').length,
+        more: true,
+      };
+    }
+  }
+  if (serializedBytes(item) > RESPONSE_SAFE_BYTES && item.description) {
+    const original = item.description;
+    let length = Math.floor(original.length / 2);
+    while (length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+      item.description = `${original.slice(0, length)}… (truncated)`;
+      length = Math.floor(length / 2);
+    }
+    if (serializedBytes(item) > RESPONSE_SAFE_BYTES) item.description = null;
+  }
+  if (serializedBytes(item) > RESPONSE_SAFE_BYTES) {
+    delete item.parent;
+    delete item.fields;
+    delete item.labels;
+  }
+};
 
 const itemUrl = (instance: string, key: string): string => `${instance.replace(/\/+$/, '')}/browse/${encodeURIComponent(key)}`;
 const seg = encodeURIComponent;
@@ -563,17 +614,44 @@ const createHandlers = (client: JiraClient): Handlers => {
       };
     }
 
+    fitItemBase(item);
     if (withComments) {
       const answer = await client.orNull(client.request<unknown>(call, 'GET', `/rest/api/2/issue/${seg(key)}/comment`, {
         query: { maxResults: String(COMMENT_MAX), orderBy: '-created' },
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const comments = rawComments
+      const newestFirst = rawComments
         .filter(isRecord)
         .map((comment) => commentOf(call.instance, comment as JiraComment, wikiOptions))
-        .filter((comment): comment is TrackerProviderComment => comment !== null)
-        .reverse();
-      if (comments.length > 0) item.comments = comments;
+        .filter((comment): comment is TrackerProviderComment => comment !== null);
+      let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4_096;
+      const kept: TrackerProviderComment[] = [];
+      for (const comment of newestFirst) {
+        const size = serializedBytes(comment) + 2;
+        if (size <= remaining) {
+          kept.push(comment);
+          remaining -= size;
+          continue;
+        }
+        if (kept.length === 0 && remaining > 1_024) {
+          const suffix = '… (truncated)';
+          const empty = serializedBytes({ ...comment, body: '' }) + 2;
+          const maxBody = remaining - empty - 16;
+          if (maxBody > 0) {
+            const clipped: TrackerProviderComment = {
+              ...comment,
+              body: `${clipToBytes(comment.body, Math.max(0, maxBody - Buffer.byteLength(suffix, 'utf8')))}${suffix}`,
+            };
+            if (serializedBytes(clipped) + 2 <= remaining) kept.push(clipped);
+          }
+        }
+        break;
+      }
+      if (kept.length > 0) {
+        item.comments = kept.reverse();
+        while (item.comments.length > 0 && serializedBytes(item) > RESPONSE_SAFE_BYTES) item.comments.shift();
+        if (item.comments.length === 0) delete item.comments;
+      }
     }
     return item;
   };
@@ -708,16 +786,21 @@ const createHandlers = (client: JiraClient): Handlers => {
         },
       });
       const issues = issueListOf(answer);
-      const items = issues.flatMap((issue) => {
+      const mapped = issues.flatMap((issue) => {
         const summary = summaryOf(call.instance, issue, false, ids);
         return summary ? [summary] : [];
       });
+      let items = mapped;
+      let next = startAt + issues.length;
+      while (items.length > 1 && serializedBytes(items) > RESPONSE_SAFE_BYTES) {
+        items = items.slice(0, Math.floor(items.length / 2));
+      }
+      if (items.length < issues.length) next = startAt + items.length;
       const record = answer as JiraSearch;
       const total = typeof record.total === 'number' && Number.isFinite(record.total) && record.total >= 0
         ? record.total
         : startAt + issues.length;
-      const next = startAt + issues.length;
-      const hasMore = issues.length > 0 && next < total;
+      const hasMore = items.length > 0 && next < total;
       return { items, cursor: hasMore ? String(next) : null, hasMore };
     },
 

@@ -4,6 +4,8 @@ import { createJiraTrackerProvider } from './provider.ts';
 import { createServiceServer } from './server.ts';
 import { installInstructions } from './instructions.ts';
 import { createJiraEditing } from './editing.ts';
+import { createMentionServers } from './mention-servers.ts';
+import { createMentionsHandler } from './mentions.ts';
 
 // Host-side service entrypoint for the Jira Data Center tracker. Tests build
 // the request handler through createServiceServer() without starting this file.
@@ -24,12 +26,17 @@ try {
   process.exit(1);
 }
 const host = createServiceHost({ env: process.env });
-const provider = createJiraTrackerProvider({ outbound, readSettings: () => host.readSettings() });
-const editing = createJiraEditing({ readSettings: () => host.readSettings() });
+const readSettings = () => host.readSettings();
+const mentionServers = createMentionServers(process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? '');
+const rememberServer = (server: string) => mentionServers.remember(server);
+const provider = createJiraTrackerProvider({ outbound, readSettings, rememberServer });
+const editing = createJiraEditing({ readSettings, rememberServer });
+const mentions = createMentionsHandler({ readSettings, servers: mentionServers });
 const server = createServiceServer({
   token,
   tracker: (body) => provider.handle(body),
   editing: editing.handle,
+  mentions,
 });
 void installInstructions(host).catch(() => {});
 server.listen(port, '127.0.0.1');

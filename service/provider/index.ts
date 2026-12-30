@@ -64,6 +64,7 @@ export const createJiraTrackerProvider = (options: {
   outbound: TrackerOutbound;
   avatarFetch?: AvatarFetcher;
   readSettings?: () => Promise<Record<string, string>>;
+  rememberServer?: (server: string) => void;
   /** Overall method deadline override in milliseconds; defaults below the host limit. */
   timeoutMs?: number;
 }): JiraTrackerProvider => {
@@ -78,6 +79,7 @@ export const createJiraTrackerProvider = (options: {
   const SAFETY_MARGIN_MS = 2_000;
 
   const answer = async (request: TrackerProviderRequest): Promise<TrackerProviderResult> => {
+    if (request.session.instance) options.rememberServer?.(request.session.instance);
     const method = request.method as TrackerProviderMethod;
     const timeoutMs = options.timeoutMs ?? Math.max(1_000, trackerProviderTimeoutMs(method) - SAFETY_MARGIN_MS);
     const call: Call = {

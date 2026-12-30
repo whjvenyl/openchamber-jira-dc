@@ -79,7 +79,13 @@ var SERVICE_HOST_PATH = "/service/call";
 var OPENCHAMBER_HOST_CALLBACK_URL_ENV = "OPENCHAMBER_HOST_CALLBACK_URL";
 var SERVICE_HOST_TIMEOUT_MS = 30000;
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
+var MENTIONS_SEARCH_PATH = "/mentions/search";
+var MENTIONS_RESOLVE_PATH = "/mentions/resolve";
 var MENTIONS_IDLE_MS = 10 * 60000;
+var MENTIONS_ITEMS_MAX = 20;
+var MENTION_TITLE_MAX = 120;
+var MENTION_ID_MAX = 256;
+var MENTION_TEXT_MAX = 16000;
 class ServiceHostError extends Error {
   code;
   status;
@@ -3014,6 +3020,8 @@ var createJiraTrackerProvider = (options) => {
   const healthNotes = new Map;
   const SAFETY_MARGIN_MS = 2000;
   const answer = async (request) => {
+    if (request.session.instance)
+      options.rememberServer?.(request.session.instance);
     const method = request.method;
     const timeoutMs = options.timeoutMs ?? Math.max(1000, trackerProviderTimeoutMs(method) - SAFETY_MARGIN_MS);
     const call = {
@@ -3173,9 +3181,11 @@ var createServiceServer = ({
   token,
   tracker,
   editing,
+  mentions,
   bodyTimeoutMs = BODY_TIMEOUT_MS,
   editingTimeoutMs = EDIT_ROUTE_TIMEOUT_MS,
-  trackerTimeoutMs = TRACKER_ROUTE_TIMEOUT_MS
+  trackerTimeoutMs = TRACKER_ROUTE_TIMEOUT_MS,
+  mentionsTimeoutMs = 1e4
 }) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
   const server = createServer(async (request, response) => {
@@ -3185,6 +3195,29 @@ var createServiceServer = ({
     }
     if (request.method === "GET" && request.url === "/health") {
       answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === "POST" && mentions && (request.url === MENTIONS_SEARCH_PATH || request.url === MENTIONS_RESOLVE_PATH)) {
+      try {
+        const body = await readBody(request, bodyTimeoutMs);
+        const reply = await withTimeout(mentions(request.url, body), mentionsTimeoutMs, "The Jira mentions handler did not answer in time.");
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        const known = requestFailure(error);
+        if (known) {
+          if (known.status === 408)
+            response.setHeader("connection", "close");
+          answer(response, known.status, { error: { code: known.code, message: known.message } });
+          if (known.status === 408)
+            response.once("finish", () => request.destroy());
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, { error: { code: "MENTIONS_TIMEOUT", message: "The Jira mentions handler did not answer in time." } });
+          return;
+        }
+        answer(response, 500, { error: { code: "MENTIONS_FAILED", message: "The Jira Data Center mentions handler failed." } });
+      }
       return;
     }
     if (request.method === "POST" && request.url === TRACKER_PROVIDER_PATH) {
@@ -3241,7 +3274,7 @@ var createServiceServer = ({
 var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Center through the Jira Data Center extension.
 
 Jira Data Center:
-- Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. Mention issues via the native tracker picker/chips; selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
+- Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. Type @ for Jira issues; chips carry context. Selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, projects and Jira Software boards with active sprints as group scopes. The Jira rail panel has quick filters plus saved views (scope/state/people/search per account in host storage), recent searches, grouped token-searching scope (Defined filters including Jira favourite filters, Boards, Active sprints, Projects), person pickers, search by issue key/link with autocomplete, natural-language JQL preview with Apply, and raw JQL passthrough when search starts with jql: (for example jql: project = PROJ ORDER BY created DESC).
 - Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill for workflow transitions, core metadata with Show more fields, Expand controls for long values/descriptions/comments, Markdown descriptions/comments, sub-issues, issue links, image attachments with lightbox and upload up to 4 MB, and Open in Jira.
 - Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview, Jira [~username] wiki mentions, staged file attachments up to 4 MB and editing/deleting your own comments; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. Action bar: Start agent, Add to chat (link/summary), branch copy and Open issue.
@@ -5327,7 +5360,8 @@ var createEditingContext = ({
   readSettings,
   request: requestImpl = defaultRequester2,
   binaryRequest: binaryImpl = defaultBinaryRequester,
-  uploadRequest: uploadImpl = defaultUploadRequester
+  uploadRequest: uploadImpl = defaultUploadRequester,
+  rememberServer
 }) => {
   const deadlines = new AsyncLocalStorage;
   const fieldCache = new Map;
@@ -5356,6 +5390,8 @@ var createEditingContext = ({
   };
   const runWithDeadline = (timeoutMs, work) => deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
   const readToken = async (server = "") => {
+    if (server.trim() !== "")
+      rememberServer?.(server);
     let settings = {};
     try {
       settings = await readSettings();
@@ -5821,6 +5857,281 @@ var createJiraEditing = (options) => {
     }
   };
 };
+// service/mention-servers.ts
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+var MAX_SERVERS = 8;
+var FILE_NAME = "jira-mention-servers.json";
+var normalizeMentionServer = (value) => {
+  if (typeof value !== "string" || value.trim() === "" || value.length > 2048)
+    return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" || url.username || url.password)
+      return null;
+    const path = url.pathname.replace(/\/+$/, "");
+    return `${url.origin}${path}`;
+  } catch {
+    return null;
+  }
+};
+var createMentionServers = (dataDir = "") => {
+  const directory = dataDir.trim();
+  const filePath = directory ? join(directory, FILE_NAME) : "";
+  let servers = [];
+  if (filePath) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          const server = normalizeMentionServer(entry);
+          if (server && !servers.some((known) => known.toLowerCase() === server.toLowerCase())) {
+            servers.push(server);
+          }
+          if (servers.length >= MAX_SERVERS)
+            break;
+        }
+      }
+    } catch {}
+  }
+  const save = () => {
+    if (!filePath)
+      return;
+    mkdirSync(directory, { recursive: true, mode: 448 });
+    const temporary = `${filePath}.${process.pid}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(servers), { mode: 384 });
+      chmodSync(temporary, 384);
+      renameSync(temporary, filePath);
+      chmodSync(filePath, 384);
+    } catch {}
+  };
+  const remember = (raw) => {
+    const server = normalizeMentionServer(raw);
+    if (!server)
+      return;
+    const existing = servers.find((known) => known.toLowerCase() === server.toLowerCase());
+    if (existing) {
+      if (servers[0] === existing)
+        return;
+      servers = [existing, ...servers.filter((known) => known !== existing)];
+      save();
+      return;
+    }
+    servers = [server, ...servers.filter((known) => known.toLowerCase() !== server.toLowerCase())].slice(0, MAX_SERVERS);
+    save();
+  };
+  return { list: () => [...servers], remember };
+};
+
+// service/mentions.ts
+import { createHash } from "node:crypto";
+var SEARCH_FIELDS = "summary,status,priority,assignee,issuetype,project,updated";
+var MAX_QUERY_CHARS = 256;
+var readJson = (body) => {
+  try {
+    const parsed = JSON.parse(body);
+    return isRecord2(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+var clip = (text, max) => text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
+var serverHash = (server) => createHash("sha256").update(server.toLowerCase()).digest("hex").slice(0, 16);
+var issueUrlOf = (server, key) => `${server.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`;
+var serversFromSettings = (settings) => {
+  const raw = settings[TOKENS_SETTING];
+  if (typeof raw !== "string" || raw.trim() === "")
+    return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!isRecord2(parsed))
+      return [];
+    const servers = [];
+    for (const key of Object.keys(parsed)) {
+      const server = normalizeMentionServer(key);
+      if (!server || servers.some((known) => known.toLowerCase() === server.toLowerCase()))
+        continue;
+      servers.push(server);
+      if (servers.length >= 16)
+        break;
+    }
+    return servers;
+  } catch {
+    return [];
+  }
+};
+var knownServers = async (options) => {
+  let settings = {};
+  try {
+    settings = await options.readSettings();
+  } catch {
+    settings = {};
+  }
+  const servers = [];
+  for (const raw of [...options.servers.list(), ...serversFromSettings(settings)]) {
+    const server = normalizeMentionServer(raw);
+    if (!server || servers.some((known) => known.toLowerCase() === server.toLowerCase()))
+      continue;
+    servers.push(server);
+  }
+  return servers;
+};
+var jqlFor = (query) => {
+  const trimmed = query.trim().slice(0, MAX_QUERY_CHARS);
+  if (trimmed === "")
+    return "ORDER BY updated DESC";
+  try {
+    const built = buildJql({ state: "all", people: "any", priority: "all", containerId: null, query: trimmed }, []);
+    if (!built.matchesNothing && built.jql.trim() !== "")
+      return built.jql;
+  } catch {}
+  return `text ~ "${escapeJqlString(trimmed)}" ORDER BY updated DESC`;
+};
+var itemFromIssue = (server, raw) => {
+  if (!isRecord2(raw))
+    return null;
+  const key = normalizeIssueKey(raw.key);
+  if (!key)
+    return null;
+  const fields = isRecord2(raw.fields) ? raw.fields : {};
+  const summary = textOf(fields.summary)?.trim() || "(no summary)";
+  const status = isRecord2(fields.status) ? textOf(fields.status.name)?.trim() : null;
+  const priority = isRecord2(fields.priority) ? textOf(fields.priority.name)?.trim() : null;
+  const assignee = isRecord2(fields.assignee) ? (textOf(fields.assignee.displayName) ?? textOf(fields.assignee.name))?.trim() ?? null : null;
+  const subtitle = [status, priority && priority.toLowerCase() !== "medium" ? priority : null, assignee].filter(Boolean).join(" · ");
+  return {
+    id: clip(`jira:${serverHash(server)}:${key}`, MENTION_ID_MAX),
+    title: clip(`${key} ${summary}`, MENTION_TITLE_MAX),
+    ...subtitle !== "" ? { subtitle: clip(subtitle, MENTION_TITLE_MAX) } : {},
+    url: clip(issueUrlOf(server, key), 2000)
+  };
+};
+var search = async (body, options) => {
+  const request = readJson(body);
+  if (!request || typeof request.query !== "string")
+    return { status: 400, body: { error: "invalid-request" } };
+  const servers = await knownServers(options);
+  if (servers.length === 0)
+    return { status: 200, body: { items: [] } };
+  const ctx = createEditingContext({ readSettings: options.readSettings, ...options.request ? { request: options.request } : {} });
+  const jql = jqlFor(request.query.slice(0, MAX_QUERY_CHARS));
+  const timeoutMs = Math.max(100, options.searchTimeoutMs ?? 1800);
+  const items = [];
+  const seen = new Set;
+  const settled = await ctx.runWithDeadline(timeoutMs, () => Promise.allSettled(servers.map(async (server) => {
+    const token = await ctx.readToken(server);
+    const payload = await ctx.api(server, token, "GET", "/rest/api/2/search", {
+      query: {
+        jql,
+        startAt: "0",
+        maxResults: String(MENTIONS_ITEMS_MAX),
+        fields: SEARCH_FIELDS
+      }
+    });
+    if (!isRecord2(payload) || !Array.isArray(payload.issues))
+      return { server, issues: [] };
+    return { server, issues: payload.issues };
+  })));
+  for (const result of settled) {
+    if (result.status !== "fulfilled")
+      continue;
+    for (const issue of result.value.issues) {
+      if (items.length >= MENTIONS_ITEMS_MAX)
+        break;
+      const item = itemFromIssue(result.value.server, issue);
+      if (!item || seen.has(item.id))
+        continue;
+      seen.add(item.id);
+      items.push(item);
+    }
+    if (items.length >= MENTIONS_ITEMS_MAX)
+      break;
+  }
+  return { status: 200, body: { items } };
+};
+var fieldName = (fields, name) => {
+  const value = fields[name];
+  return isRecord2(value) ? textOf(value.name)?.trim() ?? textOf(value.value)?.trim() ?? null : null;
+};
+var personName2 = (fields, name) => {
+  const value = fields[name];
+  if (!isRecord2(value))
+    return null;
+  return textOf(value.displayName)?.trim() ?? textOf(value.name)?.trim() ?? null;
+};
+var resolvedText = (server, key, raw) => {
+  const issue = isRecord2(raw) ? raw : {};
+  const fields = isRecord2(issue.fields) ? issue.fields : {};
+  const summary = textOf(fields.summary)?.trim() || "(no summary)";
+  const url = issueUrlOf(server, key);
+  const project = isRecord2(fields.project) ? [textOf(fields.project.name)?.trim(), textOf(fields.project.key)?.trim() ? `(${textOf(fields.project.key)?.trim()})` : ""].filter(Boolean).join(" ") : "";
+  const type = fieldName(fields, "issuetype");
+  const status = fieldName(fields, "status");
+  const priority = fieldName(fields, "priority");
+  const assignee = personName2(fields, "assignee");
+  const reporter = personName2(fields, "reporter");
+  const labels = Array.isArray(fields.labels) ? fields.labels.filter((label) => typeof label === "string" && label.trim() !== "") : [];
+  const parent = isRecord2(fields.parent) ? normalizeIssueKey(fields.parent.key) : null;
+  const parentTitle = isRecord2(fields.parent) && isRecord2(fields.parent.fields) ? textOf(fields.parent.fields.summary)?.trim() : null;
+  const lines = [
+    `Jira issue ${key}: ${summary}`,
+    `URL: ${url}`,
+    ...project ? [`Project: ${project}`] : [],
+    ...type || status || priority ? [`Type: ${type ?? "unknown"}. Status: ${status ?? "unknown"}. Priority: ${priority ?? "unknown"}.`] : [],
+    `Assignee: ${assignee ?? "Unassigned"}. Reporter: ${reporter ?? "Unknown"}.`,
+    ...labels.length > 0 ? [`Labels: ${labels.join(", ")}`] : [],
+    ...parent ? [`Parent: ${parent}${parentTitle ? ` — ${parentTitle}` : ""}`] : []
+  ];
+  const rawDescription = typeof fields.description === "string" ? fields.description : "";
+  const description = rawDescription.trim() === "" ? "" : wikiToMarkdown(rawDescription, { baseUrl: server });
+  const header = lines.join(`
+`);
+  return clip(description === "" ? `${header}
+
+(no description)` : `${header}
+
+${description}`, MENTION_TEXT_MAX);
+};
+var resolve = async (body, options) => {
+  const request = readJson(body);
+  const id = request && typeof request.id === "string" ? request.id.trim() : "";
+  if (id === "")
+    return { status: 400, body: { error: "invalid-request" } };
+  const match = /^jira:([0-9a-f]{16}):(.+)$/i.exec(id);
+  const key = match?.[2] ? normalizeIssueKey(match[2]) : null;
+  if (!match?.[1] || !key)
+    return { status: 404, body: { error: "not-found" } };
+  const servers = await knownServers(options);
+  const server = servers.find((candidate) => serverHash(candidate) === match[1].toLowerCase());
+  if (!server)
+    return { status: 404, body: { error: "not-found" } };
+  const ctx = createEditingContext({ readSettings: options.readSettings, ...options.request ? { request: options.request } : {} });
+  try {
+    const timeoutMs = Math.max(100, options.resolveTimeoutMs ?? 9000);
+    const raw = await ctx.runWithDeadline(timeoutMs, async () => {
+      const token = await ctx.readToken(server);
+      return ctx.api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`);
+    });
+    return { status: 200, body: { text: resolvedText(server, key, raw) } };
+  } catch (error) {
+    if (error instanceof EditingError) {
+      if (error.status === 404)
+        return { status: 404, body: { error: "not-found" } };
+      if (error.code === "EDIT_TOKEN_MISSING")
+        return { status: 503, body: { error: "not-configured" } };
+    }
+    return { status: 502, body: { error: "request-failed" } };
+  }
+};
+var createMentionsHandler = (options) => async (path, body) => {
+  if (path === MENTIONS_SEARCH_PATH)
+    return search(body, options);
+  if (path === MENTIONS_RESOLVE_PATH)
+    return resolve(body, options);
+  return { status: 404, body: { error: "Not found." } };
+};
+
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
@@ -5838,12 +6149,17 @@ try {
   process.exit(1);
 }
 var host = createServiceHost({ env: process.env });
-var provider = createJiraTrackerProvider({ outbound, readSettings: () => host.readSettings() });
-var editing = createJiraEditing({ readSettings: () => host.readSettings() });
+var readSettings = () => host.readSettings();
+var mentionServers = createMentionServers(process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? "");
+var rememberServer = (server) => mentionServers.remember(server);
+var provider = createJiraTrackerProvider({ outbound, readSettings, rememberServer });
+var editing = createJiraEditing({ readSettings, rememberServer });
+var mentions = createMentionsHandler({ readSettings, servers: mentionServers });
 var server = createServiceServer({
   token,
   tracker: (body) => provider.handle(body),
-  editing: editing.handle
+  editing: editing.handle,
+  mentions
 });
 installInstructions(host).catch(() => {});
 server.listen(port, "127.0.0.1");

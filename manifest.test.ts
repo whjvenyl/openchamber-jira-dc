@@ -16,6 +16,8 @@ describe('extension manifest', () => {
     expect(fields.find((field) => field.id === 'pinned-projects')).toBeTruthy();
     expect(contributes.statusSection).toMatchObject({ entry: 'status/index.html', requiresProject: true });
     expect(contributes.page).toMatchObject({ entry: 'board/index.html', title: 'Jira Board' });
+    expect(contributes.mentions).toEqual({ label: 'Jira issues' });
+    expect(contributes.commands).toBeUndefined();
     expect(contributes.capabilities).toEqual(['sessions', 'prompt']);
   });
 });

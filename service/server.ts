@@ -1,9 +1,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
-import { TRACKER_PROVIDER_PATH, type TrackerProviderResult } from '@openchamber/sdk';
+import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH, TRACKER_PROVIDER_PATH, type TrackerProviderResult } from '@openchamber/sdk';
 
 import { EDIT_PATHS, EDIT_ROUTES } from '../src/shared/edit-contract.ts';
 import type { EditingHandler } from './editing.ts';
+import type { MentionsHandler } from './mentions.ts';
 import { OperationTimeoutError, withTimeout } from './timeout.ts';
 
 // Loopback HTTP server for the Jira tracker service. OpenChamber posts each
@@ -23,9 +24,11 @@ export type ServiceServerOptions = {
   token: string;
   tracker: (body: string) => Promise<TrackerProviderResult | null>;
   editing?: EditingHandler;
+  mentions?: MentionsHandler;
   bodyTimeoutMs?: number;
   editingTimeoutMs?: number;
   trackerTimeoutMs?: number;
+  mentionsTimeoutMs?: number;
 };
 
 type RequestFailure = { status: number; code: string; message: string };
@@ -96,9 +99,11 @@ export const createServiceServer = ({
   token,
   tracker,
   editing,
+  mentions,
   bodyTimeoutMs = BODY_TIMEOUT_MS,
   editingTimeoutMs = EDIT_ROUTE_TIMEOUT_MS,
   trackerTimeoutMs = TRACKER_ROUTE_TIMEOUT_MS,
+  mentionsTimeoutMs = 10_000,
 }: ServiceServerOptions): Server => {
   const authorized = (request: IncomingMessage) => token !== '' && request.headers.authorization === `Bearer ${token}`;
 
@@ -109,6 +114,31 @@ export const createServiceServer = ({
     }
     if (request.method === 'GET' && request.url === '/health') {
       answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === 'POST' && mentions && (request.url === MENTIONS_SEARCH_PATH || request.url === MENTIONS_RESOLVE_PATH)) {
+      try {
+        const body = await readBody(request, bodyTimeoutMs);
+        const reply = await withTimeout(
+          mentions(request.url, body),
+          mentionsTimeoutMs,
+          'The Jira mentions handler did not answer in time.',
+        );
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        const known = requestFailure(error);
+        if (known) {
+          if (known.status === 408) response.setHeader('connection', 'close');
+          answer(response, known.status, { error: { code: known.code, message: known.message } });
+          if (known.status === 408) response.once('finish', () => request.destroy());
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, { error: { code: 'MENTIONS_TIMEOUT', message: 'The Jira mentions handler did not answer in time.' } });
+          return;
+        }
+        answer(response, 500, { error: { code: 'MENTIONS_FAILED', message: 'The Jira Data Center mentions handler failed.' } });
+      }
       return;
     }
     if (request.method === 'POST' && request.url === TRACKER_PROVIDER_PATH) {

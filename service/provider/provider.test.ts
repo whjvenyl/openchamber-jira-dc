@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const setup = (
   handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>,
-  options: { avatarFetch?: AvatarFetcher; readSettings?: () => Promise<Record<string, string>>; timeoutMs?: number } = {},
+  options: { avatarFetch?: AvatarFetcher; readSettings?: () => Promise<Record<string, string>>; rememberServer?: (server: string) => void; timeoutMs?: number } = {},
 ) => {
   const calls: SourceControlOutboundRequest[] = [];
   const outbound: TrackerOutbound = {
@@ -29,6 +29,7 @@ const setup = (
     outbound,
     avatarFetch: options.avatarFetch ?? (async () => null),
     ...(options.readSettings ? { readSettings: options.readSettings } : {}),
+    ...(options.rememberServer ? { rememberServer: options.rememberServer } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   });
   const ask = async (method: string, input: Record<string, unknown> = {}, callSession: Record<string, unknown> = session): Promise<TrackerProviderResult> => {
@@ -97,6 +98,14 @@ const issueFixture = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('Jira Data Center tracker provider', () => {
+  test('remembers the Jira instance seen on tracker calls', async () => {
+    const seen: string[] = [];
+    const { ask } = setup(() => json({}), { rememberServer: (server) => seen.push(server) });
+    const result = await ask('items.get', { id: 'not-a-key' });
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([instance]);
+  });
+
   test('probes Jira DC and refuses Jira Cloud', async () => {
     const server = setup(() => json({ version: '9.12.0', deploymentType: 'Server' }));
     const probe = await server.ask('auth.probe');

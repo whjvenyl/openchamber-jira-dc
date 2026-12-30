@@ -3,6 +3,7 @@ import http, { type Server } from 'node:http';
 
 import { createServiceServer, MAX_BODY, MAX_UPLOAD_BODY } from './server.ts';
 import type { EditingHandler } from './editing.ts';
+import type { MentionsHandler } from './mentions.ts';
 
 const token = 'svc-tok';
 const auth = { authorization: `Bearer ${token}` };
@@ -10,7 +11,7 @@ const auth = { authorization: `Bearer ${token}` };
 const start = async (
   tracker: (body: string) => Promise<any> = async () => ({ ok: true, data: {} }),
   editing?: EditingHandler,
-  options: { bodyTimeoutMs?: number; editingTimeoutMs?: number; trackerTimeoutMs?: number } = {},
+  options: { bodyTimeoutMs?: number; editingTimeoutMs?: number; trackerTimeoutMs?: number; mentions?: MentionsHandler; mentionsTimeoutMs?: number } = {},
 ) => {
   const bodies: string[] = [];
   const server: Server = createServiceServer({
@@ -80,6 +81,48 @@ describe('Jira tracker service server', () => {
       }
       expect((await app.request('/edit/meta', { method: 'POST', body: '{}' })).status).toBe(401);
       expect((await app.request('/edit/nope', { method: 'POST', headers: auth, body: '{}' })).status).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('routes mention search and resolve without wrapping the reply body', async () => {
+    const calls: Array<{ path: string; body: string }> = [];
+    const mentions: MentionsHandler = async (path, body) => {
+      calls.push({ path, body });
+      if (path.endsWith('/resolve')) return { status: 200, body: { text: 'resolved issue' } };
+      return { status: 200, body: { items: [{ id: 'jira:x:PROJ-1', title: 'PROJ-1 Test' }] } };
+    };
+    const app = await start(undefined, undefined, { mentions });
+    try {
+      const search = await app.request('/mentions/search', { method: 'POST', headers: auth, body: '{"query":"test","directory":null}' });
+      expect(search.status).toBe(200);
+      expect(await search.json()).toEqual({ items: [{ id: 'jira:x:PROJ-1', title: 'PROJ-1 Test' }] });
+      const resolve = await app.request('/mentions/resolve', { method: 'POST', headers: auth, body: '{"id":"jira:x:PROJ-1"}' });
+      expect(resolve.status).toBe(200);
+      expect(await resolve.json()).toEqual({ text: 'resolved issue' });
+      expect(calls).toEqual([
+        { path: '/mentions/search', body: '{"query":"test","directory":null}' },
+        { path: '/mentions/resolve', body: '{"id":"jira:x:PROJ-1"}' },
+      ]);
+      expect((await app.request('/mentions/search', { method: 'POST', body: '{}' })).status).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('settles a hung mentions handler and maps malformed mention bodies', async () => {
+    const app = await start(undefined, undefined, {
+      mentions: async (path) => path.endsWith('/search') ? new Promise<any>(() => {}) : { status: 500, body: { error: 'failed' } },
+      mentionsTimeoutMs: 20,
+    });
+    try {
+      const timedOut = await app.request('/mentions/search', { method: 'POST', headers: auth, body: '{"query":"x"}' });
+      expect(timedOut.status).toBe(504);
+      expect(await timedOut.json()).toMatchObject({ error: { code: 'MENTIONS_TIMEOUT' } });
+      const failed = await app.request('/mentions/resolve', { method: 'POST', headers: auth, body: '{"id":"x"}' });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).toEqual({ error: 'failed' });
     } finally {
       await app.close();
     }

@@ -76,6 +76,9 @@
       "background": {
         "entry": "background/index.html"
       },
+      "mentions": {
+        "label": "Jira issues"
+      },
       "instructions": true,
       "actions": [
         {
@@ -143,7 +146,7 @@
               "type": "text",
               "label": "Personal access token for editing",
               "secret": true,
-              "description": "OpenChamber stores this token and only the Jira extension service reads it to edit issue fields from the Jira panel. You can paste the same Jira personal access token you use to connect."
+              "description": "OpenChamber stores this token and only the Jira extension service reads it to edit issue fields from the Jira panel and resolve @ Jira issue mentions. You can paste the same Jira personal access token you use to connect."
             },
             {
               "id": "editing-tokens",

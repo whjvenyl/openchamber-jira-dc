@@ -14,6 +14,8 @@ export type JiraEditingOptions = {
   request?: JiraJsonRequester;
   binaryRequest?: JiraBinaryRequester;
   uploadRequest?: JiraUploadRequester;
+  /** Remember a Jira server origin for the mentions service. */
+  rememberServer?: (server: string) => void;
   /** Overall route deadline override; defaults to 18 seconds, under the host's 20 second limit. */
   timeoutMs?: number;
 };
@@ -72,6 +74,7 @@ export const createEditingContext = ({
   request: requestImpl = defaultRequester,
   binaryRequest: binaryImpl = defaultBinaryRequester,
   uploadRequest: uploadImpl = defaultUploadRequester,
+  rememberServer,
 }: JiraEditingOptions): EditingContext => {
   const deadlines = new AsyncLocalStorage<number>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
@@ -121,6 +124,7 @@ export const createEditingContext = ({
     deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
 
   const readToken = async (server = ''): Promise<string> => {
+    if (server.trim() !== '') rememberServer?.(server);
     let settings: Record<string, string> = {};
     try {
       settings = await readSettings();

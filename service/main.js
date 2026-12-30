@@ -3425,42 +3425,57 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
     if (!server)
       throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
     const projectKey = isRecord(input) ? normalizeProjectKey(input.project) : null;
-    const cacheKey = `${server}\x00${projectKey ?? "*"}`;
+    const query = isRecord(input) && typeof input.query === "string" ? input.query.trim().slice(0, 128) : "";
+    const cacheKey = `${server}\x00${projectKey ?? "*"}\x00${query.toLowerCase()}`;
     const cached = peopleCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now())
       return { people: cached.people };
     const token = await readToken();
+    const limit = query === "" ? 100 : 25;
+    const maxResults = String(limit);
     const attempts = [];
-    if (projectKey) {
-      attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, maxResults: "100" } });
+    if (query !== "") {
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, username: query, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/search", query: { username: query, maxResults } });
+      if (!projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: query, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/picker", query: { query, maxResults } });
+    } else {
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { project: projectKey, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/search", query: { username: ".", maxResults } });
+      if (projectKey) {
+        attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: ".", project: projectKey, maxResults } });
+      }
+      attempts.push({ path: "/rest/api/2/user/picker", query: { query: ".", maxResults } });
     }
-    attempts.push({ path: "/rest/api/2/user/search", query: { username: ".", maxResults: "100" } });
-    if (projectKey) {
-      attempts.push({ path: "/rest/api/2/user/assignable/search", query: { username: ".", project: projectKey, maxResults: "100" } });
-    }
-    attempts.push({ path: "/rest/api/2/user/picker", query: { query: ".", maxResults: "100" } });
     let values = null;
+    let foundAny = false;
     let lastError = null;
     for (const attempt of attempts) {
       try {
         const payload = await api(server, token, "GET", attempt.path, { query: attempt.query });
         const found = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.users) ? payload.users : null;
         if (found) {
+          foundAny = true;
           values = found;
-          break;
+          if (found.length > 0)
+            break;
         }
       } catch (error) {
         lastError = error;
-        if (error instanceof EditingError && error.code === "EDIT_AUTH_FAILED")
-          throw error;
       }
     }
-    if (!values) {
+    if (!values && !foundAny) {
       throw lastError instanceof EditingError ? lastError : new EditingError("Jira did not return people for filtering.", 502, "JIRA_MALFORMED");
     }
     const seen = new Set;
     const list = [];
-    for (const entry of values) {
+    for (const entry of values ?? []) {
       if (!isRecord(entry) || entry.active === false)
         continue;
       const username = textOf(entry.name) ?? textOf(entry.key) ?? textOf(entry.accountId) ?? "";
@@ -3472,11 +3487,16 @@ var createJiraEditing = ({ readSettings, request = defaultRequester }) => {
         continue;
       seen.add(dedupe);
       list.push({ username: truncate(username.trim(), 128), name: truncate(name || username.trim(), 256) });
-      if (list.length >= 100)
+      if (list.length >= limit)
         break;
     }
     list.sort((left, right) => left.name.localeCompare(right.name) || left.username.localeCompare(right.username));
-    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    if (peopleCache.size >= 120) {
+      const oldest = peopleCache.keys().next().value;
+      if (oldest !== undefined)
+        peopleCache.delete(oldest);
+    }
+    peopleCache.set(cacheKey, { people: list, expiresAt: Date.now() + (query === "" ? PROJECT_CACHE_TTL_MS : 60000) });
     return { people: list };
   };
   const comment = async (input) => {

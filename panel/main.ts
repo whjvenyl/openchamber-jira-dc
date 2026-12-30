@@ -755,6 +755,46 @@ const peopleSelect = mountSelect(filterRow, {
     void reload();
   },
 });
+const peopleElement = filterRow.lastElementChild;
+let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let peopleSearchSeq = 0;
+if (peopleElement instanceof HTMLElement) {
+  peopleElement.addEventListener('input', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || !target.closest('.oc-sdk-popup')) return;
+    if (peopleSearchTimer) clearTimeout(peopleSearchTimer);
+    const seq = ++peopleSearchSeq;
+    const personQuery = target.value.trim();
+    if (personQuery === '') return;
+    peopleSearchTimer = setTimeout(async () => {
+      if (seq !== peopleSearchSeq) return;
+      const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
+      if (!issueUrl) return;
+      try {
+        const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+          issueUrl,
+          ...(projectFilter !== null ? { project: projectFilter } : {}),
+          query: personQuery,
+        });
+        if (seq !== peopleSearchSeq) return;
+        const incoming = personOptionsFrom(answer.people);
+        if (incoming.length === 0) return;
+        const merged = mergePersonOptions(peopleCatalog, incoming);
+        const same = merged.length === peopleCatalog.length
+          && merged.every((option, index) => (
+            option.id === peopleCatalog[index]?.id
+            && option.label === peopleCatalog[index]?.label
+            && option.hint === peopleCatalog[index]?.hint
+          ));
+        if (same) return;
+        peopleCatalog = merged;
+        updatePeopleSelect();
+      } catch {
+        // Local matches stay visible when the remote search is unavailable.
+      }
+    }, 180);
+  });
+}
 
 const saveFilterBox = el('div', 'oc-save-filter oc-hidden');
 const saveFieldWrap = el('div');

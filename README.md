@@ -112,9 +112,10 @@ Multiple account/server pairs can be connected and switched.
   seen in loaded issues otherwise, then passes the selected project key as the
   native `containerId` list scope. The searchable person picker lists assignable
   users from Jira (`/edit/people`, scoped to the chosen project; falls back to
-  assignees seen in loaded issues) and filters by the chosen username through an
-  explicit `assignee = "username"` clause in the query, since the native people
-  option only supports any/me/created. The native board issue detail remains
+  assignees seen in loaded issues), searches Jira on demand for usernames /
+  display names not in the first page, and filters by the chosen username
+  through an explicit `assignee = "username"` clause in the query, since the
+  native people option only supports any/me/created. The native board issue detail remains
   read-only for fields until upstream `items.update` lands (openchamber#7647).
 - **Native extension surfaces**: the `/jira` command links an issue by key or
   search through `host.tracker`; the **Link Jira issue** selection action and

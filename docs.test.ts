@@ -16,6 +16,8 @@ describe('demo page, screenshots and README links', () => {
       expect(exists(`docs/screenshots/${shot}`)).toBe(true);
     }
     expect(exists('docs/jira-mark.svg')).toBe(true);
+    expect(exists('docs/features.md')).toBe(true);
+    expect(readme).toContain('docs/features.md');
     expect(fs.existsSync('LICENSE')).toBe(true);
   });
 

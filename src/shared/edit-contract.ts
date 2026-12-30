@@ -21,6 +21,7 @@ export const EDIT_ROUTES = {
   filters: '/edit/filters',
   upload: '/edit/upload',
   links: '/edit/links',
+  board: '/edit/board',
 } as const;
 
 export type EditRoute = (typeof EDIT_ROUTES)[keyof typeof EDIT_ROUTES];
@@ -116,3 +117,30 @@ export type EditCommentUpdateData = { identifier: string; commentId: string; upd
 export type EditCommentDeleteData = { identifier: string; commentId: string; deleted: true };
 export type EditTransitionResult = { identifier: string; transitioned: true };
 export type EditUploadData = { identifier: string; attachment: EditAttachment };
+export type EditBoardIssue = {
+  identifier: string;
+  title: string;
+  url: string;
+  state: { id: string; name: string; category: string | null };
+  issueType: string;
+  priority: string | null;
+  assignee: string | null;
+  labels: string[];
+  updatedAt: string | null;
+  description: string;
+  commentCount: number;
+  attachmentCount: number;
+  parent: { identifier: string; title: string } | null;
+};
+export type EditBoardColumn = {
+  id: string;
+  name: string;
+  statusIds: string[];
+  statusNames: string[];
+  categories: string[];
+};
+export type EditBoardData = {
+  scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' };
+  columns: EditBoardColumn[];
+  issues: EditBoardIssue[];
+};

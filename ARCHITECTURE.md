@@ -29,13 +29,17 @@ service/
     transport.ts         default JSON/binary/upload requesters
     fields-schema.ts     Jira editmeta/createmeta field parsing and serialization
     meta.ts comments.ts workflow.ts catalog.ts containers.ts attachments.ts
-    create.ts filters.ts links.ts
+    create.ts filters.ts links.ts board.ts
   provider/              native tracker capabilities
     index.ts             provider router + health notes
     context.ts           caches, item loading, project/agile queries
     mappers.ts           pure Jira -> tracker shape mappers
     auth.ts items.ts workspace.ts
 
+board/
+  main.ts                full-screen Jira Board page composition root
+  model.ts               pure columns, transition matching, agent state, prompt builders
+  styles.ts              board CSS using host tokens
 panel/
   main.ts                composition root and host lifecycle
   model/                 pure panel data helpers (issue, filters, people, cache, command, jql, disclosure)
@@ -47,7 +51,8 @@ panel/
     attachments.ts transitions.ts links.ts create.ts palette.ts commands.ts
 ```
 
-`background/` and `status/` are small guest surfaces and stay flat. The
+`background/`, `status/` and `board/` are guest surfaces; board reuses the panel client,
+model, UI primitives and feature controllers rather than duplicating Jira logic. The
 `panel/features/*` modules accept explicit dependencies (ports) from
 `panel/main.ts`; they do not reach into each other's state or into the host.
 `service/editing.ts` and `service/provider.ts` are facade modules kept for the

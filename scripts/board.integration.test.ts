@@ -1,0 +1,342 @@
+import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { Window } from 'happy-dom';
+
+// End-to-end harness for the built Jira board page and SDK host protocol. The
+// fake host approves the page capabilities, answers Jira service routes and
+// records agent session starts so the board's core flow stays covered.
+
+const root = resolve(import.meta.dir, '..');
+const CHANNEL = 'openchamber.sdk';
+const V = 1;
+
+type Message = Record<string, any>;
+
+const fire = (target: Window, message: Message, source: unknown) => {
+  const ctor = (target as unknown as {
+    MessageEvent: new (type: string, init: { data: unknown; source?: unknown }) => unknown;
+  }).MessageEvent;
+  (target as unknown as { dispatchEvent: (event: unknown) => boolean }).dispatchEvent(new ctor('message', { data: message, source }));
+};
+
+const flush = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+const waitFor = async (check: () => boolean, label: string): Promise<void> => {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, 2));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+};
+
+const THEME = {
+  background: '#1b1d21', elevated: '#25272c', foreground: '#e6e8eb',
+  muted: '#9aa0a8', subtle: '#232529', border: '#33363d', hover: '#2f3239',
+  selection: '#35507a', focus: '#4d7cc4', primary: '#4d7cc4',
+  mutedSurface: '#222429', elevatedForeground: '#e6e8eb',
+  active: '#3a3e46', selectionForeground: '#e8eefb', primaryForeground: '#ffffff',
+  primaryText: '#7ba6e8', successText: '#5dbb7a', warningText: '#e0a84c', errorText: '#e06c60', infoText: '#5fb0e8',
+  success: '#2c6a44', warning: '#7a5a21', error: '#7a342e', info: '#2c5a7a',
+  font: 'system-ui,sans-serif', mono: 'ui-monospace,monospace', radius: '8px',
+};
+
+const issueUrl = 'https://jira.example.com/browse/ORBIT-210';
+const boardIssue = {
+  identifier: 'ORBIT-210',
+  title: 'Design system and frontend framework',
+  url: issueUrl,
+  state: { id: '3', name: 'In Progress', category: 'in-progress' },
+  issueType: 'Task',
+  priority: 'High',
+  assignee: 'Rivera Alex',
+  labels: ['Frontend', 'Designsystem'],
+  updatedAt: '2026-12-29T12:00:00.000Z',
+  description: '## Goal\n\nUnify the frontend framework.',
+  commentCount: 1,
+  attachmentCount: 0,
+  parent: null,
+};
+
+const runBoard = async (scenario: (ctx: {
+  child: Window;
+  rootNode: HTMLElement;
+  serviceCalls: Array<{ path: string; body: Message }>;
+  startedSessions: Message[];
+  toasts: string[];
+  storage: Map<string, unknown>;
+}) => Promise<void>) => {
+  const [html, bundle] = await Promise.all([
+    readFile(resolve(root, 'board/index.html'), 'utf8'),
+    readFile(resolve(root, 'board/main.js'), 'utf8'),
+  ]);
+  const pageBody = (/<body[^>]*>([\s\S]*?)<\/body>/i.exec(html)?.[1] ?? '').replace(/<script[\s\S]*?<\/script>/gi, '');
+  const child = new Window({
+    url: 'http://localhost/board/index.html',
+    settings: { disableJavaScriptFileLoading: true, disableJavaScriptEvaluation: false },
+  });
+  child.document.body.innerHTML = pageBody;
+  const rootNode = child.document.getElementById('root') as unknown as HTMLElement;
+  if (!rootNode) throw new Error('Board root missing');
+
+  const calls: Array<{ path: string; body: Message }> = [];
+  const toasts: string[] = [];
+  const startedSessions: Message[] = [];
+  const storage = new Map<string, unknown>();
+  let closed = false;
+  const hostPort = {
+    postMessage: (message: Message) => {
+      if (closed || !message || message.channel !== CHANNEL) return;
+      const respond = (payload?: unknown, ok = true, error?: string) => {
+        queueMicrotask(() => {
+          if (closed) return;
+          fire(child, {
+            channel: CHANNEL, v: V, type: 'result', id: message.id, ok,
+            ...(ok ? { payload } : { error, code: 'HOST_REJECTED' }),
+          }, hostPort);
+        });
+      };
+      if (message.type === 'hello') {
+        queueMicrotask(() => {
+          if (closed) return;
+          fire(child, {
+            channel: CHANNEL, v: V, type: 'ready',
+            payload: {
+              theme: { mode: 'dark', tokens: THEME },
+              locale: 'en',
+              directory: '/demo/orbit',
+              session: null,
+              surface: 'page',
+              connection: { connected: true, account: 'Demo Account' },
+              settings: {},
+              item: null,
+            },
+          }, hostPort);
+        });
+        return;
+      }
+      if (message.type === 'workspace-read') {
+        const query = message.payload as Message;
+        if (query.kind === 'projects') {
+          respond({ kind: 'projects', state: 'ready', projects: [{ id: 'orbit-project', name: 'Orbit App', directory: '/demo/orbit' }] });
+          return;
+        }
+        respond({ kind: query.kind, state: 'ready', projectId: query.projectId, worktrees: [], sessions: [], coverage: [] });
+        return;
+      }
+      if (message.type === 'workspace-subscribe') {
+        respond(undefined);
+        return;
+      }
+      if (message.type === 'tracker') {
+        const payload = message.payload as Message;
+        if (payload.op === 'list') {
+          respond({
+            op: 'list',
+            result: {
+              connected: true,
+              items: [{
+                provider: 'ext-jira-datacenter', id: 'ORBIT-210', identifier: 'ORBIT-210', title: boardIssue.title,
+                url: issueUrl, state: boardIssue.state, priority: 'high', labels: [{ id: 'Frontend', name: 'Frontend', color: null }],
+                assignee: { name: 'Rivera Alex', avatarUrl: null }, container: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+                updatedAt: boardIssue.updatedAt,
+              }],
+              cursor: null,
+              hasMore: false,
+            },
+          });
+          return;
+        }
+        if (payload.op === 'get') {
+          respond({
+            op: 'get',
+            result: {
+              connected: true,
+              item: {
+                provider: 'ext-jira-datacenter', ...boardIssue, id: 'ORBIT-210',
+                state: boardIssue.state,
+                priority: 'high',
+                labels: [],
+                assignee: { name: 'Rivera Alex', avatarUrl: null },
+                container: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+                comments: [{ id: 'c1', body: 'Initial thread', createdAt: null, author: { name: 'Chen Maya', avatarUrl: null } }],
+              },
+            },
+          });
+          return;
+        }
+        respond(undefined, false, 'Unknown tracker call');
+        return;
+      }
+      if (message.type === 'storage') {
+        const p = message.payload as { op: string; key?: string; value?: unknown };
+        if (p.op === 'get') {
+          const found = storage.has(p.key ?? '');
+          respond({ storage: true, op: 'get', found, ...(found ? { value: storage.get(p.key ?? '') } : {}) });
+        } else if (p.op === 'set') {
+          if (p.key !== undefined) storage.set(p.key, p.value);
+          respond({ storage: true, op: 'set' });
+        } else if (p.op === 'delete') {
+          if (p.key !== undefined) storage.delete(p.key);
+          respond({ storage: true, op: 'delete' });
+        } else {
+          respond({ storage: true, op: 'keys', keys: [...storage.keys()] });
+        }
+        return;
+      }
+      if (message.type === 'start-session') {
+        startedSessions.push(message.payload as Message);
+        respond({ sessionId: 'ses-agent', sent: 'sent', directory: '/demo/orbit', linked: true });
+        return;
+      }
+      if (message.type === 'open-session') {
+        respond(undefined);
+        return;
+      }
+      if (message.type === 'service-request') {
+        const request = message.payload as { path: string; body?: string };
+        const body = request.body ? JSON.parse(request.body) as Message : {};
+        calls.push({ path: request.path, body });
+        const ok = (data: unknown) => respond({ status: 200, body: JSON.stringify({ ok: true, data }) });
+        if (request.path === '/edit/containers') {
+          ok({
+            containers: [
+              { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
+              { id: 'board-11', key: null, name: 'Orbit Scrum', kind: 'board', parent: { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform' } },
+              { id: 'sprint-501', key: null, name: 'Orbit Sprint 12', kind: 'sprint', parent: { id: 'board-11', key: null, name: 'Orbit Scrum' } },
+            ],
+          });
+          return;
+        }
+        if (request.path === '/edit/board') {
+          ok({
+            scope: { id: 'board-11', name: 'Orbit Scrum', kind: 'board' },
+            columns: [
+              { id: 'to-do', name: 'To Do', statusIds: ['1'], statusNames: ['Open'], categories: ['todo'] },
+              { id: 'in-progress', name: 'In Progress', statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'] },
+              { id: 'done', name: 'Done', statusIds: ['5'], statusNames: ['Done'], categories: ['done'] },
+            ],
+            issues: [boardIssue],
+          });
+          return;
+        }
+        if (request.path === '/edit/meta') {
+          ok({
+            identifier: 'ORBIT-210', summary: boardIssue.title, description: boardIssue.description,
+            assignee: 'arivera', assigneeLabel: 'Rivera Alex', priority: '2', priorityOptions: [{ id: '2', name: 'High' }],
+            labels: 'Frontend', dueDate: '', components: { selected: [], options: [] },
+            fixVersions: { selected: [], options: [] }, storyPoints: null,
+            editable: { summary: true, description: true, assignee: true, priority: true, labels: true, dueDate: false, components: false, fixVersions: false, storyPoints: false },
+            customFields: [],
+          });
+          return;
+        }
+        if (request.path === '/edit/links') {
+          ok({ identifier: 'ORBIT-210', links: [] });
+          return;
+        }
+        if (request.path === '/edit/attachments') {
+          ok({ identifier: 'ORBIT-210', attachments: [] });
+          return;
+        }
+        if (request.path === '/edit/me') {
+          ok({ user: { username: 'arivera', name: 'Rivera Alex' } });
+          return;
+        }
+        if (request.path === '/edit/transitions') {
+          ok({ identifier: 'ORBIT-210', transitions: [{ id: '41', name: 'Close', toId: '5', toName: 'Done', toCategory: 'done' }] });
+          return;
+        }
+        if (request.path === '/edit/transition') {
+          ok({ identifier: 'ORBIT-210', transitioned: true });
+          return;
+        }
+        respond({ status: 404, body: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No fixture route.' } }) });
+        return;
+      }
+      if (message.type === 'toast') {
+        toasts.push(String(message.payload?.message ?? ''));
+        respond(undefined);
+        return;
+      }
+      if (message.type === 'open-url' || message.type === 'clipboard-write') {
+        respond(undefined);
+        return;
+      }
+      if (message.id) respond(undefined);
+    },
+  };
+  Object.defineProperty(child, 'parent', { value: hostPort, configurable: true });
+  Object.defineProperty(child, 'open', { value: () => null, configurable: true });
+  Object.defineProperty(child.document, 'defaultView', { value: child, configurable: true });
+
+  try {
+    child.eval(bundle);
+    await scenario({ child, rootNode, serviceCalls: calls, startedSessions, toasts, storage });
+  } finally {
+    closed = true;
+    await child.happyDOM.close();
+  }
+};
+
+describe('Jira board page integration harness', () => {
+  test('loads a Jira board, opens issue detail and starts a linked agent session', async () => {
+    await runBoard(async ({ child, rootNode, serviceCalls, startedSessions, toasts, storage }) => {
+      await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'board card');
+      expect(rootNode.textContent).toContain('To Do');
+      expect(rootNode.textContent).toContain('In Progress');
+      expect(rootNode.textContent).toContain('Done');
+      expect(rootNode.querySelector<HTMLSelectElement>('select[aria-label="Jira board scope"]')?.value).toBe('board-11');
+      const scopeCall = serviceCalls.find((call) => call.path === '/edit/board');
+      expect(scopeCall?.body.containerId).toBe('board-11');
+
+      const columns = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-column'));
+      expect(columns).toHaveLength(3);
+      expect(columns[1]!.querySelectorAll('.board-card')).toHaveLength(1);
+
+      const dropEvent = new child.Event('drop', { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>;
+      dropEvent.dataTransfer = { getData: () => 'ORBIT-210' };
+      columns[2]!.dispatchEvent(dropEvent as unknown as Event);
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/transition'), 'drag transition request');
+      expect(serviceCalls.find((call) => call.path === '/edit/transition')?.body.transitionId).toBe('41');
+      await waitFor(() => rootNode.querySelectorAll('.board-card').length === 1, 'board refreshed after transition');
+
+      const agentButton = rootNode.querySelector<HTMLButtonElement>('.board-card-action')!;
+      expect(agentButton.textContent).toBe('Agent');
+      agentButton.click();
+      await waitFor(() => startedSessions.length === 1, 'start session request');
+      expect(startedSessions[0]).toMatchObject({
+        providerId: 'ext-jira-datacenter',
+        id: 'ORBIT-210',
+        title: boardIssue.title,
+        url: issueUrl,
+        kind: 'issue',
+        projectId: 'orbit-project',
+        worktree: { kind: 'new', name: 'feature/ORBIT-210-design-system-and-frontend-framework' },
+        navigation: 'preserve',
+      });
+      expect(String(startedSessions[0]?.text)).toContain('## Goal\n\nUnify the frontend framework.');
+      await waitFor(() => storage.has('jira-board-link:jira.example.com:ORBIT-210'), 'stored issue link');
+      expect(storage.get('jira-board-link:jira.example.com:ORBIT-210')).toMatchObject({
+        identifier: 'ORBIT-210', sessionId: 'ses-agent', projectId: 'orbit-project',
+      });
+      await waitFor(() => rootNode.querySelector('.board-card-action')?.textContent === 'Open chat', 'linked session card action');
+      expect(toasts.some((text) => text.includes('Started feature/ORBIT-210'))).toBe(true);
+
+      const card = rootNode.querySelector<HTMLElement>('.board-card')!;
+      card.click();
+      await waitFor(() => !rootNode.querySelector('.board-detail')?.classList.contains('oc-hidden'), 'issue detail drawer');
+      await waitFor(() => rootNode.querySelector('.oc-detail-title')?.textContent === boardIssue.title, 'issue detail title');
+      expect(serviceCalls.some((call) => call.path === '/edit/meta')).toBe(true);
+      expect(rootNode.querySelector('.board-detail')?.textContent).toContain('Description');
+      expect(rootNode.querySelector('.board-detail')?.textContent).toContain('Initial thread');
+
+      await flush();
+    });
+  });
+});

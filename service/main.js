@@ -3085,7 +3085,8 @@ var EDIT_ROUTES = {
   create: "/edit/create",
   filters: "/edit/filters",
   upload: "/edit/upload",
-  links: "/edit/links"
+  links: "/edit/links",
+  board: "/edit/board"
 };
 var EDIT_PATHS = new Set(Object.values(EDIT_ROUTES));
 
@@ -3240,13 +3241,14 @@ var JIRA_INSTRUCTIONS = `You are working in a project connected to Jira Data Cen
 Jira Data Center:
 - Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. The /jira command links an issue by key/search; selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, projects and Jira Software boards with active sprints as group scopes. The Jira rail panel has quick filters plus saved views (scope/state/people/search per account in host storage), recent searches, grouped token-searching scope (Defined filters including Jira favourite filters, Boards, Active sprints, Projects), person pickers, search by issue key/link with autocomplete, natural-language JQL preview with Apply, and raw JQL passthrough when search starts with jql: (for example jql: project = PROJ ORDER BY created DESC).
-- Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill opening available workflow transitions, compact core metadata with Show more fields for extra/empty custom fields, clamped long values/descriptions/comments with More/Expand, Markdown descriptions/comments, sub-issues, issue links (five visible, Show all), attachments with image thumbnails/lightbox and upload up to 4 MB (five visible, Show all), and Open in Jira.
+- Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill for workflow transitions, core metadata with Show more fields, Expand controls for long values/descriptions/comments, Markdown descriptions/comments, sub-issues, issue links, image attachments with lightbox and upload up to 4 MB, and Open in Jira.
 - Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview, Jira [~username] wiki mentions, staged file attachments up to 4 MB and editing/deleting your own comments; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. The action bar has Start work, Link to chat, Summarize, branch copy and Open issue.
-- Descriptions/comments show Markdown converted from Jira wiki markup; written comments convert back to wiki markup.
+- Descriptions/comments render Jira wiki markup as Markdown; new comments convert back to wiki markup.
 - State changes use allowed workflow transitions. The panel lists per-issue transitions; the native picker lists project statuses and refuses unreachable moves naming allowed moves. Required transition-screen fields stay in Jira.
 - A refused write marks the Jira account as needing attention until a write succeeds or reconnect.
 - Panel writes (edit, custom fields, create, comments, transitions, upload, label/scope/filter/people catalogs, attachment previews, issue links, favourite filters) use a Personal access token for editing in Settings -> Extensions -> Jira Data Center. An optional editing-tokens JSON map keyed by Jira server URL overrides the single token per server. Native tracker surfaces remain read-only for fields.
-- The chat selection action Create Jira issue from selection creates an issue in the first project/issue type with the selected text as summary; required fields without defaults need Jira or the panel dialog. Native tracker service has no create/upload route; panel and chat writes use editing-token service routes.
+- Create Jira issue from selection uses the first project/issue type with the selected text as summary; required fields without defaults need the panel dialog. Native tracker service has no create/upload route; panel and chat writes use editing-token routes.
+- The Jira Board page shows Jira board/sprint/project columns, drags cards through allowed workflow transitions and opens issue detail/edit. Start an agent with issue context in a new worktree; cards show linked session status and Open chat. Never auto-moves Done; transition screens stay in Jira.
 - Work Status shows session-linked Jira issues and assigned-open counts. Jira Cloud/ADF is unsupported; this extension uses REST API v2 (Data Center/Server only).`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
@@ -3777,6 +3779,235 @@ var createCatalogHandlers = (ctx) => {
     [EDIT_ROUTES.labels]: labels,
     [EDIT_ROUTES.me]: me
   };
+};
+
+// service/editing/board.ts
+var BOARD_FIELDS = "summary,status,priority,assignee,labels,issuetype,updated,description,parent,comment,attachment";
+var BOARD_PAGE_SIZE = 100;
+var MAX_COLUMNS = 20;
+var isRecord4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var idOf = (value) => {
+  if (typeof value === "number" && Number.isFinite(value))
+    return String(value);
+  return typeof value === "string" ? value.trim() : "";
+};
+var slug = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "column";
+var categoryFallbackColumns = () => [
+  { id: "todo", name: "To Do", statusIds: [], statusNames: [], categories: ["todo", "backlog", "triage"] },
+  { id: "in-progress", name: "In Progress", statusIds: [], statusNames: [], categories: ["in-progress"] },
+  { id: "done", name: "Done", statusIds: [], statusNames: [], categories: ["done", "canceled"] }
+];
+var parseColumns = (raw) => {
+  const config = isRecord4(raw) && isRecord4(raw.columnConfig) ? raw.columnConfig : null;
+  const columns = config && Array.isArray(config.columns) ? config.columns : [];
+  const result = [];
+  for (const entry of columns) {
+    if (!isRecord4(entry))
+      continue;
+    const name = textOf(entry.name)?.trim() || `Column ${result.length + 1}`;
+    const statuses = Array.isArray(entry.statuses) ? entry.statuses : [];
+    const statusIds = [];
+    for (const status of statuses) {
+      const id = isRecord4(status) ? idOf(status.id) : "";
+      if (id !== "" && !statusIds.includes(id))
+        statusIds.push(id);
+    }
+    result.push({
+      id: slug(name) || `column-${result.length + 1}`,
+      name: truncate(name, 128),
+      statusIds,
+      statusNames: [],
+      categories: []
+    });
+    if (result.length >= MAX_COLUMNS)
+      break;
+  }
+  return result;
+};
+var parseIssue = (raw, server) => {
+  if (!isRecord4(raw))
+    return null;
+  const key = normalizeIssueKey(raw.key);
+  if (!key)
+    return null;
+  const fields = isRecord4(raw.fields) ? raw.fields : {};
+  const status = isRecord4(fields.status) ? fields.status : {};
+  const stateName = textOf(status.name)?.trim() || "Unknown";
+  const stateId = idOf(status.id) || stateName;
+  const priority = isRecord4(fields.priority) ? textOf(fields.priority.name)?.trim() ?? null : null;
+  const assigneeRaw = isRecord4(fields.assignee) ? fields.assignee : null;
+  const assignee = assigneeRaw ? textOf(assigneeRaw.displayName)?.trim() ?? textOf(assigneeRaw.name)?.trim() ?? null : null;
+  const labels = Array.isArray(fields.labels) ? fields.labels.filter((entry) => typeof entry === "string" && entry.trim() !== "").slice(0, 30) : [];
+  const issueType = isRecord4(fields.issuetype) ? textOf(fields.issuetype.name)?.trim() ?? "Issue" : "Issue";
+  const parentRaw = isRecord4(fields.parent) ? fields.parent : null;
+  const parentKey = parentRaw ? normalizeIssueKey(parentRaw.key) : null;
+  const parentFields = parentRaw && isRecord4(parentRaw.fields) ? parentRaw.fields : {};
+  const parent = parentKey ? { identifier: parentKey, title: truncate(textOf(parentFields.summary)?.trim() ?? parentKey, 512) } : null;
+  const comments = isRecord4(fields.comment) && typeof fields.comment.total === "number" && Number.isFinite(fields.comment.total) ? Math.max(0, Math.floor(fields.comment.total)) : Array.isArray(fields.comment) ? fields.comment.length : 0;
+  const attachments = Array.isArray(fields.attachment) ? fields.attachment.length : 0;
+  const description = truncate(wikiToMarkdown(textOf(fields.description) ?? ""), 12000);
+  return {
+    identifier: key,
+    title: truncate(textOf(fields.summary)?.trim() || key, 1024),
+    url: `${server.replace(/\/+$/, "")}/browse/${encodeURIComponent(key)}`,
+    state: { id: stateId, name: truncate(stateName, 128), category: mapStatusCategory(status.statusCategory) },
+    issueType: truncate(issueType, 128),
+    priority: priority ? truncate(priority, 128) : null,
+    assignee: assignee ? truncate(assignee, 128) : null,
+    labels: labels.map((label) => truncate(label, 128)),
+    updatedAt: textOf(fields.updated),
+    description,
+    commentCount: Math.min(comments, 9999),
+    attachmentCount: Math.min(attachments, 9999),
+    parent
+  };
+};
+var parseIssues = (raw, server) => {
+  const list = isRecord4(raw) && Array.isArray(raw.issues) ? raw.issues : [];
+  const issues = [];
+  for (const entry of list.slice(0, BOARD_PAGE_SIZE)) {
+    const issue = parseIssue(entry, server);
+    if (issue)
+      issues.push(issue);
+  }
+  return issues;
+};
+var enrichColumns = (columns, issues) => {
+  const statusById = new Map;
+  for (const issue of issues) {
+    if (!statusById.has(issue.state.id))
+      statusById.set(issue.state.id, { name: issue.state.name, category: issue.state.category });
+  }
+  const next = columns.map((column) => {
+    const categories = new Set(column.categories);
+    const names = [];
+    for (const id of column.statusIds) {
+      const status = statusById.get(id);
+      if (!status)
+        continue;
+      if (!names.includes(status.name))
+        names.push(status.name);
+      if (status.category)
+        categories.add(status.category);
+    }
+    return { ...column, statusNames: names, categories: [...categories] };
+  });
+  const covered = new Set(next.flatMap((column) => column.statusIds));
+  const uncategorized = issues.filter((issue) => !covered.has(issue.state.id));
+  if (uncategorized.length > 0) {
+    const statusIds = [];
+    const statusNames = [];
+    const categories = [];
+    for (const issue of uncategorized) {
+      if (!statusIds.includes(issue.state.id))
+        statusIds.push(issue.state.id);
+      if (!statusNames.includes(issue.state.name))
+        statusNames.push(issue.state.name);
+      if (issue.state.category && !categories.includes(issue.state.category))
+        categories.push(issue.state.category);
+    }
+    next.push({ id: "other", name: "Other", statusIds, statusNames, categories });
+  }
+  return next;
+};
+var createBoardHandlers = (ctx) => {
+  const { api, readToken } = ctx;
+  const configCache = new Map;
+  const boardConfig = async (server, token, boardId) => {
+    const key = `${server}\x00${boardId}`;
+    const cached = configCache.get(key);
+    if (cached && cached.expiresAt > Date.now())
+      return cached.raw;
+    const raw = await api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/configuration`);
+    rememberCapped(configCache, key, { raw, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return raw;
+  };
+  const board = async (input) => {
+    if (!isRecord4(input))
+      throw new EditingError("Invalid board request.", 400, "BAD_REQUEST");
+    const server = instanceFromIssueUrl(input.issueUrl);
+    if (!server)
+      throw new EditingError("The issue URL is not a Jira issue URL.", 400, "INVALID");
+    const containerId = typeof input.containerId === "string" ? input.containerId.trim() : "";
+    if (containerId === "")
+      throw new EditingError("Choose a Jira board, sprint or project.", 400, "INVALID");
+    const containerName = isRecord4(input) && typeof input.containerName === "string" ? input.containerName.trim() : "";
+    const token = await readToken(server);
+    const boardMatch = /^board-(\d+)$/.exec(containerId);
+    const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
+    if (boardMatch) {
+      const boardId = boardMatch[1];
+      const [config, info, issuePayload] = await Promise.all([
+        boardConfig(server, token, boardId),
+        api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`).catch(() => null),
+        api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/issue`, {
+          query: { startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+        })
+      ]);
+      const issues = parseIssues(issuePayload, server);
+      const configured = parseColumns(config);
+      const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
+      const name = (isRecord4(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: "board" }, columns, issues };
+    }
+    if (sprintMatch) {
+      const sprintId = sprintMatch[1];
+      const sprint = await api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
+      const originBoard = isRecord4(sprint) ? idOf(sprint.originBoardId) : "";
+      const [config, issuePayload] = await Promise.all([
+        originBoard !== "" ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
+        api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
+          query: { startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+        })
+      ]);
+      const issues = parseIssues(issuePayload, server);
+      const configured = parseColumns(config);
+      const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
+      const name = (isRecord4(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: "sprint" }, columns, issues };
+    }
+    const projectKey = normalizeProjectKey(containerId);
+    if (!projectKey)
+      throw new EditingError("Choose a valid Jira board, sprint or project.", 400, "INVALID");
+    const [statusPayload, issuePayload] = await Promise.all([
+      api(server, token, "GET", `/rest/api/2/project/${encodeURIComponent(projectKey)}/statuses`).catch(() => null),
+      api(server, token, "GET", "/rest/api/2/search", {
+        query: { jql: `project = ${projectKey} ORDER BY updated DESC`, startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+      })
+    ]);
+    const issues = parseIssues(issuePayload, server);
+    const statuses = [];
+    if (Array.isArray(statusPayload)) {
+      for (const issueType of statusPayload) {
+        if (!isRecord4(issueType) || !Array.isArray(issueType.statuses))
+          continue;
+        for (const raw of issueType.statuses) {
+          if (!isRecord4(raw))
+            continue;
+          const id = idOf(raw.id);
+          if (id === "" || statuses.some((status) => status.id === id))
+            continue;
+          const name = textOf(raw.name)?.trim() || id;
+          statuses.push({ id, name: truncate(name, 128), category: mapStatusCategory(raw.statusCategory) });
+        }
+      }
+    }
+    const columns = categoryFallbackColumns().map((column) => {
+      const matches = statuses.filter((status) => status.category !== null && column.categories.includes(status.category));
+      return {
+        ...column,
+        statusIds: matches.map((status) => status.id),
+        statusNames: matches.map((status) => status.name)
+      };
+    });
+    const projectName = containerName || projectKey;
+    return {
+      scope: { id: projectKey, name: truncate(projectName, 256), kind: "project" },
+      columns: enrichColumns(columns, issues),
+      issues
+    };
+  };
+  return { [EDIT_ROUTES.board]: board };
 };
 
 // service/editing/comments.ts
@@ -5183,7 +5414,8 @@ var createJiraEditing = (options) => {
     ...createWorkflowHandlers(ctx),
     ...createCreateHandlers(ctx),
     ...createFilterHandlers(ctx),
-    ...createLinkHandlers(ctx)
+    ...createLinkHandlers(ctx),
+    ...createBoardHandlers(ctx)
   };
   return {
     handle: async (path, rawBody) => {

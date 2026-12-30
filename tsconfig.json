@@ -30,6 +30,7 @@
     "background/**/*.ts",
     "status/**/*.ts",
     "panel/**/*.ts",
+    "board/**/*.ts",
     "scripts/**/*.ts"
   ]
 }

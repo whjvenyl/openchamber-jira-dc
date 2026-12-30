@@ -2,6 +2,7 @@ import { EDIT_ROUTES } from '../../src/shared/edit-contract.ts';
 import { OperationTimeoutError, withTimeout } from '../timeout.ts';
 import { createAttachmentHandlers } from './attachments.ts';
 import { createCatalogHandlers } from './catalog.ts';
+import { createBoardHandlers } from './board.ts';
 import { createCommentHandlers } from './comments.ts';
 import { createContainerHandlers } from './containers.ts';
 import { createCreateHandlers } from './create.ts';
@@ -39,6 +40,7 @@ export const createJiraEditing = (options: JiraEditingOptions) => {
     ...createCreateHandlers(ctx),
     ...createFilterHandlers(ctx),
     ...createLinkHandlers(ctx),
+    ...createBoardHandlers(ctx),
   };
 
   return {

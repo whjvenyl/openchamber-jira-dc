@@ -157,6 +157,79 @@ const fakeJira = (options: {
     if (method === 'GET' && path.endsWith('/rest/api/2/filter/favourite')) {
       return json([{ id: 10001, name: 'My open', jql: 'assignee = currentUser()' }, { id: 'bad', name: 'Bad' }]);
     }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11/configuration')) {
+      return json({
+        columnConfig: {
+          columns: [
+            { name: 'To Do', statuses: [{ id: '1' }] },
+            { name: 'In Progress', statuses: [{ id: '3' }] },
+            { name: 'Done', statuses: [{ id: '5' }] },
+          ],
+        },
+      });
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11')) {
+      return json({ id: 11, name: 'Orbit Scrum', location: { projectKey: 'PROJ' } });
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/board/11/issue')) {
+      return json({
+        issues: [
+          {
+            key: 'PROJ-21',
+            fields: {
+              summary: 'Board card one',
+              description: 'h1. Goal\n\n* one',
+              status: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+              priority: { name: 'High' },
+              assignee: { displayName: 'Rivera Alex' },
+              labels: ['Frontend', 'Board'],
+              issuetype: { name: 'Task' },
+              updated: '2026-12-30T10:00:00.000Z',
+              parent: { key: 'PROJ-10', fields: { summary: 'Parent epic' } },
+              comment: { total: 2 },
+              attachment: [{ id: '1' }, { id: '2' }],
+            },
+          },
+          {
+            key: 'PROJ-22',
+            fields: {
+              summary: 'Board card two',
+              status: { id: '5', name: 'Done', statusCategory: { key: 'done' } },
+              issuetype: { name: 'Bug' },
+              updated: '2026-12-30T09:00:00.000Z',
+            },
+          },
+        ],
+      });
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/sprint/501')) {
+      return json({ id: 501, name: 'Orbit Sprint 12', originBoardId: 11 });
+    }
+    if (method === 'GET' && path.endsWith('/rest/agile/1.0/sprint/501/issue')) {
+      return json({ issues: [] });
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/project/PROJ/statuses')) {
+      return json([{
+        name: 'Task',
+        statuses: [
+          { id: '1', name: 'Open', statusCategory: { key: 'new' } },
+          { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+          { id: '5', name: 'Done', statusCategory: { key: 'done' } },
+        ],
+      }]);
+    }
+    if (method === 'GET' && path.endsWith('/rest/api/2/search')) {
+      return json({
+        issues: [{
+          key: 'PROJ-21',
+          fields: {
+            summary: 'Search card',
+            status: { id: '1', name: 'Open', statusCategory: { key: 'new' } },
+            issuetype: { name: 'Task' },
+          },
+        }],
+      });
+    }
     if (method === 'PUT' && path.endsWith('/rest/api/2/issue/PROJ-1')) return json({}, 204);
     return json({ message: 'unexpected' }, 500);
   };
@@ -238,6 +311,55 @@ describe('Jira editing service new capabilities', () => {
     }));
     expect(badNumber.status).toBe(400);
     expect(badNumber.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+  });
+
+  test('loads Jira board columns and issues, including sprint and project fallbacks', async () => {
+    const { editing } = fakeJira();
+    const boardReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'board-11', containerName: 'Ignored name',
+    }));
+    expect(boardReply.status).toBe(200);
+    const board = (boardReply.body as { data: Record<string, any> }).data;
+    expect(board.scope).toEqual({ id: 'board-11', name: 'Orbit Scrum', kind: 'board' });
+    expect(board.columns.map((column: { name: string }) => column.name)).toEqual(['To Do', 'In Progress', 'Done']);
+    expect(board.columns[1]).toMatchObject({
+      statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'],
+    });
+    expect(board.issues).toHaveLength(2);
+    expect(board.issues[0]).toMatchObject({
+      identifier: 'PROJ-21',
+      title: 'Board card one',
+      url: 'https://jira.example.com/jira/browse/PROJ-21',
+      state: { id: '3', name: 'In Progress', category: 'in-progress' },
+      issueType: 'Task',
+      priority: 'High',
+      assignee: 'Rivera Alex',
+      labels: ['Frontend', 'Board'],
+      description: '# Goal\n\n- one',
+      commentCount: 2,
+      attachmentCount: 2,
+      parent: { identifier: 'PROJ-10', title: 'Parent epic' },
+    });
+
+    const sprintReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'sprint-501',
+    }));
+    expect(sprintReply.status).toBe(200);
+    const sprint = (sprintReply.body as { data: Record<string, any> }).data;
+    expect(sprint.scope).toEqual({ id: 'sprint-501', name: 'Orbit Sprint 12', kind: 'sprint' });
+    expect(sprint.columns.map((column: { name: string }) => column.name)).toEqual(['To Do', 'In Progress', 'Done']);
+
+    const projectReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'proj', containerName: 'Project One',
+    }));
+    expect(projectReply.status).toBe(200);
+    const project = (projectReply.body as { data: Record<string, any> }).data;
+    expect(project.scope).toEqual({ id: 'PROJ', name: 'Project One', kind: 'project' });
+    expect(project.columns[0]).toMatchObject({ id: 'todo', statusIds: ['1'], categories: ['todo', 'backlog', 'triage'] });
+    expect(project.issues[0]).toMatchObject({ identifier: 'PROJ-21', title: 'Search card' });
+
+    const badReply = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: '' }));
+    expect(badReply.status).toBe(400);
   });
 
   test('loads create metadata for a project and issue type and creates issues', async () => {

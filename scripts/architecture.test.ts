@@ -6,7 +6,7 @@ import path from 'node:path';
 // Every invariant here is load-bearing: a violation fails the build.
 
 const root = path.resolve(import.meta.dir, '..');
-const scanRoots = ['src/shared', 'panel', 'service', 'background', 'status', 'scripts'];
+const scanRoots = ['src/shared', 'panel', 'board', 'service', 'background', 'status', 'scripts'];
 
 const sourceFiles = (): string[] => {
   const files: string[] = [];
@@ -58,7 +58,7 @@ describe('architecture guards', () => {
   });
 
   test('panel and service never cross the guest/service seam directly', () => {
-    for (const file of production.filter((entry) => entry.startsWith('panel/'))) {
+    for (const file of production.filter((entry) => entry.startsWith('panel/') || entry.startsWith('board/'))) {
       for (const dependency of importsOf(file)) {
         expect(dependency.startsWith('service/')).toBe(false);
         expect(dependency.startsWith('node:')).toBe(false);
@@ -67,6 +67,7 @@ describe('architecture guards', () => {
     for (const file of production.filter((entry) => entry.startsWith('service/'))) {
       for (const dependency of importsOf(file)) {
         expect(dependency.startsWith('panel/')).toBe(false);
+        expect(dependency.startsWith('board/')).toBe(false);
         expect(dependency.startsWith('background/')).toBe(false);
         expect(dependency.startsWith('status/')).toBe(false);
       }
@@ -84,7 +85,7 @@ describe('architecture guards', () => {
   });
 
   test('only the typed client talks serviceRequest and only the editing service reads editing-token', () => {
-    for (const file of production.filter((entry) => entry.startsWith('panel/'))) {
+    for (const file of production.filter((entry) => entry.startsWith('panel/') || entry.startsWith('board/'))) {
       const text = fs.readFileSync(path.join(root, file), 'utf8');
       if (file === 'panel/client/api.ts') continue;
       expect(text.includes('serviceRequest')).toBe(false);

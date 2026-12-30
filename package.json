@@ -5,7 +5,7 @@
   "description": "Jira Data Center tracker for OpenChamber",
   "type": "module",
   "scripts": {
-    "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle status/main.ts status/main.js && openchamber-guest-bundle background/main.ts background/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
+    "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle status/main.ts status/main.js && openchamber-guest-bundle background/main.ts background/main.js && openchamber-guest-bundle board/main.ts board/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
     "test": "bun test",
     "check": "tsc --noEmit && tsc -p tsconfig.service.json --noEmit && bun test && openchamber-guest-check",
     "demo:shots": "bash scripts/capture-screenshots.sh",
@@ -160,6 +160,14 @@
             }
           ]
         }
+      ],
+      "page": {
+        "entry": "board/index.html",
+        "title": "Jira Board"
+      },
+      "capabilities": [
+        "sessions",
+        "prompt"
       ],
       "panel": {
         "id": "jira-datacenter",

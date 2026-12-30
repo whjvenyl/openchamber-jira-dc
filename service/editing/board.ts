@@ -1,0 +1,234 @@
+import { EDIT_ROUTES, type EditBoardColumn, type EditBoardData, type EditBoardIssue } from '../../src/shared/edit-contract.ts';
+import { mapStatusCategory, normalizeIssueKey, normalizeProjectKey, textOf, truncate } from '../jira/rules.ts';
+import { wikiToMarkdown } from '../jira/wiki.ts';
+import { rememberCapped } from './cache.ts';
+import { PROJECT_CACHE_TTL_MS } from './constants.ts';
+import type { EditingContext } from './context.ts';
+import { instanceFromIssueUrl } from './parsing.ts';
+import { EditingError, type EditHandler } from './types.ts';
+
+const BOARD_FIELDS = 'summary,status,priority,assignee,labels,issuetype,updated,description,parent,comment,attachment';
+const BOARD_PAGE_SIZE = 100;
+const MAX_COLUMNS = 20;
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const idOf = (value: unknown): string => {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return typeof value === 'string' ? value.trim() : '';
+};
+const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'column';
+
+const categoryFallbackColumns = (): EditBoardColumn[] => [
+  { id: 'todo', name: 'To Do', statusIds: [], statusNames: [], categories: ['todo', 'backlog', 'triage'] },
+  { id: 'in-progress', name: 'In Progress', statusIds: [], statusNames: [], categories: ['in-progress'] },
+  { id: 'done', name: 'Done', statusIds: [], statusNames: [], categories: ['done', 'canceled'] },
+];
+
+const parseColumns = (raw: unknown): EditBoardColumn[] => {
+  const config = isRecord(raw) && isRecord(raw.columnConfig) ? raw.columnConfig : null;
+  const columns = config && Array.isArray(config.columns) ? config.columns : [];
+  const result: EditBoardColumn[] = [];
+  for (const entry of columns) {
+    if (!isRecord(entry)) continue;
+    const name = textOf(entry.name)?.trim() || `Column ${result.length + 1}`;
+    const statuses = Array.isArray(entry.statuses) ? entry.statuses : [];
+    const statusIds: string[] = [];
+    for (const status of statuses) {
+      const id = isRecord(status) ? idOf(status.id) : '';
+      if (id !== '' && !statusIds.includes(id)) statusIds.push(id);
+    }
+    result.push({
+      id: slug(name) || `column-${result.length + 1}`,
+      name: truncate(name, 128),
+      statusIds,
+      statusNames: [],
+      categories: [],
+    });
+    if (result.length >= MAX_COLUMNS) break;
+  }
+  return result;
+};
+
+const parseIssue = (raw: unknown, server: string): EditBoardIssue | null => {
+  if (!isRecord(raw)) return null;
+  const key = normalizeIssueKey(raw.key);
+  if (!key) return null;
+  const fields = isRecord(raw.fields) ? raw.fields : {};
+  const status = isRecord(fields.status) ? fields.status : {};
+  const stateName = textOf(status.name)?.trim() || 'Unknown';
+  const stateId = idOf(status.id) || stateName;
+  const priority = isRecord(fields.priority) ? textOf(fields.priority.name)?.trim() ?? null : null;
+  const assigneeRaw = isRecord(fields.assignee) ? fields.assignee : null;
+  const assignee = assigneeRaw
+    ? textOf(assigneeRaw.displayName)?.trim() ?? textOf(assigneeRaw.name)?.trim() ?? null
+    : null;
+  const labels = Array.isArray(fields.labels)
+    ? fields.labels.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '').slice(0, 30)
+    : [];
+  const issueType = isRecord(fields.issuetype) ? textOf(fields.issuetype.name)?.trim() ?? 'Issue' : 'Issue';
+  const parentRaw = isRecord(fields.parent) ? fields.parent : null;
+  const parentKey = parentRaw ? normalizeIssueKey(parentRaw.key) : null;
+  const parentFields = parentRaw && isRecord(parentRaw.fields) ? parentRaw.fields : {};
+  const parent = parentKey
+    ? { identifier: parentKey, title: truncate(textOf(parentFields.summary)?.trim() ?? parentKey, 512) }
+    : null;
+  const comments = isRecord(fields.comment) && typeof fields.comment.total === 'number' && Number.isFinite(fields.comment.total)
+    ? Math.max(0, Math.floor(fields.comment.total))
+    : Array.isArray(fields.comment) ? fields.comment.length : 0;
+  const attachments = Array.isArray(fields.attachment) ? fields.attachment.length : 0;
+  const description = truncate(wikiToMarkdown(textOf(fields.description) ?? ''), 12_000);
+  return {
+    identifier: key,
+    title: truncate(textOf(fields.summary)?.trim() || key, 1_024),
+    url: `${server.replace(/\/+$/, '')}/browse/${encodeURIComponent(key)}`,
+    state: { id: stateId, name: truncate(stateName, 128), category: mapStatusCategory(status.statusCategory) },
+    issueType: truncate(issueType, 128),
+    priority: priority ? truncate(priority, 128) : null,
+    assignee: assignee ? truncate(assignee, 128) : null,
+    labels: labels.map((label) => truncate(label, 128)),
+    updatedAt: textOf(fields.updated),
+    description,
+    commentCount: Math.min(comments, 9_999),
+    attachmentCount: Math.min(attachments, 9_999),
+    parent,
+  };
+};
+
+const parseIssues = (raw: unknown, server: string): EditBoardIssue[] => {
+  const list = isRecord(raw) && Array.isArray(raw.issues) ? raw.issues : [];
+  const issues: EditBoardIssue[] = [];
+  for (const entry of list.slice(0, BOARD_PAGE_SIZE)) {
+    const issue = parseIssue(entry, server);
+    if (issue) issues.push(issue);
+  }
+  return issues;
+};
+
+const enrichColumns = (columns: EditBoardColumn[], issues: EditBoardIssue[]): EditBoardColumn[] => {
+  const statusById = new Map<string, { name: string; category: string | null }>();
+  for (const issue of issues) {
+    if (!statusById.has(issue.state.id)) statusById.set(issue.state.id, { name: issue.state.name, category: issue.state.category });
+  }
+  const next = columns.map((column) => {
+    const categories = new Set<string>(column.categories);
+    const names: string[] = [];
+    for (const id of column.statusIds) {
+      const status = statusById.get(id);
+      if (!status) continue;
+      if (!names.includes(status.name)) names.push(status.name);
+      if (status.category) categories.add(status.category);
+    }
+    return { ...column, statusNames: names, categories: [...categories] };
+  });
+  const covered = new Set(next.flatMap((column) => column.statusIds));
+  const uncategorized = issues.filter((issue) => !covered.has(issue.state.id));
+  if (uncategorized.length > 0) {
+    const statusIds: string[] = [];
+    const statusNames: string[] = [];
+    const categories: string[] = [];
+    for (const issue of uncategorized) {
+      if (!statusIds.includes(issue.state.id)) statusIds.push(issue.state.id);
+      if (!statusNames.includes(issue.state.name)) statusNames.push(issue.state.name);
+      if (issue.state.category && !categories.includes(issue.state.category)) categories.push(issue.state.category);
+    }
+    next.push({ id: 'other', name: 'Other', statusIds, statusNames, categories });
+  }
+  return next;
+};
+
+export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHandler> => {
+  const { api, readToken } = ctx;
+  const configCache = new Map<string, { raw: unknown; expiresAt: number }>();
+
+  const boardConfig = async (server: string, token: string, boardId: string): Promise<unknown> => {
+    const key = `${server}\0${boardId}`;
+    const cached = configCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.raw;
+    const raw = await api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/configuration`);
+    rememberCapped(configCache, key, { raw, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return raw;
+  };
+
+  const board = async (input: unknown): Promise<EditBoardData> => {
+    if (!isRecord(input)) throw new EditingError('Invalid board request.', 400, 'BAD_REQUEST');
+    const server = instanceFromIssueUrl(input.issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const containerId = typeof input.containerId === 'string' ? input.containerId.trim() : '';
+    if (containerId === '') throw new EditingError('Choose a Jira board, sprint or project.', 400, 'INVALID');
+    const containerName = isRecord(input) && typeof input.containerName === 'string' ? input.containerName.trim() : '';
+    const token = await readToken(server);
+    const boardMatch = /^board-(\d+)$/.exec(containerId);
+    const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
+
+    if (boardMatch) {
+      const boardId = boardMatch[1]!;
+      const [config, info, issuePayload] = await Promise.all([
+        boardConfig(server, token, boardId),
+        api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`).catch(() => null),
+        api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/issue`, {
+          query: { startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+        }),
+      ]);
+      const issues = parseIssues(issuePayload, server);
+      const configured = parseColumns(config);
+      const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
+      const name = (isRecord(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: 'board' }, columns, issues };
+    }
+
+    if (sprintMatch) {
+      const sprintId = sprintMatch[1]!;
+      const sprint = await api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
+      const originBoard = isRecord(sprint) ? idOf(sprint.originBoardId) : '';
+      const [config, issuePayload] = await Promise.all([
+        originBoard !== '' ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
+        api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
+          query: { startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+        }),
+      ]);
+      const issues = parseIssues(issuePayload, server);
+      const configured = parseColumns(config);
+      const columns = enrichColumns(configured.length > 0 ? configured : categoryFallbackColumns(), issues);
+      const name = (isRecord(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
+      return { scope: { id: containerId, name: truncate(name, 256), kind: 'sprint' }, columns, issues };
+    }
+
+    const projectKey = normalizeProjectKey(containerId);
+    if (!projectKey) throw new EditingError('Choose a valid Jira board, sprint or project.', 400, 'INVALID');
+    const [statusPayload, issuePayload] = await Promise.all([
+      api(server, token, 'GET', `/rest/api/2/project/${encodeURIComponent(projectKey)}/statuses`).catch(() => null),
+      api(server, token, 'GET', '/rest/api/2/search', {
+        query: { jql: `project = ${projectKey} ORDER BY updated DESC`, startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+      }),
+    ]);
+    const issues = parseIssues(issuePayload, server);
+    const statuses: Array<{ id: string; name: string; category: string | null }> = [];
+    if (Array.isArray(statusPayload)) {
+      for (const issueType of statusPayload) {
+        if (!isRecord(issueType) || !Array.isArray(issueType.statuses)) continue;
+        for (const raw of issueType.statuses) {
+          if (!isRecord(raw)) continue;
+          const id = idOf(raw.id);
+          if (id === '' || statuses.some((status) => status.id === id)) continue;
+          const name = textOf(raw.name)?.trim() || id;
+          statuses.push({ id, name: truncate(name, 128), category: mapStatusCategory(raw.statusCategory) });
+        }
+      }
+    }
+    const columns = categoryFallbackColumns().map((column) => {
+      const matches = statuses.filter((status) => status.category !== null && column.categories.includes(status.category));
+      return {
+        ...column,
+        statusIds: matches.map((status) => status.id),
+        statusNames: matches.map((status) => status.name),
+      };
+    });
+    const projectName = containerName || projectKey;
+    return {
+      scope: { id: projectKey, name: truncate(projectName, 256), kind: 'project' },
+      columns: enrichColumns(columns, issues),
+      issues,
+    };
+  };
+
+  return { [EDIT_ROUTES.board]: board };
+};

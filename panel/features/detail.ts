@@ -199,12 +199,14 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   const editingCustomId = inlineEdit?.field.startsWith('custom:')
     ? inlineEdit.field.slice('custom:'.length)
     : null;
+  const richCustomRows = customRows.filter((entry) => entry.custom.kind === 'textarea' && entry.display !== 'None');
+  const metaCustomRows = customRows.filter((entry) => !richCustomRows.includes(entry));
   const visibleCustomRows = (() => {
-    if (disclosure.showAllFields) return customRows;
-    const candidates = customRows.filter((entry) => entry.display !== 'None' || entry.custom.id === editingCustomId);
+    if (disclosure.showAllFields) return metaCustomRows;
+    const candidates = metaCustomRows.filter((entry) => entry.display !== 'None' || entry.custom.id === editingCustomId);
     const limited = candidates.slice(0, VISIBLE_CUSTOM_FIELDS);
     if (editingCustomId && !limited.some((entry) => entry.custom.id === editingCustomId)) {
-      const editingRow = customRows.find((entry) => entry.custom.id === editingCustomId);
+      const editingRow = metaCustomRows.find((entry) => entry.custom.id === editingCustomId);
       if (editingRow) {
         if (limited.length >= VISIBLE_CUSTOM_FIELDS) {
           limited[Math.max(0, VISIBLE_CUSTOM_FIELDS - 1)] = editingRow;
@@ -217,7 +219,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   })();
   const hiddenFieldCount = disclosure.showAllFields
     ? 0
-    : extraRows.length + (customRows.length - visibleCustomRows.length);
+    : extraRows.length + (metaCustomRows.length - visibleCustomRows.length);
 
   const appendBaseRow = (row: typeof baseRows[number]): void => {
     const dt = el('dt', undefined, row.label);
@@ -363,6 +365,35 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void editing.openInlineEdit(item, 'description'))));
   }
   detailScroll.append(descriptionWrap);
+
+  for (const entry of richCustomRows) {
+    const { custom, display } = entry;
+    const editableField = `custom:${custom.id}` as EditableField;
+    const section = el('section', 'oc-detail-section oc-detail-rich-field');
+    const heading = el('div', 'oc-detail-section-head');
+    heading.append(el('h3', 'oc-detail-section-title', custom.name));
+    if (custom.editable) heading.append(editButtonFor(editableField));
+    section.append(heading);
+    if (inlineEdit?.field === editableField) {
+      section.append(editing.renderInlineFieldEditor(editableField, inlineEdit));
+    } else {
+      const longField = isLongText(display, LONG_DESCRIPTION_CHARS, LONG_DESCRIPTION_LINES);
+      const expandedField = disclosure.expandedValues.has(custom.id);
+      const collapsedField = longField && !expandedField;
+      const body = el('div', `oc-description oc-md${collapsedField ? ' oc-clamped' : ''}`);
+      body.append(renderMarkdown(document, display));
+      decorateMentionLinks(body, resolveMentionPerson);
+      section.append(body);
+      if (longField) {
+        section.append(disclosureButton(expandedField ? 'Collapse' : 'Expand', expandedField, () => {
+          if (expandedField) disclosure.expandedValues.delete(custom.id);
+          else disclosure.expandedValues.add(custom.id);
+          options.onRepaint();
+        }, 'oc-field-toggle'));
+      }
+    }
+    detailScroll.append(section);
+  }
 
   const attachmentsSection = el('section', 'oc-detail-section oc-hidden');
   const attachmentsTitle = el('h3', 'oc-detail-section-title', 'Attachments');

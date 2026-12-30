@@ -460,7 +460,7 @@ export const createEditingController = (options: EditingControllerOptions) => {
           multiline: true,
           rows: 5,
           placeholder: customField.name,
-          helper: 'Markdown-based text fields are saved as written.',
+          helper: 'Markdown is converted to Jira wiki markup on save.',
           disabled: inlineSaving,
           onChange: setText,
         });

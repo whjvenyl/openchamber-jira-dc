@@ -80,7 +80,8 @@ const meta: EditMeta = {
   customFields: [
     {
       id: 'customfield_1', name: 'Acceptance criteria', kind: 'textarea', required: false,
-      value: 'Long acceptance criteria. '.repeat(12), selected: [], options: [], editable: true,
+      value: `## Acceptance criteria\n\n${Array.from({ length: 12 }, (_, index) => `- Criterion ${index + 1} with enough detail to fill the rendered field section.`).join('\n')}`,
+      selected: [], options: [], editable: true,
     },
     {
       id: 'customfield_2', name: 'Customer tier', kind: 'select', required: false,
@@ -92,7 +93,7 @@ const meta: EditMeta = {
     },
     {
       id: 'customfield_4', name: 'Account', kind: 'text', required: false,
-      value: 'PISA', selected: [], options: [], editable: true,
+      value: '', selected: [], options: [], editable: true,
     },
     {
       id: 'customfield_5', name: 'PSP Element', kind: 'text', required: false,
@@ -101,6 +102,10 @@ const meta: EditMeta = {
     {
       id: 'customfield_6', name: 'Requirement status', kind: 'select', required: false,
       value: '', selected: [], options: [], editable: true,
+    },
+    {
+      id: 'customfield_7', name: 'Long plain note', kind: 'text', required: false,
+      value: 'Long plain note value. '.repeat(12), selected: [], options: [], editable: true,
     },
   ],
 };
@@ -188,9 +193,10 @@ describe('issue detail progressive disclosure', () => {
     expect(labels).toContain('Updated');
     expect(labels).not.toContain('Reporter');
     expect(labels).not.toContain('Sprint');
-    expect(labels).toContain('Acceptance criteria');
+    expect(labels).not.toContain('Acceptance criteria');
     expect(labels).toContain('Customer tier');
     expect(labels).toContain('Target end');
+    expect(labels).toContain('Long plain note');
     expect(labels).not.toContain('Account');
     expect(labels).not.toContain('PSP Element');
     expect(labels).not.toContain('Requirement status');
@@ -209,6 +215,13 @@ describe('issue detail progressive disclosure', () => {
     expect(detailScroll.querySelector('.oc-description-toggle')?.classList.contains('oc-disclosure')).toBe(true);
     expect(detailScroll.querySelector('.oc-description-toggle .oc-disclosure-icon')).not.toBeNull();
     expect(detailScroll.querySelector('.oc-meta-value-text')?.classList.contains('oc-clamped')).toBe(true);
+    const richSection = detailScroll.querySelector('.oc-detail-rich-field');
+    expect(richSection?.querySelector('.oc-detail-section-title')?.textContent).toBe('Acceptance criteria');
+    expect(richSection?.querySelector('.oc-md h4')?.textContent).toBe('Acceptance criteria');
+    expect(richSection?.querySelector('.oc-md ul li')?.textContent).toContain('Criterion 1');
+    expect(richSection?.querySelector('.oc-field-toggle')?.textContent).toBe('Expand');
+    expect(richSection?.querySelector('.oc-description')?.classList.contains('oc-clamped')).toBe(true);
+    expect(richSection?.querySelector('button[title="Edit acceptance criteria"]')).toBeTruthy();
 
     detailScroll.querySelector<HTMLButtonElement>('.oc-detail-toggle')!.click();
     expect(rowLabels()).toContain('Reporter');
@@ -227,6 +240,10 @@ describe('issue detail progressive disclosure', () => {
     detailScroll.querySelector<HTMLButtonElement>('.oc-value-toggle')!.click();
     expect(detailScroll.querySelector('.oc-meta-value-text')?.classList.contains('oc-clamped')).toBe(false);
     expect(detailScroll.querySelector('.oc-value-toggle')?.textContent).toBe('Collapse');
+
+    detailScroll.querySelector<HTMLButtonElement>('.oc-field-toggle')!.click();
+    expect(detailScroll.querySelector('.oc-detail-rich-field .oc-description')?.classList.contains('oc-clamped')).toBe(false);
+    expect(detailScroll.querySelector('.oc-field-toggle')?.textContent).toBe('Collapse');
 
     disclosure.reset();
     paint();

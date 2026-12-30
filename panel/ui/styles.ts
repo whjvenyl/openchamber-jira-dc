@@ -118,6 +118,9 @@ export const PANEL_STYLE = `
   .oc-children { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
   .oc-detail-section { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--oc-border); padding-top: 10px; }
   .oc-detail-section-title { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--oc-fg); }
+  .oc-detail-section-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .oc-detail-section-head .oc-detail-section-title { flex: 1 1 auto; min-width: 0; }
+  .oc-detail-section-head .oc-field-pencil { margin-inline-start: 0; }
   .oc-section-count { font-size: 11px; font-weight: 400; color: var(--oc-muted); font-variant-numeric: tabular-nums; }
   .oc-link-btn { align-self: flex-start; border: 0; padding: 0; background: none; color: var(--oc-primary-text); font: inherit; font-size: 11px; cursor: pointer; }
   .oc-link-btn:hover { text-decoration: underline; }

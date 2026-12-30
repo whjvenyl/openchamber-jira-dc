@@ -4046,6 +4046,9 @@ var fieldValueOf = (definition, raw) => {
     const value = valueOfRecord(raw).trim();
     return { value: value.length >= 10 ? value.slice(0, 10) : value, selected: [] };
   }
+  if (definition.kind === "textarea") {
+    return { value: truncate(wikiToMarkdown(valueOfRecord(raw)), 32767), selected: [] };
+  }
   return { value: truncate(valueOfRecord(raw), 32767), selected: [] };
 };
 var serializeFieldValue = (definition, raw) => {
@@ -4092,6 +4095,8 @@ var serializeFieldValue = (definition, raw) => {
   const text = String(raw).trim();
   if (text === "")
     missing();
+  if (definition.kind === "textarea")
+    return truncate(markdownToWiki(text).trim() || text, 32767);
   return truncate(text, 32767);
 };
 

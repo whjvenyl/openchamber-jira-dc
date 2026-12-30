@@ -51,7 +51,7 @@ const issue = {
     customfield_10011: [{ id: 'eu', name: 'Europe' }],
     customfield_10012: 5,
     customfield_10013: '2026-03-04',
-    customfield_10014: 'Line one',
+    customfield_10014: 'h1. Line one\n\n* item',
     customfield_10002: 8,
   },
 };
@@ -206,7 +206,7 @@ describe('Jira editing service new capabilities', () => {
       },
       {
         id: 'customfield_10014', name: 'Notes', kind: 'textarea', required: false,
-        value: 'Line one', selected: [], options: [], editable: true,
+        value: '# Line one\n\n- item', selected: [], options: [], editable: true,
       },
     ]);
 
@@ -218,7 +218,7 @@ describe('Jira editing service new capabilities', () => {
         customfield_10011: ['eu', 'na'],
         customfield_10012: '6.5',
         customfield_10013: '2026-04-01',
-        customfield_10014: 'Updated notes',
+        customfield_10014: '## Updated notes\n\n- item',
       },
     }));
     expect(updated).toEqual({ status: 200, body: { ok: true, data: { identifier: 'PROJ-1', updated: true } } });
@@ -229,7 +229,7 @@ describe('Jira editing service new capabilities', () => {
         customfield_10011: [{ id: 'eu' }, { id: 'na' }],
         customfield_10012: 6.5,
         customfield_10013: '2026-04-01',
-        customfield_10014: 'Updated notes',
+        customfield_10014: 'h2. Updated notes\n\n* item',
       },
     });
 

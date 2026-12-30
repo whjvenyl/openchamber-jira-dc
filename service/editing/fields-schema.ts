@@ -1,5 +1,6 @@
 import type { EditFieldDef, EditFieldKind, EditOption } from '../../src/shared/edit-contract.ts';
 import { isRecord, textOf, truncate } from '../jira/rules.ts';
+import { markdownToWiki, wikiToMarkdown } from '../jira/wiki.ts';
 import { optionsOf } from './parsing.ts';
 import { EditingError } from './types.ts';
 
@@ -93,6 +94,9 @@ export const fieldValueOf = (definition: Pick<EditFieldDef, 'kind' | 'options'>,
     const value = valueOfRecord(raw).trim();
     return { value: value.length >= 10 ? value.slice(0, 10) : value, selected: [] };
   }
+  if (definition.kind === 'textarea') {
+    return { value: truncate(wikiToMarkdown(valueOfRecord(raw)), 32_767), selected: [] };
+  }
   return { value: truncate(valueOfRecord(raw), 32_767), selected: [] };
 };
 
@@ -153,5 +157,6 @@ export const serializeFieldValue = (definition: JiraFieldDefinition, raw: unknow
   }
   const text = String(raw).trim();
   if (text === '') missing();
+  if (definition.kind === 'textarea') return truncate(markdownToWiki(text).trim() || text, 32_767);
   return truncate(text, 32_767);
 };

@@ -51,10 +51,13 @@ Every repository, user, project key and issue in the demo is fictional.
 ## Install
 
 1. OpenChamber **2.12.1 or newer**, connected to a Jira Data Center or Server instance over HTTPS. The OpenChamber host, not the browser, must be able to reach the server. A context path such as `https://example.com/jira` works.
-2. Open **Settings → Extensions** and add the extension:
+2. Open **Settings → Extensions** and add one of these URLs (or the zip attached to a release):
 
-   - Clone or download this repository and add its folder path (or a zipped copy).
-   - Or install from the git URL `https://github.com/whjvenyl/openchamber-jira-dc`, which follows `main`.
+   - Latest release, updates with new versions: `https://github.com/whjvenyl/openchamber-jira-dc#latest`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.1.0`
+   - Development, follows `main`: `https://github.com/whjvenyl/openchamber-jira-dc`
+
+   `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`. You can also clone the folder and add its path locally.
 
 3. Approve the extension's tracker service and outbound access.
 
@@ -127,6 +130,8 @@ The demo page needs no server or OpenChamber: open `docs/index.html` directly, a
 
 1. Raise `version` in `package.json`, run `bun run build`, commit and push `main`.
 2. Tag and push using the new version: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin main vX.Y.Z`.
+
+The **Release** workflow checks that the tag equals the version, builds, runs the checks, packages the extension zip, publishes a GitHub release with notes and an installable zip, then moves the `latest` branch to that release. Users on `#latest` see the update when the version grows; a `#vX.Y.Z` install stays pinned.
 
 ## Third-party and licence
 

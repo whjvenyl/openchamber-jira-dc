@@ -3248,7 +3248,7 @@ Jira Data Center:
 - A refused write marks the Jira account as needing attention until a write succeeds or reconnect.
 - Panel writes (edit, custom fields, create, comments, transitions, upload, label/scope/filter/people catalogs, attachment previews, issue links, favourite filters) use a Personal access token for editing in Settings -> Extensions -> Jira Data Center. An optional editing-tokens JSON map keyed by Jira server URL overrides the single token per server. Native tracker surfaces remain read-only for fields.
 - Create Jira issue from selection uses the first project/issue type with the selected text as summary; required fields without defaults need the panel dialog. Native tracker service has no create/upload route; panel and chat writes use editing-token routes.
-- The Jira Board page shows Jira board/sprint/project columns, drags cards through allowed workflow transitions and opens issue detail/edit. Start an agent with issue context in a new worktree; cards show linked session status and Open chat. Never auto-moves Done; transition screens stay in Jira.
+- The Jira Board page shows board/sprint/project/filter columns, grouped searchable Scope/People and JQL filters, drags cards through allowed transitions and opens detail/edit. Start an agent from issue context; cards show session status and Open chat. Never auto-move Done; transition screens stay in Jira.
 - Work Status shows session-linked Jira issues and assigned-open counts. Jira Cloud/ADF is unsupported; this extension uses REST API v2 (Data Center/Server only).`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, JIRA_INSTRUCTIONS);
@@ -3782,7 +3782,7 @@ var createCatalogHandlers = (ctx) => {
 };
 
 // service/editing/board.ts
-var BOARD_FIELDS = "summary,status,priority,assignee,labels,issuetype,updated,description,parent,comment,attachment";
+var BOARD_FIELDS = "summary,status,priority,assignee,reporter,labels,issuetype,updated,description,parent,comment,attachment";
 var BOARD_PAGE_SIZE = 100;
 var MAX_COLUMNS = 20;
 var isRecord4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -3837,6 +3837,9 @@ var parseIssue = (raw, server) => {
   const priority = isRecord4(fields.priority) ? textOf(fields.priority.name)?.trim() ?? null : null;
   const assigneeRaw = isRecord4(fields.assignee) ? fields.assignee : null;
   const assignee = assigneeRaw ? textOf(assigneeRaw.displayName)?.trim() ?? textOf(assigneeRaw.name)?.trim() ?? null : null;
+  const assigneeUsername = assigneeRaw ? textOf(assigneeRaw.name)?.trim() ?? textOf(assigneeRaw.key)?.trim() ?? null : null;
+  const reporterRaw = isRecord4(fields.reporter) ? fields.reporter : null;
+  const reporter = reporterRaw ? textOf(reporterRaw.displayName)?.trim() ?? textOf(reporterRaw.name)?.trim() ?? null : null;
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((entry) => typeof entry === "string" && entry.trim() !== "").slice(0, 30) : [];
   const issueType = isRecord4(fields.issuetype) ? textOf(fields.issuetype.name)?.trim() ?? "Issue" : "Issue";
   const parentRaw = isRecord4(fields.parent) ? fields.parent : null;
@@ -3854,6 +3857,8 @@ var parseIssue = (raw, server) => {
     issueType: truncate(issueType, 128),
     priority: priority ? truncate(priority, 128) : null,
     assignee: assignee ? truncate(assignee, 128) : null,
+    assigneeUsername: assigneeUsername ? truncate(assigneeUsername, 128) : null,
+    reporter: reporter ? truncate(reporter, 128) : null,
     labels: labels.map((label) => truncate(label, 128)),
     updatedAt: textOf(fields.updated),
     description,
@@ -3910,6 +3915,14 @@ var enrichColumns = (columns, issues) => {
   }
   return next;
 };
+var finalJql = (base, extra, defaultOrder = "ORDER BY updated DESC") => {
+  const raw = typeof extra === "string" ? extra.trim().slice(0, 4000) : "";
+  const orderMatch = /\border\s+by\b([\s\S]*)$/i.exec(raw);
+  const order = orderMatch ? `ORDER BY ${orderMatch[1].trim()}` : defaultOrder;
+  const condition = (orderMatch ? raw.slice(0, orderMatch.index) : raw).trim();
+  const parts = [base.trim(), condition !== "" ? `(${condition})` : ""].filter((part) => part !== "");
+  return parts.length > 0 ? `${parts.join(" AND ")} ${order}` : order;
+};
 var createBoardHandlers = (ctx) => {
   const { api, readToken } = ctx;
   const configCache = new Map;
@@ -3932,16 +3945,24 @@ var createBoardHandlers = (ctx) => {
     if (containerId === "")
       throw new EditingError("Choose a Jira board, sprint or project.", 400, "INVALID");
     const containerName = isRecord4(input) && typeof input.containerName === "string" ? input.containerName.trim() : "";
+    const queryJql = isRecord4(input) && typeof input.queryJql === "string" ? input.queryJql : "";
     const token = await readToken(server);
     const boardMatch = /^board-(\d+)$/.exec(containerId);
     const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
+    const filterMatch = /^filter-(\d+)$/.exec(containerId);
     if (boardMatch) {
       const boardId = boardMatch[1];
+      const extra = queryJql.trim() === "" ? undefined : finalJql("", queryJql);
       const [config, info, issuePayload] = await Promise.all([
         boardConfig(server, token, boardId),
         api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`).catch(() => null),
         api(server, token, "GET", `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/issue`, {
-          query: { startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+          query: {
+            startAt: "0",
+            maxResults: String(BOARD_PAGE_SIZE),
+            fields: BOARD_FIELDS,
+            ...extra ? { jql: extra } : {}
+          }
         })
       ]);
       const issues = parseIssues(issuePayload, server);
@@ -3954,10 +3975,16 @@ var createBoardHandlers = (ctx) => {
       const sprintId = sprintMatch[1];
       const sprint = await api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
       const originBoard = isRecord4(sprint) ? idOf(sprint.originBoardId) : "";
+      const extra = queryJql.trim() === "" ? undefined : finalJql("", queryJql);
       const [config, issuePayload] = await Promise.all([
         originBoard !== "" ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
         api(server, token, "GET", `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
-          query: { startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+          query: {
+            startAt: "0",
+            maxResults: String(BOARD_PAGE_SIZE),
+            fields: BOARD_FIELDS,
+            ...extra ? { jql: extra } : {}
+          }
         })
       ]);
       const issues = parseIssues(issuePayload, server);
@@ -3967,12 +3994,41 @@ var createBoardHandlers = (ctx) => {
       return { scope: { id: containerId, name: truncate(name, 256), kind: "sprint" }, columns, issues };
     }
     const projectKey = normalizeProjectKey(containerId);
+    if (filterMatch || containerId === "all") {
+      const filterId = filterMatch ? filterMatch[1] : null;
+      const base = filterId ? `filter = ${filterId}` : "";
+      const issuePayload = await api(server, token, "GET", "/rest/api/2/search", {
+        query: {
+          jql: finalJql(base, queryJql),
+          startAt: "0",
+          maxResults: String(BOARD_PAGE_SIZE),
+          fields: BOARD_FIELDS
+        }
+      });
+      const issues = parseIssues(issuePayload, server);
+      const columns = enrichColumns(categoryFallbackColumns(), issues);
+      const fallbackName = filterId ? `Filter ${filterId}` : "All issues";
+      return {
+        scope: {
+          id: containerId,
+          name: truncate(containerName || fallbackName, 256),
+          kind: filterId ? "filter" : "all"
+        },
+        columns,
+        issues
+      };
+    }
     if (!projectKey)
       throw new EditingError("Choose a valid Jira board, sprint or project.", 400, "INVALID");
     const [statusPayload, issuePayload] = await Promise.all([
       api(server, token, "GET", `/rest/api/2/project/${encodeURIComponent(projectKey)}/statuses`).catch(() => null),
       api(server, token, "GET", "/rest/api/2/search", {
-        query: { jql: `project = ${projectKey} ORDER BY updated DESC`, startAt: "0", maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS }
+        query: {
+          jql: finalJql(`project = ${projectKey}`, queryJql),
+          startAt: "0",
+          maxResults: String(BOARD_PAGE_SIZE),
+          fields: BOARD_FIELDS
+        }
       })
     ]);
     const issues = parseIssues(issuePayload, server);

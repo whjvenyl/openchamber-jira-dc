@@ -7,7 +7,7 @@ import type { EditingContext } from './context.ts';
 import { instanceFromIssueUrl } from './parsing.ts';
 import { EditingError, type EditHandler } from './types.ts';
 
-const BOARD_FIELDS = 'summary,status,priority,assignee,labels,issuetype,updated,description,parent,comment,attachment';
+const BOARD_FIELDS = 'summary,status,priority,assignee,reporter,labels,issuetype,updated,description,parent,comment,attachment';
 const BOARD_PAGE_SIZE = 100;
 const MAX_COLUMNS = 20;
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -61,6 +61,13 @@ const parseIssue = (raw: unknown, server: string): EditBoardIssue | null => {
   const assignee = assigneeRaw
     ? textOf(assigneeRaw.displayName)?.trim() ?? textOf(assigneeRaw.name)?.trim() ?? null
     : null;
+  const assigneeUsername = assigneeRaw
+    ? textOf(assigneeRaw.name)?.trim() ?? textOf(assigneeRaw.key)?.trim() ?? null
+    : null;
+  const reporterRaw = isRecord(fields.reporter) ? fields.reporter : null;
+  const reporter = reporterRaw
+    ? textOf(reporterRaw.displayName)?.trim() ?? textOf(reporterRaw.name)?.trim() ?? null
+    : null;
   const labels = Array.isArray(fields.labels)
     ? fields.labels.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '').slice(0, 30)
     : [];
@@ -84,6 +91,8 @@ const parseIssue = (raw: unknown, server: string): EditBoardIssue | null => {
     issueType: truncate(issueType, 128),
     priority: priority ? truncate(priority, 128) : null,
     assignee: assignee ? truncate(assignee, 128) : null,
+    assigneeUsername: assigneeUsername ? truncate(assigneeUsername, 128) : null,
+    reporter: reporter ? truncate(reporter, 128) : null,
     labels: labels.map((label) => truncate(label, 128)),
     updatedAt: textOf(fields.updated),
     description,
@@ -135,6 +144,15 @@ const enrichColumns = (columns: EditBoardColumn[], issues: EditBoardIssue[]): Ed
   return next;
 };
 
+const finalJql = (base: string, extra: unknown, defaultOrder = 'ORDER BY updated DESC'): string => {
+  const raw = typeof extra === 'string' ? extra.trim().slice(0, 4_000) : '';
+  const orderMatch = /\border\s+by\b([\s\S]*)$/i.exec(raw);
+  const order = orderMatch ? `ORDER BY ${orderMatch[1]!.trim()}` : defaultOrder;
+  const condition = (orderMatch ? raw.slice(0, orderMatch.index) : raw).trim();
+  const parts = [base.trim(), condition !== '' ? `(${condition})` : ''].filter((part) => part !== '');
+  return parts.length > 0 ? `${parts.join(' AND ')} ${order}` : order;
+};
+
 export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHandler> => {
   const { api, readToken } = ctx;
   const configCache = new Map<string, { raw: unknown; expiresAt: number }>();
@@ -155,17 +173,25 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
     const containerId = typeof input.containerId === 'string' ? input.containerId.trim() : '';
     if (containerId === '') throw new EditingError('Choose a Jira board, sprint or project.', 400, 'INVALID');
     const containerName = isRecord(input) && typeof input.containerName === 'string' ? input.containerName.trim() : '';
+    const queryJql = isRecord(input) && typeof input.queryJql === 'string' ? input.queryJql : '';
     const token = await readToken(server);
     const boardMatch = /^board-(\d+)$/.exec(containerId);
     const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
+    const filterMatch = /^filter-(\d+)$/.exec(containerId);
 
     if (boardMatch) {
       const boardId = boardMatch[1]!;
+      const extra = queryJql.trim() === '' ? undefined : finalJql('', queryJql);
       const [config, info, issuePayload] = await Promise.all([
         boardConfig(server, token, boardId),
         api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`).catch(() => null),
         api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(boardId)}/issue`, {
-          query: { startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+          query: {
+            startAt: '0',
+            maxResults: String(BOARD_PAGE_SIZE),
+            fields: BOARD_FIELDS,
+            ...(extra ? { jql: extra } : {}),
+          },
         }),
       ]);
       const issues = parseIssues(issuePayload, server);
@@ -179,10 +205,16 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const sprintId = sprintMatch[1]!;
       const sprint = await api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}`);
       const originBoard = isRecord(sprint) ? idOf(sprint.originBoardId) : '';
+      const extra = queryJql.trim() === '' ? undefined : finalJql('', queryJql);
       const [config, issuePayload] = await Promise.all([
         originBoard !== '' ? boardConfig(server, token, originBoard).catch(() => null) : Promise.resolve(null),
         api(server, token, 'GET', `/rest/agile/1.0/sprint/${encodeURIComponent(sprintId)}/issue`, {
-          query: { startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+          query: {
+            startAt: '0',
+            maxResults: String(BOARD_PAGE_SIZE),
+            fields: BOARD_FIELDS,
+            ...(extra ? { jql: extra } : {}),
+          },
         }),
       ]);
       const issues = parseIssues(issuePayload, server);
@@ -193,11 +225,40 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
     }
 
     const projectKey = normalizeProjectKey(containerId);
+    if (filterMatch || containerId === 'all') {
+      const filterId = filterMatch ? filterMatch[1]! : null;
+      const base = filterId ? `filter = ${filterId}` : '';
+      const issuePayload = await api(server, token, 'GET', '/rest/api/2/search', {
+        query: {
+          jql: finalJql(base, queryJql),
+          startAt: '0',
+          maxResults: String(BOARD_PAGE_SIZE),
+          fields: BOARD_FIELDS,
+        },
+      });
+      const issues = parseIssues(issuePayload, server);
+      const columns = enrichColumns(categoryFallbackColumns(), issues);
+      const fallbackName = filterId ? `Filter ${filterId}` : 'All issues';
+      return {
+        scope: {
+          id: containerId,
+          name: truncate(containerName || fallbackName, 256),
+          kind: filterId ? 'filter' : 'all',
+        },
+        columns,
+        issues,
+      };
+    }
     if (!projectKey) throw new EditingError('Choose a valid Jira board, sprint or project.', 400, 'INVALID');
     const [statusPayload, issuePayload] = await Promise.all([
       api(server, token, 'GET', `/rest/api/2/project/${encodeURIComponent(projectKey)}/statuses`).catch(() => null),
       api(server, token, 'GET', '/rest/api/2/search', {
-        query: { jql: `project = ${projectKey} ORDER BY updated DESC`, startAt: '0', maxResults: String(BOARD_PAGE_SIZE), fields: BOARD_FIELDS },
+        query: {
+          jql: finalJql(`project = ${projectKey}`, queryJql),
+          startAt: '0',
+          maxResults: String(BOARD_PAGE_SIZE),
+          fields: BOARD_FIELDS,
+        },
       }),
     ]);
     const issues = parseIssues(issuePayload, server);

@@ -13,7 +13,7 @@ Jira Data Center:
 - A refused write marks the Jira account as needing attention until a write succeeds or reconnect.
 - Panel writes (edit, custom fields, create, comments, transitions, upload, label/scope/filter/people catalogs, attachment previews, issue links, favourite filters) use a Personal access token for editing in Settings -> Extensions -> Jira Data Center. An optional editing-tokens JSON map keyed by Jira server URL overrides the single token per server. Native tracker surfaces remain read-only for fields.
 - Create Jira issue from selection uses the first project/issue type with the selected text as summary; required fields without defaults need the panel dialog. Native tracker service has no create/upload route; panel and chat writes use editing-token routes.
-- The Jira Board page shows Jira board/sprint/project columns, drags cards through allowed workflow transitions and opens issue detail/edit. Start an agent with issue context in a new worktree; cards show linked session status and Open chat. Never auto-moves Done; transition screens stay in Jira.
+- The Jira Board page shows board/sprint/project/filter columns, grouped searchable Scope/People and JQL filters, drags cards through allowed transitions and opens detail/edit. Start an agent from issue context; cards show session status and Open chat. Never auto-move Done; transition screens stay in Jira.
 - Work Status shows session-linked Jira issues and assigned-open counts. Jira Cloud/ADF is unsupported; this extension uses REST API v2 (Data Center/Server only).`;
 
 type InstructionHost = {

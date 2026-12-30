@@ -314,7 +314,7 @@ describe('Jira editing service new capabilities', () => {
   });
 
   test('loads Jira board columns and issues, including sprint and project fallbacks', async () => {
-    const { editing } = fakeJira();
+    const { editing, calls } = fakeJira();
     const boardReply = await editing.handle('/edit/board', JSON.stringify({
       issueUrl, containerId: 'board-11', containerName: 'Ignored name',
     }));
@@ -357,6 +357,23 @@ describe('Jira editing service new capabilities', () => {
     expect(project.scope).toEqual({ id: 'PROJ', name: 'Project One', kind: 'project' });
     expect(project.columns[0]).toMatchObject({ id: 'todo', statusIds: ['1'], categories: ['todo', 'backlog', 'triage'] });
     expect(project.issues[0]).toMatchObject({ identifier: 'PROJ-21', title: 'Search card' });
+
+    const filterReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'filter-10001', containerName: 'My open filter',
+      queryJql: 'project = PROJ ORDER BY created ASC',
+    }));
+    expect(filterReply.status).toBe(200);
+    const filtered = (filterReply.body as { data: Record<string, any> }).data;
+    expect(filtered.scope).toEqual({ id: 'filter-10001', name: 'My open filter', kind: 'filter' });
+    const filterSearch = calls.filter((call) => call.url.includes('/rest/api/2/search')).at(-1);
+    expect(new URL(String(filterSearch?.url)).searchParams.get('jql')).toBe('filter = 10001 AND (project = PROJ) ORDER BY created ASC');
+
+    const allReply = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: 'all' }));
+    expect(allReply.status).toBe(200);
+    const all = (allReply.body as { data: Record<string, any> }).data;
+    expect(all.scope).toEqual({ id: 'all', name: 'All issues', kind: 'all' });
+    const allSearch = calls.filter((call) => call.url.includes('/rest/api/2/search')).at(-1);
+    expect(new URL(String(allSearch?.url)).searchParams.get('jql')).toBe('ORDER BY updated DESC');
 
     const badReply = await editing.handle('/edit/board', JSON.stringify({ issueUrl, containerId: '' }));
     expect(badReply.status).toBe(400);

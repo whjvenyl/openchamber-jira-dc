@@ -125,6 +125,8 @@ export type EditBoardIssue = {
   issueType: string;
   priority: string | null;
   assignee: string | null;
+  assigneeUsername?: string | null;
+  reporter?: string | null;
   labels: string[];
   updatedAt: string | null;
   description: string;
@@ -140,7 +142,7 @@ export type EditBoardColumn = {
   categories: string[];
 };
 export type EditBoardData = {
-  scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' };
+  scope: { id: string; name: string; kind: 'board' | 'sprint' | 'project' | 'filter' | 'all' };
   columns: EditBoardColumn[];
   issues: EditBoardIssue[];
 };

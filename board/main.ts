@@ -16,8 +16,20 @@ import { applyHostReady, mountButton } from '@openchamber/sdk/ui';
 import { branchHintFor, summarizeForChat } from '../background/helpers.ts';
 import type { EditBoardColumn, EditBoardData, EditBoardIssue, EditContainer } from '../src/shared/edit-contract.ts';
 import { createPanelClient } from '../panel/client/api.ts';
-import { ageOf, createPreviewCache, type PersonOption, type RecentPerson } from '../panel/model/index.ts';
+import {
+  ageOf,
+  createPreviewCache,
+  groupSelectOptions,
+  mergePersonOptions,
+  personOptionsFrom,
+  scopeOptionsFrom,
+  type PersonOption,
+  type ProjectOption,
+  type RecentPerson,
+} from '../panel/model/index.ts';
+import { previewJql } from '../panel/model/jql.ts';
 import { el } from '../panel/ui/dom.ts';
+import { mountGroupedSelect, type GroupedSelectOption, type GroupedSelectHandle } from '../panel/ui/select.ts';
 import { installPanelStyle } from '../panel/ui/styles.ts';
 import type { MentionPerson } from '../panel/ui/mention-chip.ts';
 import { createAttachmentController } from '../panel/features/attachments.ts';
@@ -32,7 +44,6 @@ import {
   columnOfIssue,
   agentStateOf,
   issueLinkKey,
-  issueMatchesQuery,
   transitionForColumn,
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
@@ -52,6 +63,7 @@ if (!root) throw new Error('Missing #root');
 
 const BOARD_SCOPE_KEY = 'jira-board-scope';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
+const BOARD_PEOPLE_KEY = 'jira-board-people';
 const LINK_PREFIX = 'jira-board-link:';
 
 const api = createPanelClient(host);
@@ -71,6 +83,13 @@ let boardByKey = new Map<string, EditBoardIssue>();
 let loading = false;
 let loadSeq = 0;
 let query = '';
+let searchReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let peopleFilter = 'any';
+let peopleServiceTried = false;
+let peopleSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let peopleSearchSeq = 0;
+let favouriteFilters: Array<{ id: string; name: string }> = [];
+let scopeCatalog: ProjectOption[] = [];
 let statusMessage: string | null = null;
 let errorMessage: string | null = null;
 let projects: GuestProject[] = [];
@@ -93,22 +112,68 @@ shell.append(toolbar);
 const heading = el('h1', 'board-heading', 'Jira Board');
 toolbar.append(heading);
 
-const scopeLabel = el('label', undefined, 'Board');
-const scopeSelect = document.createElement('select');
-scopeSelect.setAttribute('aria-label', 'Jira board scope');
-scopeLabel.append(scopeSelect);
-toolbar.append(scopeLabel);
+const scopeBox = el('div');
+const peopleBox = el('div');
+const projectBox = el('div');
+toolbar.append(scopeBox, peopleBox, projectBox);
 
-const projectLabel = el('label', undefined, 'Agent project');
-const projectSelect = document.createElement('select');
-projectSelect.setAttribute('aria-label', 'OpenChamber project for agent sessions');
-projectLabel.append(projectSelect);
-toolbar.append(projectLabel);
+const scopeSelect: GroupedSelectHandle = mountGroupedSelect(scopeBox, {
+  label: 'Scope',
+  value: 'all',
+  options: [{ id: 'all', label: 'All issues' }],
+  searchable: true,
+  searchPlaceholder: 'Search filters, boards, sprints, projects',
+  onChange: (id) => {
+    if (id.startsWith('group:')) return;
+    selectedContainerId = id;
+    void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
+    boardData = null;
+    boardByKey.clear();
+    closeDetail();
+    void loadBoard();
+  },
+});
+
+const peopleSelect: GroupedSelectHandle = mountGroupedSelect(peopleBox, {
+  label: 'People',
+  value: 'any',
+  options: [
+    { id: 'group:defined-people', label: 'Defined filters', disabled: true },
+    { id: 'any', label: 'Any person' },
+    { id: 'me', label: 'Assigned to me' },
+    { id: 'created', label: 'Reported by me' },
+    { id: 'unassigned', label: 'Unassigned' },
+  ],
+  searchable: true,
+  searchPlaceholder: 'Search people',
+  onSearch: (value) => schedulePeopleRemoteSearch(value),
+  onChange: (id) => {
+    if (id.startsWith('group:')) return;
+    peopleFilter = id;
+    paintPeopleSelect();
+    void persistSetting(BOARD_PEOPLE_KEY, peopleFilter);
+    void loadBoard();
+  },
+});
+
+const projectSelect: GroupedSelectHandle = mountGroupedSelect(projectBox, {
+  label: 'Agent project',
+  value: '__current__',
+  options: [{ id: '__current__', label: 'Current workspace' }],
+  searchable: true,
+  searchPlaceholder: 'Search OpenChamber projects',
+  onChange: (id) => {
+    if (id.startsWith('group:')) return;
+    selectedProjectId = id === '__current__' ? '' : id;
+    void persistSetting(BOARD_PROJECT_KEY, selectedProjectId);
+    if (selectedProjectId !== '') void watchProjectSessions(selectedProjectId);
+  },
+});
 
 const searchInput = document.createElement('input');
 searchInput.className = 'board-search';
-searchInput.placeholder = 'Filter cards…';
-searchInput.setAttribute('aria-label', 'Filter board cards');
+searchInput.placeholder = 'Search or filter JQL…';
+searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL');
 toolbar.append(searchInput);
 
 const spacer = el('div', 'board-toolbar-spacer');
@@ -135,6 +200,12 @@ mountButton(newBox, {
 
 const statusLine = el('div', 'board-status');
 shell.append(statusLine);
+const searchPreviewBox = el('div', 'oc-jql-preview board-jql-preview oc-hidden');
+const searchPreviewLabel = el('div', 'oc-jql-label', 'JQL preview');
+const searchPreviewText = el('div', 'oc-jql-text');
+const searchPreviewWarning = el('div', 'oc-jql-warning');
+searchPreviewBox.append(searchPreviewLabel, searchPreviewText, searchPreviewWarning);
+shell.append(searchPreviewBox);
 
 const body = el('div', 'board-body');
 shell.append(body);
@@ -156,6 +227,168 @@ detailAside.append(hiddenListPane);
 
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
 const detailDisclosure = createDetailDisclosureController();
+
+const scopeOptions = (): GroupedSelectOption[] => groupSelectOptions([
+  {
+    id: 'defined-projects',
+    label: 'Defined filters',
+    options: [
+      { id: 'all', label: 'All issues' },
+      ...favouriteFilters.map((filter) => ({
+        id: `filter-${filter.id}`,
+        label: filter.name,
+        hint: 'Favourite filter',
+      })),
+    ],
+  },
+  { id: 'boards', label: 'Boards', options: scopeCatalog.filter((option) => option.id.startsWith('board-')) },
+  { id: 'sprints', label: 'Active sprints', options: scopeCatalog.filter((option) => option.id.startsWith('sprint-')) },
+  { id: 'projects', label: 'Projects', options: scopeCatalog.filter((option) => option.id !== 'all' && !option.id.startsWith('board-') && !option.id.startsWith('sprint-')) },
+]);
+
+const paintScopeSelect = (): void => {
+  scopeSelect.update({ options: scopeOptions(), value: selectedContainerId || 'all' });
+};
+
+const peopleOptions = (): GroupedSelectOption[] => groupSelectOptions([
+  {
+    id: 'defined-people',
+    label: 'Defined filters',
+    options: [
+      { id: 'any', label: 'Any person' },
+      { id: 'me', label: 'Assigned to me' },
+      { id: 'created', label: 'Reported by me' },
+      { id: 'unassigned', label: 'Unassigned' },
+    ],
+  },
+  { id: 'people', label: 'People', options: peopleCatalog },
+]);
+
+const paintPeopleSelect = (): void => {
+  peopleSelect.update({ options: peopleOptions(), value: peopleFilter });
+};
+
+const paintProjectSelect = (): void => {
+  projectSelect.update({
+    options: [
+      { id: '__current__', label: 'Current workspace' },
+      ...projects.map((project) => ({ id: project.id, label: project.name })),
+    ],
+    value: selectedProjectId === '' ? '__current__' : selectedProjectId,
+  });
+};
+
+const selectedContainer = (): EditContainer | undefined => containers.find((container) => container.id === selectedContainerId);
+
+const scopeOptionLabel = (id: string): string => {
+  const option = scopeOptions().find((entry) => !entry.disabled && entry.id === id);
+  if (option) return option.label;
+  if (id === 'all') return 'All issues';
+  return id;
+};
+
+const peopleProjectParam = (): { project?: string } => {
+  const container = selectedContainer();
+  if (!container) return {};
+  if (container.kind === 'project' && container.key) return { project: container.key };
+  const parentKey = container.parent?.key;
+  return parentKey ? { project: parentKey } : {};
+};
+
+const schedulePeopleRemoteSearch = (value: string): void => {
+  if (peopleSearchTimer) clearTimeout(peopleSearchTimer);
+  const seq = ++peopleSearchSeq;
+  const personQuery = value.trim();
+  if (personQuery === '') return;
+  const tokens = personQuery.split(/\s+/).filter((token) => token !== '');
+  const remoteQuery = tokens.length > 1
+    ? [...tokens].sort((left, right) => right.length - left.length)[0] ?? personQuery
+    : personQuery;
+  peopleSearchTimer = setTimeout(() => {
+    void (async () => {
+      if (seq !== peopleSearchSeq || !baseIssueUrl) return;
+      try {
+        const answer = await api.people({ issueUrl: baseIssueUrl, ...peopleProjectParam(), query: remoteQuery });
+        if (seq !== peopleSearchSeq) return;
+        const incoming = personOptionsFrom(answer.people);
+        if (incoming.length === 0) return;
+        const merged = mergePersonOptions(peopleCatalog, incoming);
+        const same = merged.length === peopleCatalog.length
+          && merged.every((option, index) => option.id === peopleCatalog[index]?.id && option.label === peopleCatalog[index]?.label && option.hint === peopleCatalog[index]?.hint);
+        if (same) return;
+        peopleCatalog.splice(0, peopleCatalog.length, ...merged);
+        paintPeopleSelect();
+      } catch {
+        // local matches stay visible
+      }
+    })();
+  }, 180);
+};
+
+const loadPeopleCatalog = async (): Promise<void> => {
+  if (peopleServiceTried || !baseIssueUrl) return;
+  peopleServiceTried = true;
+  try {
+    const answer = await api.people({ issueUrl: baseIssueUrl, ...peopleProjectParam() });
+    const incoming = personOptionsFrom(answer.people);
+    const merged = mergePersonOptions(peopleCatalog, incoming);
+    if (merged.length > 0) {
+      peopleCatalog.splice(0, peopleCatalog.length, ...merged);
+      paintPeopleSelect();
+    }
+  } catch {
+    // People filtering still offers the defined filters.
+  }
+};
+
+const peopleJql = (): string => {
+  if (peopleFilter === 'me') return 'assignee = currentUser()';
+  if (peopleFilter === 'created') return 'reporter = currentUser()';
+  if (peopleFilter === 'unassigned') return 'assignee is EMPTY';
+  if (peopleFilter.startsWith('user:')) {
+    const username = peopleFilter.slice('user:'.length).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `assignee = "${username}"`;
+  }
+  return '';
+};
+
+const queryJqlForBoard = (): string => {
+  const parts: string[] = [];
+  const people = peopleJql();
+  if (people !== '') parts.push(people);
+  if (query.trim() !== '') {
+    const preview = previewJql(query);
+    if (!preview.warning && preview.jql !== '') parts.push(preview.jql);
+  }
+  return parts.join(' AND ');
+};
+
+const updateSearchPreview = (): void => {
+  const trimmed = query.trim();
+  const preview = trimmed === '' ? null : previewJql(trimmed);
+  if (!preview || (preview.jql === '' && !preview.warning)) {
+    searchPreviewBox.classList.add('oc-hidden');
+    return;
+  }
+  searchPreviewBox.classList.remove('oc-hidden');
+  if (preview.warning) {
+    searchPreviewText.textContent = '';
+    searchPreviewWarning.textContent = preview.warning;
+    searchPreviewWarning.style.display = '';
+  } else {
+    searchPreviewText.textContent = preview.jql;
+    searchPreviewWarning.textContent = '';
+    searchPreviewWarning.style.display = 'none';
+  }
+};
+
+const scheduleBoardReload = (): void => {
+  if (searchReloadTimer) clearTimeout(searchReloadTimer);
+  searchReloadTimer = setTimeout(() => {
+    searchReloadTimer = null;
+    void loadBoard();
+  }, 250);
+};
 
 const paintStatus = (): void => {
   const message = errorMessage ?? statusMessage ?? '';
@@ -573,7 +806,7 @@ const paintBoard = (): void => {
     boardColumns.append(empty);
     return;
   }
-  const visible = boardData.issues.filter((issue) => issueMatchesQuery(issue, query));
+  const visible = boardData.issues;
   for (const column of boardData.columns) {
     const columnEl = el('section', 'board-column');
     columnEl.dataset.columnId = column.id;
@@ -607,11 +840,8 @@ const paintBoard = (): void => {
   }
 };
 
-const selectedContainer = (): EditContainer | undefined => containers.find((container) => container.id === selectedContainerId);
-
 async function loadBoard(): Promise<void> {
-  const container = selectedContainer();
-  if (!baseIssueUrl || !container) return;
+  if (!baseIssueUrl || selectedContainerId === '') return;
   const seq = ++loadSeq;
   loading = true;
   errorMessage = null;
@@ -619,7 +849,13 @@ async function loadBoard(): Promise<void> {
   paintStatus();
   paintBoard();
   try {
-    const data = await api.board({ issueUrl: baseIssueUrl, containerId: container.id, containerName: container.name });
+    const queryJql = queryJqlForBoard();
+    const data = await api.board({
+      issueUrl: baseIssueUrl,
+      containerId: selectedContainerId,
+      containerName: selectedContainer()?.name ?? scopeOptionLabel(selectedContainerId),
+      ...(queryJql !== '' ? { queryJql } : {}),
+    });
     if (seq !== loadSeq) return;
     boardData = data;
     boardByKey = new Map(data.issues.map((issue) => [issue.identifier, issue]));
@@ -636,35 +872,6 @@ async function loadBoard(): Promise<void> {
     }
   }
 }
-
-const paintScopeSelect = (): void => {
-  scopeSelect.replaceChildren();
-  for (const container of containers) {
-    const option = document.createElement('option');
-    option.value = container.id;
-    const kind = container.kind === 'board' ? 'Board' : container.kind === 'sprint' ? 'Sprint' : 'Project';
-    option.textContent = `${kind} · ${container.name}`;
-    if (container.id === selectedContainerId) option.selected = true;
-    scopeSelect.append(option);
-  }
-  scopeSelect.disabled = containers.length === 0;
-};
-
-const paintProjectSelect = (): void => {
-  projectSelect.replaceChildren();
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = 'Current workspace';
-  projectSelect.append(none);
-  for (const project of projects) {
-    const option = document.createElement('option');
-    option.value = project.id;
-    option.textContent = project.name;
-    if (project.id === selectedProjectId) option.selected = true;
-    projectSelect.append(option);
-  }
-  projectSelect.disabled = projects.length === 0;
-};
 
 const persistSetting = async (key: string, value: string): Promise<void> => {
   try {
@@ -757,29 +964,45 @@ const initializeBoard = async (): Promise<void> => {
     }
     baseIssueUrl = first.url;
     providerId = first.provider;
-    const containerAnswer = await api.containers(baseIssueUrl);
+    const [containerAnswer, filterAnswer] = await Promise.all([
+      api.containers(baseIssueUrl),
+      api.filters(baseIssueUrl).catch(() => ({ filters: [] })),
+    ]);
     containers = containerAnswer.containers;
+    scopeCatalog = scopeOptionsFrom(containers);
+    favouriteFilters = filterAnswer.filters.map((filter) => ({ id: filter.id, name: filter.name }));
     let storedScope = '';
+    let storedPeople = '';
     try {
-      const raw = await host.storage.get(BOARD_SCOPE_KEY);
-      if (typeof raw === 'string') storedScope = raw;
+      const [scopeValue, peopleValue] = await Promise.all([
+        host.storage.get(BOARD_SCOPE_KEY),
+        host.storage.get(BOARD_PEOPLE_KEY),
+      ]);
+      if (typeof scopeValue === 'string') storedScope = scopeValue;
+      if (typeof peopleValue === 'string') storedPeople = peopleValue;
     } catch {
       storedScope = '';
     }
-    const preferred = containers.find((container) => container.kind === 'board')
-      ?? containers.find((container) => container.kind === 'sprint')
-      ?? containers.find((container) => container.kind === 'project')
-      ?? containers[0];
-    selectedContainerId = containers.some((container) => container.id === storedScope) ? storedScope : preferred?.id ?? '';
+    peopleFilter = ['any', 'me', 'created', 'unassigned'].includes(storedPeople) || storedPeople.startsWith('user:')
+      ? storedPeople
+      : 'any';
+    const validScopes = new Set(scopeOptions().filter((option) => !option.disabled).map((option) => option.id));
+    const preferred = scopeCatalog.find((option) => option.id.startsWith('board-'))
+      ?? scopeCatalog.find((option) => option.id.startsWith('sprint-'))
+      ?? scopeCatalog.find((option) => !option.id.startsWith('board-') && !option.id.startsWith('sprint-'))
+      ?? { id: 'all' };
+    selectedContainerId = validScopes.has(storedScope) ? storedScope : preferred.id;
     paintScopeSelect();
+    paintPeopleSelect();
+    void loadPeopleCatalog();
     createBox = createCreateController({
       api,
       isConnected: () => connected,
       getIssueUrl: () => baseIssueUrl,
       getDefaultProject: () => {
         const container = selectedContainer();
-        if (!container) return null;
-        return container.kind === 'project' ? container.key : container.parent?.key ?? null;
+        if (container) return container.kind === 'project' ? container.key : container.parent?.key ?? null;
+        return containers.find((entry) => entry.kind === 'project' && entry.key)?.key ?? null;
       },
       toast: (options) => host.toast(options),
       onCreated: async (result) => {
@@ -796,24 +1019,10 @@ const initializeBoard = async (): Promise<void> => {
   }
 };
 
-scopeSelect.addEventListener('change', () => {
-  selectedContainerId = scopeSelect.value;
-  void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
-  boardData = null;
-  boardByKey.clear();
-  closeDetail();
-  void loadBoard();
-});
-
-projectSelect.addEventListener('change', () => {
-  selectedProjectId = projectSelect.value;
-  void persistSetting(BOARD_PROJECT_KEY, selectedProjectId);
-  if (selectedProjectId !== '') void watchProjectSessions(selectedProjectId);
-});
-
 searchInput.addEventListener('input', () => {
   query = searchInput.value;
-  paintBoard();
+  updateSearchPreview();
+  scheduleBoardReload();
 });
 
 const dispose = (): void => {

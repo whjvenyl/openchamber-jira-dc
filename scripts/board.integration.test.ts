@@ -213,6 +213,14 @@ const runBoard = async (scenario: (ctx: {
           });
           return;
         }
+        if (request.path === '/edit/filters') {
+          ok({ filters: [{ id: '10001', name: 'My open filter', jql: 'assignee = currentUser()' }] });
+          return;
+        }
+        if (request.path === '/edit/people') {
+          ok({ people: [{ username: 'arivera', name: 'Rivera Alex' }, { username: 'mchen', name: 'Chen Maya' }] });
+          return;
+        }
         if (request.path === '/edit/board') {
           ok({
             scope: { id: 'board-11', name: 'Orbit Scrum', kind: 'board' },
@@ -291,9 +299,52 @@ describe('Jira board page integration harness', () => {
       expect(rootNode.textContent).toContain('To Do');
       expect(rootNode.textContent).toContain('In Progress');
       expect(rootNode.textContent).toContain('Done');
-      expect(rootNode.querySelector<HTMLSelectElement>('select[aria-label="Jira board scope"]')?.value).toBe('board-11');
-      const scopeCall = serviceCalls.find((call) => call.path === '/edit/board');
-      expect(scopeCall?.body.containerId).toBe('board-11');
+      const selects = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-toolbar .oc-sdk-select'));
+      expect(selects).toHaveLength(3);
+      const scopeTrigger = selects[0]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
+      const peopleTrigger = selects[1]!.querySelector<HTMLButtonElement>('.oc-sdk-trigger')!;
+      expect(scopeTrigger.textContent).toContain('Orbit Scrum');
+      expect(peopleTrigger.textContent).toContain('Any person');
+      expect(serviceCalls.find((call) => call.path === '/edit/board')?.body.containerId).toBe('board-11');
+
+      scopeTrigger.click();
+      const scopePopup = rootNode.querySelector<HTMLElement>('.oc-sdk-popup')!;
+      expect(scopePopup.textContent).toContain('Defined filters');
+      expect(scopePopup.textContent).toContain('Boards');
+      expect(scopePopup.textContent).toContain('My open filter');
+      const scopeSearch = scopePopup.querySelector<HTMLInputElement>('.oc-sdk-popup-search input')!;
+      scopeSearch.value = 'orbit';
+      scopeSearch.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
+      expect(scopePopup.textContent).toContain('Orbit Scrum');
+      expect(scopePopup.textContent).toContain('ORBIT');
+      scopePopup.querySelector<HTMLButtonElement>('.oc-sdk-option')!.click();
+
+      peopleTrigger.click();
+      const peoplePopup = rootNode.querySelector<HTMLElement>('.oc-sdk-popup')!;
+      expect(peoplePopup.textContent).toContain('Assigned to me');
+      expect(peoplePopup.textContent).toContain('Reported by me');
+      const unassigned = Array.from(peoplePopup.querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
+        .find((button) => button.textContent?.includes('Unassigned'))!;
+      unassigned.click();
+      await waitFor(
+        () => serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql === 'assignee is EMPTY',
+        'people filter query',
+      );
+      const searchInput = rootNode.querySelector<HTMLInputElement>('.board-search')!;
+      searchInput.value = 'jql: project = ORBIT ORDER BY created DESC';
+      searchInput.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => String(serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql ?? '').includes('project = ORBIT'),
+        'JQL search query',
+      );
+      expect(serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql).toBe('assignee is EMPTY AND project = ORBIT ORDER BY created DESC');
+      expect(rootNode.querySelector('.board-jql-preview')?.textContent).toContain('project = ORBIT');
+      searchInput.value = '';
+      searchInput.dispatchEvent(new child.Event('input', { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => serviceCalls.filter((call) => call.path === '/edit/board').at(-1)?.body.queryJql === 'assignee is EMPTY',
+        'cleared search query',
+      );
 
       const columns = Array.from(rootNode.querySelectorAll<HTMLElement>('.board-column'));
       expect(columns).toHaveLength(3);

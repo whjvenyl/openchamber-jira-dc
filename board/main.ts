@@ -58,7 +58,7 @@ import {
 } from './model.ts';
 import { installBoardStyle } from './styles.ts';
 import { filledIcon, LOADER_ICON } from '../panel/ui/button.ts';
-import { installKeyboardRouter } from '../panel/ui/keyboard.ts';
+import { installKeyboardRouter, isModShortcut, isTypingTarget } from '../panel/ui/keyboard.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -192,7 +192,9 @@ const peopleSelect: GroupedSelectHandle = mountGroupedSelect(peopleBox, {
 const searchInput = document.createElement('input');
 searchInput.className = 'board-search';
 searchInput.placeholder = 'Search or filter JQL…';
-searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL');
+searchInput.title = 'Filter board cards or enter JQL (Ctrl/Cmd+F or /)';
+searchInput.setAttribute('aria-label', 'Filter board cards or enter JQL (Ctrl/Cmd+F or /)');
+searchInput.setAttribute('aria-keyshortcuts', 'Control+F Meta+F /');
 toolbar.append(searchInput);
 
 const loadingSpinner = el('span', 'board-loading-spinner board-spinner-idle');
@@ -1463,6 +1465,12 @@ searchInput.addEventListener('input', () => {
   scheduleBoardReload();
 });
 
+searchInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  searchInput.blur();
+});
+
 const dispose = (): void => {
   for (const unsubscribe of sessionUnsubs.values()) {
     try { unsubscribe(); } catch { /* already closed */ }
@@ -1486,7 +1494,24 @@ host.onReady((ctx) => {
   void hydrateWorkspace().then(() => initializeBoard());
 });
 
+const focusBoardSearch = (event: KeyboardEvent): void => {
+  event.preventDefault();
+  searchInput.focus();
+  searchInput.select();
+};
+
 installKeyboardRouter({
+  isTypingTarget,
+  onShortcut: (event) => {
+    if (!isModShortcut(event, 'f')) return false;
+    if (isTypingTarget(event.target) && event.target !== searchInput) return false;
+    focusBoardSearch(event);
+    return true;
+  },
+  onSlash: (event) => {
+    focusBoardSearch(event);
+    return true;
+  },
   onEscape: (event) => {
     if (!selected) return false;
     event.preventDefault();

@@ -6,6 +6,7 @@ import {
   cycleFocus,
   focusableElements,
   installKeyboardRouter,
+  isModShortcut,
   isTypingTarget,
   pushOverlay,
 } from './keyboard.ts';
@@ -148,6 +149,16 @@ describe('keyboard router and overlay stack', () => {
     expect(calls).toEqual(['slash', 'list:ArrowDown']);
     input.remove();
     button.remove();
+  });
+
+  test('matches OpenChamber Ctrl/Cmd single-key shortcuts', () => {
+    const combo = (init: KeyboardEventInit): KeyboardEvent => new KeyboardEvent('keydown', init);
+    expect(isModShortcut(combo({ key: 'f', ctrlKey: true }), 'f')).toBe(true);
+    expect(isModShortcut(combo({ key: 'F', metaKey: true }), 'f')).toBe(true);
+    expect(isModShortcut(combo({ key: 'f' }), 'f')).toBe(false);
+    expect(isModShortcut(combo({ key: 'f', ctrlKey: true, shiftKey: true }), 'f')).toBe(false);
+    expect(isModShortcut(combo({ key: 'f', ctrlKey: true, altKey: true }), 'f')).toBe(false);
+    expect(isModShortcut(combo({ key: 'g', ctrlKey: true }), 'f')).toBe(false);
   });
 
   test('cycles focus within a detail container and skips hidden or disabled controls', () => {

@@ -15,6 +15,13 @@ export const isTypingTarget = (target: EventTarget | null): boolean => {
   return false;
 };
 
+/** Match a single Ctrl/Cmd + key shortcut (OpenChamber's `mod+…` convention). */
+export const isModShortcut = (event: KeyboardEvent, key: string): boolean => {
+  if (event.altKey || event.shiftKey) return false;
+  if (!(event.ctrlKey || event.metaKey)) return false;
+  return event.key.toLowerCase() === key.toLowerCase();
+};
+
 export type KeyboardOverlay = {
   id?: string;
   getFocusable?: () => HTMLElement[];

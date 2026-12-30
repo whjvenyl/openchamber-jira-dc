@@ -80,7 +80,7 @@ The detail footer keeps **Start agent…** as its primary action and groups chat
 
 In the issue list, `ArrowUp`/`ArrowDown` move the active row, `Home`/`End` jump to the ends, `Enter` opens the issue and `Escape` returns from the preview to the list. Press `/` outside an input to open a command palette: type to filter actions and quick filters by word prefix, move with `ArrowUp`/`ArrowDown` or `Tab`, jump with `Home`/`End`, run with `Enter`, close with `Escape`. Existing `Ctrl/Cmd+Shift+O` (open in Jira), `C` (copy branch) and `S` (start agent) shortcuts remain.
 
-The panel and Jira Board share one keyboard router with an ordered overlay stack: the command palette, create dialog, Start agent dialog, attachment lightbox and board detail drawer handle Escape in top-down order, trap/cycle Tab focus inside dialogs and return focus to the opener, while nested pickers keep their local Escape handling. On the board, Escape closes the issue detail drawer.
+The panel and Jira Board share one keyboard router with an ordered overlay stack: the command palette, create dialog, Start agent dialog, attachment lightbox and board detail drawer handle Escape in top-down order, trap/cycle Tab focus inside dialogs and return focus to the opener, while nested pickers keep their local Escape handling. On the board, `/` or `Ctrl/Cmd+F` focuses the board search field with its current query selected, `Escape` in the field leaves search, and Escape closes the issue detail drawer.
 
 ## Account health, tokens and access
 

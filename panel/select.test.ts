@@ -11,6 +11,10 @@ const options: GroupedSelectOption[] = [
   { id: 'user:arivera', label: 'Rivera Alex', hint: 'arivera' },
   { id: 'user:jkim', label: 'Kim Jordan', hint: 'jkim' },
   { id: 'user:egarcia', label: 'García Elena', hint: 'egarcia' },
+  { id: 'group:boards', label: 'Boards', disabled: true },
+  { id: 'board-11', label: 'Orbit Scrum', hint: 'Orbit Platform' },
+  { id: 'group:sprints', label: 'Active sprints', disabled: true },
+  { id: 'sprint-501', label: 'Sprint 12', hint: 'Orbit Scrum' },
   { id: 'group:projects', label: 'Projects', disabled: true },
   { id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' },
 ];
@@ -37,6 +41,8 @@ describe('grouped panel select filtering', () => {
 
   test('matches hints for projects, folds accents and hides empty groups', () => {
     expect(filterGroupedSelectOptions(options, 'orbit platform').map((option) => option.id)).toEqual([
+      'group:boards',
+      'board-11',
       'group:projects',
       'ORBIT',
     ]);
@@ -46,6 +52,21 @@ describe('grouped panel select filtering', () => {
     ]);
     expect(filterGroupedSelectOptions(options, 'nobody')).toEqual([]);
     expect(filterGroupedSelectOptions(options, '   ')).toEqual(options);
+  });
+
+  test('matches options by their group name for boards and active sprints', () => {
+    expect(filterGroupedSelectOptions(options, 'board').map((option) => option.id)).toEqual([
+      'group:boards',
+      'board-11',
+    ]);
+    expect(filterGroupedSelectOptions(options, 'active sprint').map((option) => option.id)).toEqual([
+      'group:sprints',
+      'sprint-501',
+    ]);
+    expect(filterGroupedSelectOptions(options, 'projects orbit').map((option) => option.id)).toEqual([
+      'group:projects',
+      'ORBIT',
+    ]);
   });
 
   test('keeps defined filters searchable by label', () => {

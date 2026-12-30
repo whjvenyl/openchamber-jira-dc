@@ -44,9 +44,9 @@ Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo w
 
 For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
-| Saved quick filters and rich issue rows | Grouped Project picker |
+| Saved quick filters and rich issue rows | Grouped Scope picker |
 | :--: | :--: |
-| ![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | ![Grouped searchable Project picker](docs/screenshots/project-filter.png) |
+| ![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | ![Grouped searchable Scope picker](docs/screenshots/project-filter.png) |
 | **Grouped People picker** | **Issue preview and comments** |
 | ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
 | **Inline editing in the issue view** | **Searchable label picker** |

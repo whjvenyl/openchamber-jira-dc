@@ -34,8 +34,8 @@ const CHECK_PATH = 'M10 15.172l9.192-9.193 1.415 1.414L10 18l-6.364-6.364 1.414-
 const fold = (value: string): string =>
   value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-const optionSearchText = (option: GroupedSelectOption): string =>
-  fold(`${option.label} ${option.hint ?? ''} ${option.id.replace(/^(?:user|group):/, '')}`);
+const optionSearchText = (option: GroupedSelectOption, headerLabel = ''): string =>
+  fold(`${option.label} ${option.hint ?? ''} ${headerLabel} ${option.id.replace(/^(?:user|group):/, '')}`);
 
 export const filterGroupedSelectOptions = (
   options: readonly GroupedSelectOption[],
@@ -52,7 +52,7 @@ export const filterGroupedSelectOptions = (
       headerAdded = false;
       continue;
     }
-    const text = optionSearchText(option);
+    const text = optionSearchText(option, header?.label ?? '');
     if (!tokens.every((token) => text.includes(token))) continue;
     if (header && !headerAdded) {
       result.push(header);

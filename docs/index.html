@@ -358,7 +358,7 @@
       </div>
       <div class="shots">
         <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
-        <figure><img src="screenshots/project-filter.png" alt="Grouped project picker with Defined filters and Projects" loading="lazy" /><figcaption>Grouped searchable Project picker: defined filters first, then projects with name hints.</figcaption></figure>
+        <figure><img src="screenshots/project-filter.png" alt="Grouped Scope picker with Defined filters, Boards, Active sprints and Projects" loading="lazy" /><figcaption>Grouped searchable Scope picker: defined filters first, then boards, active sprints and projects.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
         <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, priority, due date and story points.</figcaption></figure>
@@ -396,6 +396,15 @@
       { key: 'ORBIT', name: 'Orbit Platform' },
       { key: 'QUARTZ', name: 'Quartz Data' },
       { key: 'VEGA', name: 'Vega Payments' },
+    ];
+    const boards = [
+      { id: 'board-11', name: 'Orbit Scrum', project: 'ORBIT', projectName: 'Orbit Platform' },
+      { id: 'board-12', name: 'Helios Delivery', project: 'HELIOS', projectName: 'Helios Mobile' },
+      { id: 'board-13', name: 'Vega Payments Kanban', project: 'VEGA', projectName: 'Vega Payments' },
+    ];
+    const sprints = [
+      { id: 'sprint-501', name: 'Orbit Sprint 12', board: 'board-11', boardName: 'Orbit Scrum', project: 'ORBIT' },
+      { id: 'sprint-502', name: 'Helios Sprint 8', board: 'board-12', boardName: 'Helios Delivery', project: 'HELIOS' },
     ];
     const people = [
       { username: 'aokafor', name: 'Okafor Ada' },
@@ -531,8 +540,20 @@
       const found = [...people, ...remotePeople].find((person) => person.username.toLowerCase() === username.toLowerCase());
       return found ? found.name : username;
     };
+    const scopeProject = (id) => {
+      if (!id) return null;
+      if (id.startsWith('board-')) return boards.find((board) => board.id === id)?.project ?? id;
+      if (id.startsWith('sprint-')) return sprints.find((sprint) => sprint.id === id)?.project ?? id;
+      return id;
+    };
     const projectLabel = () => {
       if (!state.project) return 'All projects';
+      const project = projects.find((entry) => entry.key === state.project);
+      if (project) return project.key;
+      const board = boards.find((entry) => entry.id === state.project);
+      if (board) return board.name;
+      const sprint = sprints.find((entry) => entry.id === state.project);
+      if (sprint) return sprint.name;
       return state.project;
     };
     const stateLabel = () => {
@@ -543,7 +564,7 @@
       return state.state;
     };
     const matchesFilters = (issue) => {
-      if (state.project && issue.project !== state.project) return false;
+      if (state.project && issue.project !== scopeProject(state.project)) return false;
       if (state.state === 'open' && (issue.state.category === 'done' || issue.state.category === 'canceled')) return false;
       if (state.state === 'in-progress' && issue.state.category !== 'in-progress') return false;
       if (state.state === 'done' && issue.state.category !== 'done') return false;
@@ -675,9 +696,13 @@
       const row = el('div', 'filter-row');
       filters.append(row);
       const selectDefs = [
-        { key: 'project', label: 'Project', value: projectLabel(), current: state.project, options: () => [
+        { key: 'project', label: 'Scope', value: projectLabel(), current: state.project, options: () => [
           { header: 'Defined filters' },
           { id: 'all', label: 'All projects' },
+          { header: 'Boards' },
+          ...boards.map((board) => ({ id: board.id, label: board.name, hint: `Board · ${board.projectName}` })),
+          { header: 'Active sprints' },
+          ...sprints.map((sprint) => ({ id: sprint.id, label: sprint.name, hint: `Active sprint · ${sprint.boardName}` })),
           { header: 'Projects' },
           ...projects.map((project) => ({ id: project.key, label: project.key, hint: project.name })),
         ] },
@@ -706,7 +731,7 @@
           let searchInput;
           if (def.key === 'project' || def.key === 'people') {
             searchInput = el('input');
-            searchInput.placeholder = def.key === 'project' ? 'Search projects' : 'Search people';
+            searchInput.placeholder = def.key === 'project' ? 'Search projects, boards, sprints' : 'Search people';
             searchInput.value = state.selectQuery;
             searchInput.addEventListener('input', () => {
               state.selectQuery = searchInput.value;

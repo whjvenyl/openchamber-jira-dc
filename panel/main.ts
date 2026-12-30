@@ -816,9 +816,9 @@ filters.append(filterRow);
 
 const projectSelectOptions = (): GroupedSelectOption[] => groupSelectOptions([
   { id: 'defined-projects', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
-  { id: 'projects', label: 'Projects', options: projectCatalog.filter((option) => isProjectScope(option.id)) },
   { id: 'boards', label: 'Boards', options: projectCatalog.filter((option) => option.id.startsWith('board-')) },
   { id: 'sprints', label: 'Active sprints', options: projectCatalog.filter((option) => option.id.startsWith('sprint-')) },
+  { id: 'projects', label: 'Projects', options: projectCatalog.filter((option) => isProjectScope(option.id)) },
 ]);
 const updateProjectSelect = (): void => {
   projectSelect.update({ options: projectSelectOptions(), value: projectFilter ?? 'all' });

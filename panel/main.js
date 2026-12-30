@@ -484,10 +484,11 @@ ${t.join(`
   .oc-labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
   .oc-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .oc-label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--oc-muted); flex: none; }
-  .oc-related-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; border-radius: 4px; padding: 2px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .oc-related-btn:hover .oc-related-title, .oc-related-btn:focus-visible .oc-related-title { color: var(--oc-fg); }
-  .oc-related-btn:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
-  .oc-related-btn svg { width: 13px; height: 13px; flex: none; }
+  .oc-related-btn { display: flex; align-items: center; gap: 6px; width: calc(100% + 12px); min-width: 0; margin: 0 -6px; border: 0; border-radius: 5px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .oc-related-btn:hover, .oc-related-btn:focus-visible { background: var(--oc-hover); }
+  .oc-related-btn:hover .oc-related-title, .oc-related-btn:hover .oc-related-key, .oc-related-btn:hover .oc-related-assignee, .oc-related-btn:focus-visible .oc-related-title, .oc-related-btn:focus-visible .oc-related-key, .oc-related-btn:focus-visible .oc-related-assignee { color: var(--oc-fg); }
+  .oc-related-btn:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: -1px; }
+  .oc-related-btn svg { width: 13px; height: 13px; flex: none; pointer-events: none; }
   .oc-related-key { flex: none; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
   .oc-related-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--oc-muted); }
   .oc-related-assignee { margin-inline-start: auto; padding-inline-start: 6px; flex: none; font-size: 11px; color: var(--oc-muted); }

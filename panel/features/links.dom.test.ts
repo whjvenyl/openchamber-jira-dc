@@ -15,9 +15,9 @@ beforeAll(() => {
     document: window.document,
     Node: window.Node,
     Element: window.Element,
+    SVGElement: window.SVGElement,
     HTMLElement: window.HTMLElement,
     HTMLButtonElement: window.HTMLButtonElement,
-    SVGElement: window.SVGElement,
   });
 });
 
@@ -74,7 +74,10 @@ describe('issue links controller', () => {
     expect(body.textContent).toContain('relates to');
     const buttons = Array.from(body.querySelectorAll<HTMLButtonElement>('.oc-related-btn'));
     buttons[0]!.click();
-    buttons[1]!.click();
+    // The whole row, including the state icon, must open the linked issue.
+    const icon = buttons[1]!.querySelector('svg');
+    expect(icon).not.toBeNull();
+    icon!.dispatchEvent(new window.Event('click', { bubbles: true }) as unknown as Event);
     expect(selected).toEqual(['PROJ-2', 'PROJ-3']);
     section.remove();
   });

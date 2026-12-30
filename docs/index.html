@@ -211,7 +211,9 @@
     .section-head-row .field-pencil { margin-inline-start: 0; }
     .section-count { font-size: 11px; font-weight: 400; color: var(--muted); }
     .children { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-    .child { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
+    .child { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; border-radius: 5px; padding: 3px 6px; background: none; color: var(--muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+    .child:hover, .child:focus-visible { background: var(--hover); color: var(--fg); outline: none; }
+    .child svg { pointer-events: none; }
     .child .key { font-family: var(--mono); }
     .child .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .comment-section-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1981,8 +1983,22 @@
         section.append(title);
         const list = el('ul', 'children');
         for (const child of detail.children) {
-          const item = el('li', 'child');
+          const item = el('button', 'child');
+          item.type = 'button';
           item.append(svgIcon(child.state.category), el('span', 'key', child.id), el('span', 'title', child.title), el('span', '', child.assignee));
+          item.addEventListener('click', () => {
+            const target = issues.find((entry) => entry.id === child.id);
+            if (!target) return;
+            state.selectedId = target.id;
+            state.view = 'detail';
+            state.editMode = false;
+            state.inlineEdit = null;
+            state.commentDraft = '';
+            state.commentFiles = [];
+            state.editingCommentId = null;
+            state.confirmDeleteId = null;
+            renderPanel();
+          });
           list.append(item);
         }
         section.append(list);
@@ -2655,8 +2671,15 @@
         section.append(title);
         const list = el('ul', 'children');
         for (const child of detail.children) {
-          const item = el('li', 'child');
+          const item = el('button', 'child');
+          item.type = 'button';
           item.append(svgIcon(child.state.category), el('span', 'key', child.id), el('span', 'title', child.title), el('span', '', child.assignee));
+          item.addEventListener('click', () => {
+            if (!boardDemoCards.some((entry) => entry.id === child.id)) return;
+            boardDemo.selectedId = child.id;
+            boardDemo.open = null;
+            renderBoardDemo();
+          });
           list.append(item);
         }
         section.append(list);

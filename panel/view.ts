@@ -339,6 +339,34 @@ export const PRESET_DEFS = [
 ] as const;
 
 export type PresetId = (typeof PRESET_DEFS)[number]['id'];
+export type PanelFilterSnapshot = {
+  project: string | null;
+  state: string;
+  people: string;
+  search: string;
+};
+
+export const quickFilterMatchesSnapshot = (
+  filter: Pick<SavedQuickFilter, 'people' | 'person' | 'state' | 'query' | 'project'>,
+  snapshot: PanelFilterSnapshot,
+): boolean => {
+  if (snapshot.project !== (filter.project?.id ?? null)) return false;
+  if (snapshot.state !== filter.state) return false;
+  const people = filter.person ? `user:${filter.person.username}` : filter.people;
+  if (snapshot.people !== people) return false;
+  return snapshot.search.trim() === filter.query.trim();
+};
+
+export const presetMatchesSnapshot = (
+  preset: { people: string; state: string; query?: string | null },
+  snapshot: PanelFilterSnapshot,
+): boolean => (
+  snapshot.project === null
+  && snapshot.people === preset.people
+  && snapshot.state === preset.state
+  && snapshot.search.trim() === (preset.query ?? '').trim()
+);
+
 export const PRESET_LABELS: ReadonlySet<string> = new Set(PRESET_DEFS.map((preset) => preset.label));
 
 export const presetToFilters = (id: string): { people: string; state: string; query: string; jql: string | null } => {

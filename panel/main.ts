@@ -37,6 +37,8 @@ import {
   mergeProjectOptions,
   parseSavedQuickFilters,
   personOptionsFrom,
+  presetMatchesSnapshot,
+  quickFilterMatchesSnapshot,
   projectOptionsFrom,
   removeSavedQuickFilter,
   savedFiltersKey,
@@ -583,10 +585,16 @@ function currentFiltersActive(): boolean {
   });
 }
 
+function currentViewIsAlreadySaved(): boolean {
+  const snapshot = { project: projectFilter, state: stateFilter, people: peopleFilter, search };
+  return PRESET_DEFS.some((preset) => presetMatchesSnapshot(preset, snapshot))
+    || savedFilters.some((filter) => quickFilterMatchesSnapshot(filter, snapshot));
+}
+
 function syncClearButton(): void {
   const active = currentFiltersActive();
   clearBox.classList.toggle('oc-hidden', !active);
-  saveViewButton.update({ disabled: !active });
+  saveViewButton.update({ disabled: !active || currentViewIsAlreadySaved() });
 }
 
 function clearAllFilters(): void {
@@ -665,6 +673,7 @@ function applySavedFilter(filter: SavedQuickFilter): void {
   searchField.update({ value: search });
   suggestBox.classList.add('oc-hidden');
   updatePreview(search);
+  syncClearButton();
   if (reloadTimer) {
     clearTimeout(reloadTimer);
     reloadTimer = null;
@@ -843,7 +852,7 @@ function showSaveError(message: string): void {
 }
 
 function openSaveFilter(): void {
-  if (!connected || !currentFiltersActive()) return;
+  if (!connected || !currentFiltersActive() || currentViewIsAlreadySaved()) return;
   if (saveFilterOpen) {
     closeSaveFilter();
     return;
@@ -867,6 +876,10 @@ function closeSaveFilter(): void {
 function saveCurrentView(): void {
   if (!currentFiltersActive()) {
     showSaveError('The default view is always available. Change a filter before saving a view.');
+    return;
+  }
+  if (currentViewIsAlreadySaved()) {
+    showSaveError('This view already matches a quick filter. Change a filter before saving a new one.');
     return;
   }
   const name = saveFilterName.trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -1251,6 +1264,7 @@ const applyPreset = async (id: string): Promise<void> => {
   searchField.update({ value: search });
   suggestBox.classList.add('oc-hidden');
   updatePreview(search);
+  syncClearButton();
   if (preset.jql) {
     void host.toast({ kind: 'info', message: preset.jql, copy: { text: preset.jql } }).catch(() => {});
   }

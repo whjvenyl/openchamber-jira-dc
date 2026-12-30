@@ -12,6 +12,8 @@ import {
   mergePersonOptions,
   personOptionsFrom,
   parseSavedQuickFilters,
+  presetMatchesSnapshot,
+  quickFilterMatchesSnapshot,
   removeSavedQuickFilter,
   savedFiltersKey,
   upsertSavedQuickFilter,
@@ -139,6 +141,17 @@ describe('Jira rail panel helpers', () => {
     expect(hasActivePanelFilters({ ...cleared, search: 'login' })).toBe(true);
     expect(hasActivePanelFilters({ ...cleared, activePreset: 'my-open' })).toBe(true);
     expect(hasActivePanelFilters({ ...cleared, activeSavedFilter: 'user-1' })).toBe(true);
+  });
+
+  test('detects when the current view already matches a built-in or saved filter', () => {
+    const saved = { people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA' } };
+    expect(quickFilterMatchesSnapshot(saved, { project: 'PISA', state: 'open', people: 'me', search: ' bug ' })).toBe(true);
+    expect(quickFilterMatchesSnapshot(saved, { project: null, state: 'open', people: 'me', search: 'bug' })).toBe(false);
+    expect(quickFilterMatchesSnapshot(saved, { project: 'PISA', state: 'open', people: 'me', search: 'login' })).toBe(false);
+    const personSaved = { people: 'any', person: { username: 'x2', name: 'X Two' }, state: 'all', query: '', project: null };
+    expect(quickFilterMatchesSnapshot(personSaved, { project: null, state: 'all', people: 'user:x2', search: '' })).toBe(true);
+    expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: '' }, { project: null, state: 'open', people: 'me', search: '' })).toBe(true);
+    expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: 'bug' }, { project: 'PISA', state: 'open', people: 'me', search: 'bug' })).toBe(false);
   });
 
   test('maps state options, presets and recent searches', () => {

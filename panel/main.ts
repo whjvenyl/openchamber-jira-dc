@@ -1209,6 +1209,22 @@ const detailPane = el('div', 'oc-detail-pane oc-hidden');
 shell.append(detailPane);
 const detailScroll = el('div', 'oc-detail-scroll');
 detailPane.append(detailScroll);
+detailScroll.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const anchor = target.closest('a');
+  if (!(anchor instanceof HTMLAnchorElement) || !anchor.closest('.oc-md')) return;
+  const href = anchor.getAttribute('href') ?? '';
+  if (href === '' || href.startsWith('#')) return;
+  event.preventDefault();
+  void Promise.resolve(host.openUrl(href)).catch(() => {
+    try {
+      window.open(href, '_blank', 'noopener,noreferrer');
+    } catch {
+      // The host refused the URL and this frame cannot open windows.
+    }
+  });
+});
 const detailFooter = el('div', 'oc-detail-footer oc-hidden');
 detailPane.append(detailFooter);
 

@@ -2372,6 +2372,9 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       ...summary,
       description: description === null ? null : truncate(wikiToMarkdown(description, wikiOptions), 65536)
     };
+    const commentsPromise = withComments ? client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/comment`, {
+      query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
+    })).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error })) : null;
     if (!item.parent && ids.epicLink) {
       const epicKey = epicLinkOf(fields[ids.epicLink]);
       if (epicKey && epicKey !== key) {
@@ -2437,10 +2440,11 @@ var createProviderContext = (client, avatarFetch, readSettings) => {
       };
     }
     fitItemBase(item);
-    if (withComments) {
-      const answer = await client.orNull(client.request(call, "GET", `/rest/api/2/issue/${seg2(key)}/comment`, {
-        query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
-      }));
+    if (commentsPromise) {
+      const fetched = await commentsPromise;
+      if (!fetched.ok)
+        throw fetched.error;
+      const answer = fetched.value;
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
       const newestFirst = rawComments.filter(isRecord).map((comment) => commentOf(comment, wikiOptions)).filter((comment) => comment !== null);
       let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4096;

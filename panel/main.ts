@@ -19,10 +19,7 @@ import {
   mountTextField,
 } from '@openchamber/sdk/ui';
 
-import {
-  type EditAttachment,
-  type EditMeta,
-} from '../src/shared/edit-contract.ts';
+import type { EditMeta } from '../src/shared/edit-contract.ts';
 
 import { branchHintFor, detectKeys, summarizeForChat } from '../background/helpers.ts';
 import {
@@ -35,18 +32,14 @@ import {
   mentionQueryAtCaret,
   commentsCountLabel,
   detailMetaRows,
-  filterPaletteItems,
   groupSelectOptions,
   hasActivePanelFilters,
   issueKeyFromInput,
   isProjectScope,
-  formatBytes,
-  isImageMime,
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   mergeProjectOptions,
   parseRecentPeople,
-  nextFocusedIndex,
   parseSavedQuickFilters,
   personOptionsFrom,
   presetMatchesSnapshot,
@@ -77,10 +70,33 @@ import { openMentionPopup, type MentionOption, type MentionPopupHandle } from '.
 import { decorateMentionLinks, type MentionPerson } from './mention-chip.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
+import { installPanelStyle } from './styles.ts';
+import { createPanelClient } from './client.ts';
+import { createAttachmentController } from './attachments.ts';
+import { openCommandPalette, type PaletteItem } from './palette.ts';
+import { isTypingTarget } from './keyboard.ts';
+import {
+  el,
+  svgNode,
+  stateGlyphSvg,
+  statePill,
+  avatarNode,
+  personNode,
+  relatedButton,
+  iconButton,
+  COPY_ICON,
+  EXTERNAL_ICON,
+  REFRESH_ICON,
+  PENCIL_ICON,
+  CHEVRON_DOWN_ICON,
+} from './dom.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('Missing #root');
+
+const api = createPanelClient(host);
+const attachments = createAttachmentController(api, host);
 
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
 
@@ -117,11 +133,7 @@ let savedFilterSeq = 0;
 let recentPeople: RecentPerson[] = [];
 let currentUser: { username: string; name: string } | null = null;
 let currentUserKey: string | null = null;
-let attachmentSeq = 0;
-let attachmentObjectUrls: string[] = [];
-let lightboxCleanup: (() => void) | null = null;
 
-type AttachmentInfo = EditAttachment;
 type InlineField = 'summary' | 'description' | 'priority' | 'dueDate' | 'storyPoints';
 type PopoverField = 'assignee' | 'labels' | 'components' | 'fixVersions';
 type EditableField = InlineField | PopoverField;
@@ -143,13 +155,6 @@ let mentionPopup: MentionPopupHandle | null = null;
 let mentionSeq = 0;
 let mentionTimer: ReturnType<typeof setTimeout> | null = null;
 
-const el = (tag: string, className?: string, text?: string): HTMLElement => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
-
 const chipOf = (item: GuestTrackerItemSummary) => ({
   providerId: item.provider,
   id: item.identifier,
@@ -157,419 +162,7 @@ const chipOf = (item: GuestTrackerItemSummary) => ({
   url: item.url,
   kind: 'issue' as const,
 });
-
-const serviceCall = async <T,>(path: string, payload: unknown): Promise<T> => {
-  const response = await host.serviceRequest({
-    method: 'POST',
-    path,
-    body: JSON.stringify(payload),
-  });
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(response.body) as unknown;
-  } catch {
-    throw new Error('The Jira service answered something invalid.');
-  }
-  if (response.status >= 200 && response.status < 300 && parsed && typeof parsed === 'object' && 'ok' in parsed && (parsed as { ok: unknown }).ok === true) {
-    return (parsed as unknown as { data: T }).data;
-  }
-  const message = parsed && typeof parsed === 'object' && 'error' in parsed
-    ? (parsed as { error?: { message?: unknown } }).error?.message
-    : null;
-  throw new Error(typeof message === 'string' && message !== '' ? message : `Jira edit failed (HTTP ${response.status}).`);
-};
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-type SvgShape = { tag: string; attrs: Record<string, string> };
-
-const svgNode = (shapes: SvgShape[], className?: string): SVGSVGElement => {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.7');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  if (className) svg.setAttribute('class', className);
-  for (const shape of shapes) {
-    const node = document.createElementNS(SVG_NS, shape.tag);
-    for (const [name, value] of Object.entries(shape.attrs)) node.setAttribute(name, value);
-    svg.append(node);
-  }
-  return svg;
-};
-
-const stateGlyphSvg = (category: string | null | undefined, className?: string): SVGSVGElement => {
-  const look = stateLook(category);
-  const shapes: SvgShape[] = [];
-  if (look.icon === 'circle') {
-    shapes.push({ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } });
-  } else if (look.icon === 'progress') {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'path', attrs: { d: 'M12 3a9 9 0 0 1 0 18z', fill: 'currentColor', stroke: 'none' } },
-    );
-  } else if (look.icon === 'check') {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'polyline', attrs: { points: '8 12.5 11 15.5 16 9' } },
-    );
-  } else {
-    shapes.push(
-      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-      { tag: 'line', attrs: { x1: '9', y1: '9', x2: '15', y2: '15' } },
-      { tag: 'line', attrs: { x1: '15', y1: '9', x2: '9', y2: '15' } },
-    );
-  }
-  const svg = svgNode(shapes, className);
-  svg.style.color = look.color;
-  return svg;
-};
-
-const statePill = (category: string | null | undefined, name: string): HTMLElement => {
-  const look = stateLook(category);
-  const pill = el('span', 'oc-state-pill');
-  pill.style.setProperty('--oc-state-color', look.color);
-  pill.append(stateGlyphSvg(category), el('span', 'oc-state-pill-label', name));
-  return pill;
-};
-
-const avatarFallback = (name: string, className?: string): HTMLElement => el(
-  'span',
-  className ? `oc-avatar-fallback ${className}` : 'oc-avatar-fallback',
-  name.trim().slice(0, 1).toUpperCase() || '?',
-);
-
-const avatarNode = (name: string, avatarUrl: string | null, className?: string): HTMLElement => {
-  if (!avatarUrl) return avatarFallback(name, className);
-  const image = document.createElement('img');
-  image.className = className ? `oc-avatar ${className}` : 'oc-avatar';
-  image.src = avatarUrl;
-  image.alt = '';
-  image.loading = 'lazy';
-  image.addEventListener('error', () => image.replaceWith(avatarFallback(name, className)), { once: true });
-  return image;
-};
-
-const personNode = (name: string, avatarUrl: string | null): HTMLElement => {
-  const wrap = el('span', 'oc-person');
-  wrap.append(avatarNode(name, avatarUrl), el('span', 'oc-person-name', name));
-  return wrap;
-};
-
-const relatedButton = (issue: GuestTrackerItemSummary, onOpen: (identifier: string) => void): HTMLButtonElement => {
-  const button = el('button', 'oc-related-btn') as HTMLButtonElement;
-  button.type = 'button';
-  button.title = issue.title;
-  button.append(
-    stateGlyphSvg(issue.state?.category),
-    el('span', 'oc-related-key', issue.identifier),
-    el('span', 'oc-related-title', issue.title),
-  );
-  if (issue.assignee?.name) button.append(el('span', 'oc-related-assignee', issue.assignee.name));
-  button.addEventListener('click', () => onOpen(issue.identifier));
-  return button;
-};
-
-const iconButton = (
-  root: HTMLElement,
-  label: string,
-  shapes: SvgShape[],
-  onClick: () => void,
-): HTMLButtonElement => {
-  const button = el('button', 'oc-icon-btn') as HTMLButtonElement;
-  button.type = 'button';
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.append(svgNode(shapes));
-  button.addEventListener('click', onClick);
-  root.append(button);
-  return button;
-};
-
-const COPY_ICON: SvgShape[] = [
-  { tag: 'rect', attrs: { x: '9', y: '9', width: '11', height: '11', rx: '2' } },
-  { tag: 'path', attrs: { d: 'M5 15V5a1 1 0 0 1 1-1h10' } },
-];
-
-const EXTERNAL_ICON: SvgShape[] = [
-  { tag: 'path', attrs: { d: 'M14 4h6v6' } },
-  { tag: 'path', attrs: { d: 'M20 4l-9 9' } },
-  { tag: 'path', attrs: { d: 'M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6' } },
-];
-
-const REFRESH_ICON: SvgShape[] = [
-  { tag: 'path', attrs: { d: 'M20 11a8 8 0 0 0-14.6-3' } },
-  { tag: 'path', attrs: { d: 'M4 5v4h4' } },
-  { tag: 'path', attrs: { d: 'M4 13a8 8 0 0 0 14.6 3' } },
-  { tag: 'path', attrs: { d: 'M20 19v-4h-4' } },
-];
-
-const PENCIL_ICON: SvgShape[] = [
-  { tag: 'path', attrs: { d: 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z' } },
-  { tag: 'path', attrs: { d: 'M14 5l5 5' } },
-];
-
-const CHEVRON_DOWN_ICON: SvgShape[] = [
-  { tag: 'path', attrs: { d: 'M6 9l6 6 6-6' } },
-];
-
-const style = document.createElement('style');
-style.textContent = `
-  :root { color-scheme: light dark; }
-  html, body { height: 100%; }
-  html { background: var(--oc-bg); color: var(--oc-fg); font-family: var(--oc-font); font-size: 13px; line-height: 1.4; }
-  body { margin: 0; background: var(--oc-bg); color: var(--oc-fg); }
-  * { box-sizing: border-box; }
-  #root { height: 100%; }
-  .oc-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--oc-bg); color: var(--oc-fg); }
-  .oc-status-card { padding: 12px; }
-  .oc-list-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; }
-  .oc-filter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
-  .oc-filter-row .oc-sdk-select { flex: 1 1 0; min-width: 0; position: relative; }
-  .oc-filter-row .oc-sdk-select:first-child { flex: 1.3 1 0; }
-  .oc-filter-row .oc-sdk-field-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .oc-filter-row .oc-sdk-select .oc-sdk-trigger { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; font-size: 12px; }
-  .oc-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: -3px; }
-  .oc-filter-heading { font-size: 11px; font-weight: 600; color: var(--oc-muted); }
-  .oc-quick-actions { display: flex; align-items: center; gap: 2px; margin-inline-end: -4px; }
-  .oc-quick-actions .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 6px; font-size: 11px; color: var(--oc-muted); }
-  .oc-quick-actions .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
-  .oc-quick-actions .oc-icon-btn { width: 22px; height: 22px; margin: 0; }
-  .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; width: 100%; min-width: 0; padding: 2px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); }
-  .oc-presets .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px; border-radius: calc(var(--oc-radius) - 4px); flex: 0 0 auto; }
-  .oc-presets .oc-sdk-btn[data-variant="secondary"] { background: var(--oc-bg); color: var(--oc-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--oc-border); }
-  .oc-presets .oc-sdk-btn[data-variant="ghost"]:hover { background: color-mix(in srgb, var(--oc-fg) 7%, transparent); color: var(--oc-fg); }
-  .oc-preset-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--oc-border); flex: none; align-self: center; }
-  .oc-saved-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
-  .oc-saved-pill { display: inline-flex; align-items: center; border-radius: calc(var(--oc-radius) - 4px); }
-  .oc-saved-pill[data-active="true"] { background: var(--oc-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--oc-border); }
-  .oc-saved-pill .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 7px 3px; flex: 0 0 auto; }
-  .oc-saved-pill[data-active="true"] .oc-sdk-btn[data-variant="secondary"] { background: transparent; box-shadow: none; }
-  .oc-saved-remove { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 22px; border: 0; padding: 0; background: transparent; color: var(--oc-muted); font-size: 13px; line-height: 1; cursor: pointer; border-radius: calc(var(--oc-radius) - 4px); }
-  .oc-saved-remove:hover, .oc-saved-remove:focus-visible { color: var(--oc-fg); background: color-mix(in srgb, var(--oc-fg) 9%, transparent); outline: none; }
-  .oc-save-filter { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); background: var(--oc-muted-surface); }
-  .oc-save-filter .oc-sdk-field-note { font-size: 11px; color: var(--oc-muted); }
-  .oc-save-filter .oc-sdk-input { height: 30px; font-size: 12px; }
-  .oc-save-error { color: var(--oc-error-text); font-size: 11px; }
-  .oc-save-actions { display: flex; gap: 6px; }
-  .oc-sdk-popup .oc-sdk-option:disabled { min-height: 22px; padding: 7px 8px 3px; opacity: 1; pointer-events: none; cursor: default; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--oc-muted); }
-  .oc-sdk-popup .oc-sdk-option:disabled:hover, .oc-sdk-popup .oc-sdk-option:disabled[data-active="true"] { background: transparent; }
-  .oc-sdk-popup .oc-sdk-option:disabled .oc-sdk-option-check { display: none; }
-  .oc-recents { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -2px; }
-  .oc-recents .oc-sdk-btn[data-size="xs"] { height: 22px; padding-inline: 8px; border-radius: 999px; background: var(--oc-muted-surface); color: var(--oc-muted); }
-  .oc-recents .oc-sdk-btn[data-size="xs"]:hover { color: var(--oc-fg); }
-  .oc-chip-label { font-size: 11px; color: var(--oc-muted); margin-inline-end: 2px; }
-  .oc-suggest { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px; background: var(--oc-elevated); font-size: 12px; }
-  .oc-suggest-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 4px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .oc-suggest-row:hover, .oc-suggest-row:focus-visible { background: var(--oc-hover); outline: none; }
-  .oc-suggest-key { flex: none; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-primary-text); }
-  .oc-suggest-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-suggest-state { flex: none; font-size: 11px; color: var(--oc-muted); }
-  .oc-jql-preview { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 6px 8px; background: var(--oc-muted-surface); font-size: 12px; }
-  .oc-jql-preview.oc-hidden { display: none !important; }
-  .oc-jql-label { font-size: 11px; font-weight: 600; color: var(--oc-muted); }
-  .oc-jql-text { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .oc-jql-warning { color: var(--oc-warning-text); font-size: 11px; }
-  .oc-jql-actions { display: flex; gap: 8px; }
-  .oc-spinner { padding: 2px 12px 6px; }
-  .oc-error { margin: 0; padding: 0 12px 6px; color: var(--oc-error-text); font-size: 12px; overflow-wrap: anywhere; }
-  .oc-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
-  .oc-issue-list { display: flex; flex-direction: column; gap: 2px; outline: none; }
-  .oc-issue-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: 0; border-radius: var(--oc-radius); padding: 7px 8px; background: transparent; color: var(--oc-fg); font: inherit; text-align: left; cursor: pointer; }
-  .oc-issue-row:hover { background: var(--oc-hover); }
-  .oc-issue-row[aria-selected="true"], .oc-issue-row[data-active="true"] { background: var(--oc-selection); }
-  .oc-issue-row:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: -1.5px; }
-  .oc-issue-state { width: 15px; height: 15px; flex: none; margin-top: 1px; }
-  .oc-issue-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
-  .oc-issue-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .oc-issue-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; font-size: 11px; color: var(--oc-muted); }
-  .oc-issue-key { font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
-  .oc-issue-assignee { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 130px; }
-  .oc-issue-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-issue-meta { white-space: nowrap; }
-  .oc-issue-label { display: inline-flex; align-items: center; gap: 3px; max-width: 90px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .oc-list-empty { padding: 18px 10px; text-align: center; color: var(--oc-muted); font-size: 12px; }
-  .oc-more { padding: 4px 12px 10px; }
-  .oc-detail-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .oc-detail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 14px; display: flex; flex-direction: column; gap: 12px; }
-  .oc-detail-top { display: flex; align-items: center; gap: 6px; min-height: 24px; }
-  .oc-detail-top > .oc-sdk-btn { margin-inline-start: -4px; }
-  .oc-detail-key { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline-start: 2px; overflow: hidden; }
-  .oc-detail-key-code { font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .oc-detail-head-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; flex: none; }
-  .oc-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; padding: 0; }
-  .oc-icon-btn:hover, .oc-icon-btn:focus-visible { background: var(--oc-hover); color: var(--oc-fg); outline: none; }
-  .oc-icon-btn svg { width: 14px; height: 14px; }
-  .oc-state-pill { display: inline-flex; height: 22px; align-items: center; gap: 4px; padding: 0 7px; border-radius: calc(var(--oc-radius) - 2px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); font-size: 11px; font-weight: 500; color: var(--oc-fg); max-width: 150px; min-width: 0; }
-  .oc-state-pill svg { width: 13px; height: 13px; flex: none; color: var(--oc-state-color, var(--oc-muted)); }
-  .oc-state-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-state-pill-button { display: inline-flex; height: 24px; align-items: center; gap: 3px; padding: 0 6px; border: 0; border-radius: calc(var(--oc-radius) - 1px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); color: inherit; cursor: pointer; }
-  .oc-state-pill-button .oc-state-pill { height: auto; padding: 0; background: transparent; }
-  .oc-state-pill-button:hover { background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 22%, transparent); }
-  .oc-state-pill-button:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
-  .oc-state-pill-chevron { width: 12px; height: 12px; flex: none; color: var(--oc-muted); }
-  .oc-detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--oc-border); align-items: center; }
-  .oc-detail-rows dt { min-width: 0; font-size: 11px; color: var(--oc-muted); overflow-wrap: anywhere; }
-  .oc-detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; color: var(--oc-muted); text-align: start; overflow-wrap: anywhere; }
-  .oc-person { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-  .oc-avatar { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; background: var(--oc-muted-surface); }
-  .oc-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; flex: none; background: var(--oc-muted-surface); font-size: 9px; line-height: 1; color: var(--oc-muted); }
-  .oc-avatar.oc-avatar-sm, .oc-avatar-fallback.oc-avatar-sm { width: 14px; height: 14px; font-size: 8px; }
-  .oc-labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
-  .oc-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--oc-muted); flex: none; }
-  .oc-related-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; border-radius: 4px; padding: 2px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .oc-related-btn:hover .oc-related-title, .oc-related-btn:focus-visible .oc-related-title { color: var(--oc-fg); }
-  .oc-related-btn:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
-  .oc-related-btn svg { width: 13px; height: 13px; flex: none; }
-  .oc-related-key { flex: none; font-family: var(--oc-mono); font-size: 11px; color: var(--oc-muted); }
-  .oc-related-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--oc-muted); }
-  .oc-related-assignee { margin-inline-start: auto; padding-inline-start: 6px; flex: none; font-size: 11px; color: var(--oc-muted); }
-  .oc-children { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
-  .oc-detail-section { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--oc-border); padding-top: 10px; }
-  .oc-detail-section-title { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--oc-fg); }
-  .oc-section-count { font-size: 11px; font-weight: 400; color: var(--oc-muted); font-variant-numeric: tabular-nums; }
-  .oc-link-btn { align-self: flex-start; border: 0; padding: 0; background: none; color: var(--oc-primary-text); font: inherit; font-size: 11px; cursor: pointer; }
-  .oc-link-btn:hover { text-decoration: underline; }
-  .oc-branch { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
-  .oc-branch code { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-description { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-md > :first-child { margin-top: 0; }
-  .oc-md > :last-child { margin-bottom: 0; }
-  .oc-md p { margin: 0 0 6px; }
-  .oc-md h3, .oc-md h4, .oc-md h5, .oc-md h6 { margin: 10px 0 4px; font-weight: 600; line-height: 1.3; color: var(--oc-fg); }
-  .oc-md h3 { font-size: 14px; }
-  .oc-md h4 { font-size: 13px; }
-  .oc-md h5, .oc-md h6 { font-size: 12px; }
-  .oc-md ul, .oc-md ol { margin: 0 0 6px; padding-inline-start: 18px; }
-  .oc-md li { margin: 2px 0; }
-  .oc-md a { color: var(--oc-primary-text); text-decoration: underline; text-underline-offset: 2px; }
-  .oc-md code { font-family: var(--oc-mono); font-size: 11px; padding: 1px 4px; border-radius: 3px; background: var(--oc-muted-surface); }
-  .oc-md pre { margin: 0 0 6px; padding: 8px; border-radius: var(--oc-radius); background: var(--oc-muted-surface); overflow-x: auto; }
-  .oc-md pre code { padding: 0; background: none; white-space: pre; }
-  .oc-md blockquote { margin: 0 0 6px; padding-inline-start: 8px; border-inline-start: 2px solid var(--oc-border); color: var(--oc-muted); }
-  .oc-md hr { border: 0; border-top: 1px solid var(--oc-border); margin: 8px 0; }
-  .oc-md table { border-collapse: collapse; margin: 0 0 6px; font-size: 11px; display: block; max-width: 100%; overflow-x: auto; }
-  .oc-md th, .oc-md td { border: 1px solid var(--oc-border); padding: 3px 6px; text-align: start; vertical-align: top; }
-  .oc-md th { font-weight: 600; background: var(--oc-muted-surface); }
-  .oc-md img { max-width: 100%; height: auto; border-radius: var(--oc-radius); }
-  .oc-comments { display: flex; flex-direction: column; gap: 10px; }
-  .oc-comment { display: flex; flex-direction: column; gap: 4px; }
-  .oc-comment-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--oc-muted); }
-  .oc-comment-head .oc-person-name { font-weight: 600; color: var(--oc-fg); }
-  .oc-comment-time { flex: none; }
-  .oc-comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
-  .oc-comment-form .oc-sdk-field { gap: 4px; }
-  .oc-comment-actions { display: flex; align-items: center; gap: 8px; }
-  .oc-detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--oc-border); padding: 8px 12px; background: var(--oc-bg); }
-  .oc-detail-footer .oc-sdk-btn { flex: 1 1 auto; }
-  .oc-provider-link { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
-  .oc-provider-link:hover { color: var(--oc-fg); background: var(--oc-hover); }
-  .oc-provider-link svg { width: 13px; height: 13px; flex: none; }
-  .oc-field-pencil { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; line-height: 1; vertical-align: middle; }
-  .oc-field-pencil:hover, .oc-field-pencil:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
-  .oc-field-pencil svg { display: block; width: 11px; height: 11px; }
-  .oc-meta-value { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
-  .oc-meta-value > span:not(.oc-field-pencil):not(.oc-labels):not(.oc-person) { min-width: 0; overflow-wrap: anywhere; }
-  .oc-meta-value > .oc-field-pencil, .oc-meta-value > .oc-person, .oc-meta-value > .oc-labels { margin-inline-start: 0; }
-  .oc-description-wrap { position: relative; min-width: 0; }
-  .oc-description-wrap > .oc-description, .oc-description-wrap > .oc-muted { padding-inline-end: 22px; }
-  .oc-description-wrap > .oc-field-pencil { position: absolute; top: 0; right: 0; margin: 0; }
-  .oc-inline-field { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
-  .oc-inline-field .oc-sdk-field { gap: 4px; }
-  .oc-inline-field .oc-sdk-input, .oc-inline-field select.oc-sdk-input { width: 100%; height: 28px; padding: 0 8px; font-size: 11.5px; }
-  .oc-inline-field textarea.oc-sdk-input { height: auto; min-height: 120px; padding: 8px; font-size: 12px; }
-  .oc-inline-field .oc-sdk-field-note { font-size: 10.5px; color: var(--oc-muted); }
-  .oc-inline-hint { font-size: 10.5px; color: var(--oc-muted); }
-  .oc-inline-error { margin: 0; color: var(--oc-error-text); font-size: 11px; overflow-wrap: anywhere; }
-  .oc-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .oc-inline-title .oc-sdk-input { font-size: 13px; font-weight: 600; }
-  .oc-inline-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
-  .oc-inline-row .oc-sdk-input { flex: 1 1 auto; width: auto; min-width: 0; height: 26px; padding-inline: 8px; }
-  .oc-inline-row select.oc-sdk-input { flex: 0 1 170px; }
-  .oc-inline-row .oc-inline-actions { flex: none; flex-wrap: nowrap; gap: 4px; }
-  .oc-inline-row .oc-sdk-btn[data-size="xs"] { height: 24px; padding-inline: 7px; }
-  .oc-inline-field .oc-sdk-input:focus, .oc-inline-field .oc-sdk-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-fg) 35%, transparent); }
-  .oc-detail-rows dd .oc-inline-field { width: 100%; }
-  .oc-choice-popup { display: flex; flex-direction: column; min-width: 250px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); padding: 4px; overflow: hidden; }
-  .oc-choice-popup[data-variant="state"] { min-width: 210px; max-width: min(300px, calc(100vw - 16px)); padding: 6px; gap: 2px; }
-  .oc-choice-popup .oc-sdk-popup-search { flex: 0 0 auto; }
-  .oc-choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; outline: none; }
-  .oc-choice-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; }
-  .oc-choice-icon svg { width: 16px; height: 16px; }
-  .oc-choice-popup[data-variant="state"] .oc-sdk-option { min-height: 32px; gap: 10px; padding: 5px 8px; font-size: 12px; }
-  .oc-choice-popup[data-variant="state"] .oc-sdk-option-label { font-weight: 500; }
-  .oc-choice-popup .oc-sdk-option-hint { margin-inline-start: auto; color: var(--oc-muted); font-size: 10.5px; }
-  .oc-choice-popup[data-variant="state"] .oc-sdk-option-hint { max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-choice-footer { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--oc-border); }
-  .oc-choice-error { flex: 1 1 auto; min-width: 0; color: var(--oc-error-text); font-size: 10.5px; overflow-wrap: anywhere; }
-  .oc-choice-spacer { flex: 1 1 auto; }
-  .oc-choice-footer .oc-sdk-btn { flex: none; }
-  .oc-choice-create .oc-sdk-option-label { color: var(--oc-primary-text); }
-  .oc-mention-popup { display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 16px); max-height: min(260px, 40vh); padding: 4px; overflow: hidden; }
-  .oc-mention-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-  .oc-mention-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
-  .oc-mention-chip { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 2px; border-radius: 999px; background: color-mix(in srgb, var(--oc-primary) 10%, transparent); color: var(--oc-fg); font-size: 11.5px; font-weight: 500; line-height: 1.6; text-decoration: none; white-space: nowrap; vertical-align: baseline; }
-  .oc-mention-chip:hover { background: color-mix(in srgb, var(--oc-primary) 18%, transparent); text-decoration: none; }
-  .oc-mention-chip .oc-avatar-fallback, .oc-mention-chip .oc-avatar { width: 14px; height: 14px; font-size: 7px; }
-  .oc-md a.oc-mention-chip { color: var(--oc-fg); text-decoration: none; }
-  .oc-md a.oc-mention-chip:hover { color: var(--oc-fg); text-decoration: none; }
-  .oc-attachments { display: flex; flex-direction: column; gap: 6px; }
-  .oc-attachment-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .oc-attachment-thumb-wrap { flex: none; width: 44px; height: 44px; border-radius: calc(var(--oc-radius) - 1px); overflow: hidden; background: var(--oc-muted-surface); border: 1px solid var(--oc-border); display: flex; align-items: center; justify-content: center; color: var(--oc-muted); font-size: 9px; text-align: center; }
-  .oc-attachment-thumb-wrap.oc-clickable { cursor: zoom-in; }
-  .oc-attachment-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .oc-attachment-file-tag { font-family: var(--oc-mono); font-size: 9px; font-weight: 600; text-transform: uppercase; }
-  .oc-attachment-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .oc-attachment-name { font-size: 11.5px; font-weight: 500; color: var(--oc-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-attachment-meta { font-size: 10.5px; color: var(--oc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-attachment-open { flex: none; font-size: 10.5px; }
-  .oc-lightbox { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; background: rgba(0, 0, 0, 0.78); outline: none; }
-  .oc-lightbox img { max-width: min(100%, 920px); max-height: calc(100vh - 110px); object-fit: contain; border-radius: var(--oc-radius); background: var(--oc-bg); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
-  .oc-lightbox-bar { display: flex; align-items: center; gap: 10px; max-width: 100%; color: #fff; font-size: 11.5px; }
-  .oc-lightbox-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
-  .oc-lightbox-action { border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; padding: 3px 8px; background: rgba(255, 255, 255, 0.12); color: #fff; font: inherit; font-size: 11px; cursor: pointer; }
-  .oc-lightbox-action:hover, .oc-lightbox-action:focus-visible { background: rgba(255, 255, 255, 0.24); outline: none; }
-  .oc-palette-overlay { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 10px 10px; background: rgba(0, 0, 0, 0.24); }
-  .oc-palette { width: min(420px, 100%); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) + 2px); background: var(--oc-bg); color: var(--oc-fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.24); }
-  .oc-palette-input { flex: none; width: 100%; border: 0; border-bottom: 1px solid var(--oc-border); padding: 10px 12px; background: transparent; color: var(--oc-fg); font: inherit; font-size: 13px; outline: none; }
-  .oc-palette-input::placeholder { color: var(--oc-muted); }
-  .oc-palette-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px; }
-  .oc-palette-group { padding: 6px 8px 3px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--oc-muted); }
-  .oc-palette-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: calc(var(--oc-radius) - 1px); padding: 6px 8px; background: transparent; color: var(--oc-fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-  .oc-palette-row:hover, .oc-palette-row[data-active="true"] { background: var(--oc-hover); }
-  .oc-palette-row:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: -1.5px; }
-  .oc-palette-row-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-palette-row-hint { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--oc-muted); }
-  .oc-palette-empty { padding: 16px 10px; text-align: center; font-size: 11.5px; color: var(--oc-muted); }
-  .oc-palette-hint { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-top: 1px solid var(--oc-border); font-size: 10px; color: var(--oc-muted); }
-  .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
-  .oc-muted { color: var(--oc-muted); font-size: 12px; }
-  .oc-hidden { display: none !important; }
-  @media (max-width: 520px) {
-    .oc-state-pill { max-width: 96px; }
-    .oc-provider-link .oc-provider-label { display: none; }
-    .oc-filters { padding-inline: 10px; }
-    .oc-filter-row { gap: 6px; }
-    .oc-filter-row .oc-sdk-select { flex: 1 1 0; }
-    .oc-list-scroll { padding-inline: 4px; }
-    .oc-detail-scroll { padding-inline: 10px; }
-    .oc-detail-footer { padding-inline: 10px; }
-    .oc-detail-footer .oc-sdk-btn { flex: 1 1 40%; }
-    .oc-comment-body { padding-inline-start: 0; }
-    .oc-issue-row { padding: 8px 6px; }
-    .oc-status-card { padding-inline: 10px; }
-    .oc-suggest { font-size: 13px; }
-    .oc-suggest-row { min-height: 34px; }
-    .oc-actions .oc-sdk-btn { flex: 1 1 auto; }
-  }
-`;
-document.head.append(style);
+installPanelStyle();
 
 const shell = el('div', 'oc-panel');
 root.append(shell);
@@ -861,7 +454,7 @@ function schedulePeopleRemoteSearch(value: string): void {
     const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
     if (!issueUrl) return;
     try {
-      const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+      const answer = await api.people({
         issueUrl,
         ...peopleProjectParam(),
         query: remoteQuery,
@@ -1035,7 +628,7 @@ const loadProjectCatalog = async (): Promise<void> => {
   if (!issueUrl) return;
   projectServiceTried = true;
   try {
-    const answer = await serviceCall<{ containers: Array<{ id: string; key: string | null; name: string; kind: string; parent?: { id: string; key: string | null; name: string } | null }> }>('/edit/containers', { issueUrl });
+    const answer = await api.containers(issueUrl);
     const incoming = scopeOptionsFrom(answer.containers);
     const merged = mergeProjectOptions(projectCatalog, incoming);
     const same = merged.length === projectCatalog.length
@@ -1059,7 +652,7 @@ const loadPeopleCatalog = async (): Promise<void> => {
   if (!issueUrl) return;
   peopleServiceTried = true;
   try {
-    const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+    const answer = await api.people({
       issueUrl,
       ...peopleProjectParam(),
     });
@@ -1185,7 +778,7 @@ searchInput?.addEventListener('paste', (event) => {
     clearTimeout(reloadTimer);
     reloadTimer = null;
   }
-  previewCache.clear();
+  previewCache.invalidate(key);
   void selectItem(key);
 });
 
@@ -1573,15 +1166,11 @@ const postComment = async (item: GuestTrackerItem): Promise<void> => {
   commentError = null;
   paintDetail();
   try {
-    await serviceCall<{ identifier: string; commentId: string }>('/edit/comment', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-      body,
-    });
+    await api.comment(item, body);
     commentDraft = '';
     commentMentions.clear();
     commentPosting = false;
-    previewCache.clear();
+    previewCache.invalidate(item.identifier);
     await host.toast({ kind: 'success', message: `Commented on ${item.identifier}` });
     await selectItem(item.identifier);
   } catch (error) {
@@ -1621,10 +1210,7 @@ const isPopoverField = (field: EditableField): field is PopoverField =>
 const loadInlineMeta = async (item: GuestTrackerItem): Promise<EditMeta | null> => {
   if (inlineMetaKey === item.identifier && inlineMeta) return inlineMeta;
   try {
-    const meta = await serviceCall<EditMeta>('/edit/meta', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-    });
+    const meta = await api.meta(item);
     inlineMetaKey = item.identifier;
     inlineMeta = meta;
     return meta;
@@ -1665,18 +1251,14 @@ const saveInlineEdit = async (): Promise<void> => {
   inlineError = null;
   paintDetail();
   try {
-    await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-      fields: { [edit.field]: edit.value },
-    });
+    await api.update(item, { [edit.field]: edit.value });
     inlineSaving = false;
     inlineEdit = null;
     inlineError = null;
     inlineMeta = null;
     inlineMetaKey = null;
     metaFailed.delete(item.identifier);
-    previewCache.clear();
+    previewCache.invalidate(item.identifier);
     await host.toast({ kind: 'success', message: `Updated ${inlineFieldLabel(edit.field).toLowerCase()}` });
     await read(false);
     await selectItem(item.identifier);
@@ -1693,14 +1275,10 @@ const applyFieldUpdate = async (
   value: unknown,
   label = inlineFieldLabel(field).toLowerCase(),
 ): Promise<void> => {
-  await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
-    identifier: item.identifier,
-    issueUrl: item.url,
-    fields: { [field]: value },
-  });
+  await api.update(item, { [field]: value });
   inlineMeta = null;
   inlineMetaKey = null;
-  previewCache.clear();
+  previewCache.invalidate(item.identifier);
   await host.toast({ kind: 'success', message: `Updated ${label}` });
   await read(false);
   await selectItem(item.identifier);
@@ -1721,7 +1299,7 @@ const loadCurrentUser = async (item: GuestTrackerItem): Promise<{ username: stri
   const key = serverKeyOf(item);
   if (currentUser && currentUserKey === key) return currentUser;
   try {
-    const answer = await serviceCall<{ user: { username: string; name: string } }>('/edit/me', { issueUrl: item.url });
+    const answer = await api.me(item.url);
     currentUser = answer.user;
     currentUserKey = key;
     return currentUser;
@@ -1809,7 +1387,7 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
           : query.trim();
         if (remoteQuery === '') return [];
         try {
-          const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+          const answer = await api.people({
             issueUrl,
             ...peopleProjectParam(),
             query: remoteQuery,
@@ -1876,11 +1454,7 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
         const issueUrl = item.url ?? knownIssueUrl;
         if (!issueUrl || query.trim() === '') return [];
         try {
-          const answer = await serviceCall<{ labels: string[] }>('/edit/labels', {
-            issueUrl,
-            identifier: item.identifier,
-            query: query.trim(),
-          });
+          const answer = await api.labels({ issueUrl, identifier: item.identifier, query: query.trim() });
           return answer.labels
             .filter((label) => label.trim() !== '')
             .map((label) => ({ id: label, label, selected: isSelected(label) }));
@@ -1916,10 +1490,7 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
 const openStateMenu = async (item: GuestTrackerItem, anchor: HTMLElement): Promise<void> => {
   if (!connected) return;
   try {
-    const answer = await serviceCall<{
-      identifier: string;
-      transitions: Array<{ id: string; name: string; toId: string | null; toName: string; toCategory: string | null }>;
-    }>('/edit/transitions', { identifier: item.identifier, issueUrl: item.url });
+    const answer = await api.transitions(item);
     const currentId = item.state?.id ?? null;
     const seen = new Set<string>();
     const options: ChoiceOption[] = [];
@@ -1950,12 +1521,8 @@ const openStateMenu = async (item: GuestTrackerItem, anchor: HTMLElement): Promi
       onPick: (option) => {
         void (async () => {
           try {
-            await serviceCall<{ identifier: string; transitioned: boolean }>('/edit/transition', {
-              identifier: item.identifier,
-              issueUrl: item.url,
-              transitionId: option.id,
-            });
-            previewCache.clear();
+            await api.transition(item, option.id);
+            previewCache.invalidate(item.identifier);
             await host.toast({ kind: 'success', message: `Moved ${item.identifier} to ${option.label}` });
             await read(false);
             await selectItem(item.identifier);
@@ -2105,10 +1672,7 @@ const ensureEditMeta = async (item: GuestTrackerItem): Promise<void> => {
   }
   let pending = metaRequests.get(item.identifier);
   if (!pending) {
-    pending = serviceCall<EditMeta>('/edit/meta', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-    }).then((meta) => {
+    pending = api.meta(item).then((meta) => {
       if (selected && selected.identifier === item.identifier) {
         inlineMetaKey = item.identifier;
         inlineMeta = meta;
@@ -2164,7 +1728,7 @@ const searchPeopleForMention = async (query: string): Promise<PersonOption[]> =>
     : query.trim();
   if (remoteQuery === '') return [];
   try {
-    const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+    const answer = await api.people({
       issueUrl,
       ...peopleProjectParam(),
       query: remoteQuery,
@@ -2248,161 +1812,9 @@ const showMentionMenu = (textarea: HTMLTextAreaElement, start: number, query: st
   }, 180);
 };
 
-const revokeAttachmentUrls = (): void => {
-  for (const url of attachmentObjectUrls) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // Ignore URLs created before the panel could release them.
-    }
-  }
-  attachmentObjectUrls = [];
-};
-
-const closeLightbox = (): void => {
-  if (lightboxCleanup) {
-    const cleanup = lightboxCleanup;
-    lightboxCleanup = null;
-    cleanup();
-  }
-};
-
-const openAttachmentLightbox = (src: string, attachment: AttachmentInfo, item: GuestTrackerItem): void => {
-  closeLightbox();
-  const overlay = el('div', 'oc-lightbox');
-  overlay.tabIndex = -1;
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', `Attachment preview: ${attachment.filename}`);
-  const image = document.createElement('img');
-  image.src = src;
-  image.alt = attachment.filename;
-  const bar = el('div', 'oc-lightbox-bar');
-  bar.append(el('span', 'oc-lightbox-name', attachment.filename));
-  const open = el('button', 'oc-lightbox-action', 'Open in Jira') as HTMLButtonElement;
-  open.type = 'button';
-  open.addEventListener('click', () => {
-    if (item.url) void host.openUrl(attachment.url);
-  });
-  const close = el('button', 'oc-lightbox-action', 'Close') as HTMLButtonElement;
-  close.type = 'button';
-  close.addEventListener('click', () => closeLightbox());
-  bar.append(open, close);
-  overlay.append(image, bar);
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) closeLightbox();
-  });
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeLightbox();
-    }
-  };
-  document.addEventListener('keydown', onKey, true);
-  lightboxCleanup = () => {
-    document.removeEventListener('keydown', onKey, true);
-    overlay.remove();
-  };
-  document.body.append(overlay);
-  overlay.focus();
-};
-
-const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-};
-
-const paintAttachmentRows = (
-  attachments: AttachmentInfo[],
-  body: HTMLElement,
-  item: GuestTrackerItem,
-  seq: number,
-): void => {
-  const imageBudget = { left: 12 };
-  for (const attachment of attachments) {
-    const row = el('div', 'oc-attachment-row');
-    const thumbWrap = el('div', 'oc-attachment-thumb-wrap');
-    const info = el('div', 'oc-attachment-info');
-    info.append(el('div', 'oc-attachment-name', attachment.filename));
-    const details = [attachment.mime, formatBytes(attachment.size)].filter((part) => part !== '').join(' · ');
-    info.append(el('div', 'oc-attachment-meta', details));
-    const open = el('button', 'oc-link-btn oc-attachment-open', 'Open in Jira') as HTMLButtonElement;
-    open.type = 'button';
-    open.addEventListener('click', () => void host.openUrl(attachment.url));
-    row.append(thumbWrap, info, open);
-    body.append(row);
-
-    const canPreview = isImageMime(attachment.mime) && attachment.size <= 4_000_000 && imageBudget.left > 0;
-    if (!canPreview) {
-      const ext = /\.([a-z0-9]{1,5})$/i.exec(attachment.filename)?.[1] ?? 'FILE';
-      thumbWrap.append(el('span', 'oc-attachment-file-tag', ext.toUpperCase()));
-      continue;
-    }
-    imageBudget.left -= 1;
-    const img = document.createElement('img');
-    img.className = 'oc-attachment-thumb';
-    img.alt = attachment.filename;
-    img.loading = 'lazy';
-    const showFallback = (): void => {
-      if (!thumbWrap.isConnected) return;
-      const ext = /\.([a-z0-9]{1,5})$/i.exec(attachment.filename)?.[1] ?? 'FILE';
-      thumbWrap.replaceChildren(el('span', 'oc-attachment-file-tag', ext.toUpperCase()));
-      thumbWrap.classList.remove('oc-clickable');
-    };
-    img.addEventListener('error', showFallback);
-    void serviceCall<{ id: string; mime: string; size: number; base64: string }>('/edit/attachment', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-      attachmentId: attachment.id,
-    }).then((payload) => {
-      if (seq !== attachmentSeq || !thumbWrap.isConnected) return;
-      const bytes = decodeBase64(payload.base64);
-      const blob = new Blob([bytes], { type: payload.mime || attachment.mime });
-      const objectUrl = URL.createObjectURL(blob);
-      attachmentObjectUrls.push(objectUrl);
-      img.src = objectUrl;
-      thumbWrap.replaceChildren(img);
-      thumbWrap.classList.add('oc-clickable');
-      thumbWrap.title = `Preview ${attachment.filename}`;
-      thumbWrap.addEventListener('click', () => openAttachmentLightbox(objectUrl, attachment, item));
-    }).catch(() => {
-      showFallback();
-    });
-  }
-};
-
-const loadAttachments = async (
-  item: GuestTrackerItem,
-  section: HTMLElement,
-  title: HTMLElement,
-  body: HTMLElement,
-  seq: number,
-): Promise<void> => {
-  if (!connected || !item.url) return;
-  try {
-    const answer = await serviceCall<{ identifier: string; attachments: AttachmentInfo[] }>('/edit/attachments', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-    });
-    if (seq !== attachmentSeq || !section.isConnected || selected?.identifier !== item.identifier) return;
-    if (answer.attachments.length === 0) return;
-    section.classList.remove('oc-hidden');
-    title.append(el('span', 'oc-section-count', String(answer.attachments.length)));
-    paintAttachmentRows(answer.attachments, body, item, seq);
-  } catch {
-    // Attachments need the editing token; leave the Markdown attachment links usable.
-  }
-};
-
 const paintDetail = (): void => {
   closeMentionMenu();
-  closeLightbox();
-  attachmentSeq += 1;
-  const detailSeq = attachmentSeq;
-  revokeAttachmentUrls();
+  const detailSeq = attachments.begin();
   pencilEntries = [];
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
@@ -2451,7 +1863,8 @@ const paintDetail = (): void => {
   const headActions = el('div', 'oc-detail-head-actions');
   registerPencil('summary', iconButton(headActions, 'Edit title', PENCIL_ICON, () => void openInlineEdit(item, 'summary')));
   iconButton(headActions, 'Refresh issue', REFRESH_ICON, () => {
-    previewCache.clear();
+    previewCache.invalidate(item.identifier);
+    attachments.invalidate(item.identifier);
     inlineMeta = null;
     inlineMetaKey = null;
     metaFailed.delete(item.identifier);
@@ -2730,7 +2143,7 @@ const paintDetail = (): void => {
   });
   syncPencilVisibility();
   void ensureEditMeta(item);
-  void loadAttachments(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq);
+  void attachments.load(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq);
 };
 
 const copyBranch = async (): Promise<void> => {
@@ -2902,8 +2315,6 @@ const selectItem = async (identifier: string): Promise<void> => {
   paintDetail();
   paintList();
 };
-
-type PaletteItem = { id: string; label: string; hint?: string; group: string; run: () => void };
 
 let paletteClose: (() => void) | null = null;
 
@@ -3090,139 +2501,15 @@ const buildPaletteItems = (): PaletteItem[] => {
 
 const openPalette = (): void => {
   if (paletteClose) return;
-  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const allItems = buildPaletteItems();
-  let visible = allItems;
-  let activeIndex = allItems.length > 0 ? 0 : -1;
-  const overlay = el('div', 'oc-palette-overlay');
-  const dialog = el('div', 'oc-palette');
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', 'Command palette');
-  const input = document.createElement('input');
-  input.className = 'oc-palette-input';
-  input.type = 'text';
-  input.placeholder = 'Type a command or quick filter';
-  input.setAttribute('aria-label', 'Search commands');
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  const list = el('div', 'oc-palette-list');
-  list.setAttribute('role', 'listbox');
-  const hint = el('div', 'oc-palette-hint');
-  hint.textContent = '↑↓ navigate · Enter run · Tab cycle · Esc close · / open';
-  dialog.append(input, list, hint);
-  overlay.append(dialog);
-
-  const close = (): void => {
-    if (paletteClose !== close) return;
+  paletteClose = openCommandPalette(buildPaletteItems(), () => {
     paletteClose = null;
-    document.removeEventListener('pointerdown', onPointerDown, true);
-    overlay.remove();
-    if (opener && opener.isConnected) opener.focus();
-  };
-
-  const paint = (): void => {
-    list.replaceChildren();
-    if (visible.length === 0) {
-      list.append(el('div', 'oc-palette-empty', 'No matching commands'));
-      activeIndex = -1;
-      return;
-    }
-    activeIndex = Math.max(0, Math.min(activeIndex, visible.length - 1));
-    let groupName: string | null = null;
-    visible.forEach((item, index) => {
-      if (item.group !== groupName) {
-        groupName = item.group;
-        list.append(el('div', 'oc-palette-group', item.group));
-      }
-      const row = el('button', 'oc-palette-row') as HTMLButtonElement;
-      row.type = 'button';
-      row.setAttribute('role', 'option');
-      row.dataset.active = index === activeIndex ? 'true' : 'false';
-      row.dataset.paletteIndex = String(index);
-      row.append(el('span', 'oc-palette-row-label', item.label));
-      if (item.hint) row.append(el('span', 'oc-palette-row-hint', item.hint));
-      row.addEventListener('pointerenter', () => {
-        if (activeIndex === index) return;
-        activeIndex = index;
-        for (const child of Array.from(list.querySelectorAll<HTMLElement>('.oc-palette-row'))) {
-          child.dataset.active = child.dataset.paletteIndex === String(index) ? 'true' : 'false';
-        }
-      });
-      row.addEventListener('click', () => runItem(item));
-      list.append(row);
-    });
-    const activeRow = list.querySelector<HTMLElement>(`.oc-palette-row[data-palette-index="${activeIndex}"]`);
-    activeRow?.scrollIntoView?.({ block: 'nearest' });
-  };
-
-  const runItem = (item: PaletteItem): void => {
-    close();
-    item.run();
-  };
-
-  const onInput = (): void => {
-    visible = filterPaletteItems(allItems, input.value);
-    activeIndex = visible.length > 0 ? 0 : -1;
-    paint();
-  };
-
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
-      event.preventDefault();
-      activeIndex = nextFocusedIndex(activeIndex, visible.length, event.key);
-      paint();
-      return;
-    }
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      activeIndex = nextFocusedIndex(activeIndex, visible.length, event.shiftKey ? 'ArrowUp' : 'ArrowDown');
-      paint();
-      return;
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      const item = visible[activeIndex];
-      if (item) runItem(item);
-    }
-  };
-
-  const onPointerDown = (event: Event): void => {
-    if (event.target instanceof Node && dialog.contains(event.target)) return;
-    close();
-  };
-
-  input.addEventListener('input', onInput);
-  overlay.addEventListener('keydown', onKey);
-  document.addEventListener('pointerdown', onPointerDown, true);
-  paletteClose = close;
-  document.body.append(overlay);
-  paint();
-  input.focus();
-};
-
-const isTypingTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName.toLowerCase();
-  if (tag === 'textarea' || tag === 'select') return true;
-  if (tag === 'input') {
-    const type = (target as HTMLInputElement).type.toLowerCase();
-    return type !== 'checkbox' && type !== 'radio' && type !== 'button';
-  }
-  return false;
+  });
 };
 
 document.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.altKey) return;
   if (paletteClose) return;
-  if (lightboxCleanup) return;
+  if (attachments.isLightboxOpen()) return;
   if (isTypingTarget(event.target)) return;
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('.oc-sdk-popup, .oc-palette, .oc-filters')) return;
@@ -3285,6 +2572,8 @@ host.onReady((context: HostReadyContext) => {
   void hydrateRecentPeople();
   void reload();
 });
+
+window.addEventListener('pagehide', () => attachments.dispose(), { once: true });
 
 host.onConnection((connection) => {
   connected = connection.connected;

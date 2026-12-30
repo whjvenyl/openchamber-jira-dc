@@ -29,6 +29,7 @@
     "src/shared/**/*.ts",
     "background/**/*.ts",
     "status/**/*.ts",
-    "panel/**/*.ts"
+    "panel/**/*.ts",
+    "scripts/**/*.ts"
   ]
 }

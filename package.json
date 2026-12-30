@@ -8,7 +8,9 @@
     "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle status/main.ts status/main.js && openchamber-guest-bundle background/main.ts background/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
     "test": "bun test",
     "check": "tsc --noEmit && tsc -p tsconfig.service.json --noEmit && bun test && openchamber-guest-check",
-    "demo:shots": "bash scripts/capture-screenshots.sh"
+    "demo:shots": "bash scripts/capture-screenshots.sh",
+    "smoke:provider": "bun run scripts/smoke-provider.ts",
+    "smoke:editing": "bun run scripts/smoke-editing.ts"
   },
   "openchamber": {
     "apiVersion": 1,

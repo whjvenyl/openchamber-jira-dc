@@ -116,14 +116,14 @@ It is an extension, not a fork. The host provides sessions, the issues board, co
 
 | Surface | What it does |
 | --- | --- |
-| Native tracker provider | `service/provider.ts`, `jira.ts`, `fields.ts`, `wiki.ts`, `agile.ts`, `avatar.ts`: auth probe/verify, JQL search, issue detail, state transitions, comments, live summaries, projects/boards/sprints, saved filter scopes, field rows, wiki conversion, account health, pinned projects and agent instructions |
-| Panel service routes | `service/editing.ts`: `/edit/meta`, `/edit/update`, `/edit/comment`, `/edit/projects`, `/edit/people`, `/edit/me`, `/edit/labels`, `/edit/containers`, `/edit/attachments`, `/edit/attachment`, `/edit/transitions`, `/edit/transition` using the secret editing token, with Jira field-error mapping and CA handling |
-| Rail panel | `panel/main.ts`, `view.ts`, `select.ts`, `choice-popover.ts`, `markdown.ts`, `mention-chip.ts`, `jql-assist.ts`: SDK UI kit and host theme tokens, `host.tracker` reads, grouped token select, anchored single/multi choice pickers, safe Markdown renderer, inline editing, state transitions, attachment strip/lightbox, keyboard palette, saved views, mobile layout |
+| Native tracker provider | `service/provider/*` (mappers, context, auth, items, workspace handlers composed by `provider/index.ts`), `jira.ts`, `fields.ts`, `wiki.ts`, `agile.ts`, `avatar.ts`, `http.ts`: auth probe/verify, JQL search, issue detail, state transitions, comments, live summaries, projects/boards/sprints, saved filter scopes, field rows, wiki conversion, account health, pinned projects and agent instructions |
+| Panel service routes | `service/editing/*` (context, transport, parsing and capability handlers composed by `editing/index.ts`), shared DTOs/routes in `src/shared/edit-contract.ts`: `/edit/meta`, `/edit/update`, `/edit/comment`, `/edit/projects`, `/edit/people`, `/edit/me`, `/edit/labels`, `/edit/containers`, `/edit/attachments`, `/edit/attachment`, `/edit/transitions`, `/edit/transition` using the secret editing token, with Jira field-error mapping and CA handling |
+| Rail panel | `panel/main.ts`, `client.ts`, `dom.ts`, `styles.ts`, `palette.ts`, `attachments.ts`, `keyboard.ts`, `model/*`, `select.ts`, `choice-popover.ts`, `markdown.ts`, `mention-chip.ts`, `jql-assist.ts`: typed service client, SDK UI kit and host theme tokens, `host.tracker` reads, grouped token select, anchored single/multi choice pickers, safe Markdown renderer, inline editing, state transitions, cached attachment strip/lightbox, keyboard palette, saved views, mobile layout |
 | Background | `background/`: `/jira` slash command and selection/message background actions (`Link Jira issue`, `Link Jira issues in message`, `Copy Jira branch name`, `Summarize Jira issue to chat`, `Start session from Jira issue`) |
 | Status section | `status/`: Work Status Jira issues linked to the current session and assigned-open count |
 | Demo | `docs/index.html` interactive mock panel and `scripts/capture-screenshots.sh` headless Chrome screenshot capture |
 
-The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
+The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5. Shared panel/service request types and route paths live in `src/shared/edit-contract.ts`; the service is split by capability under `service/provider/` and `service/editing/`, and the panel's DOM, styles, typed service client, palette, attachments and model helpers live beside `panel/main.ts` and under `panel/model/`.
 
 ## Development
 
@@ -138,6 +138,13 @@ bun run demo:shots # regenerate docs/screenshots/*.png from docs/index.html
 The built `panel/main.js`, `status/main.js`, `background/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
 The demo page needs no server or OpenChamber: open `docs/index.html` directly, and use `?shot=list|project|people|preview|inline|edit` for isolated panel stages. Every name, project and issue in the demo is fictional.
+
+A live read-only check against a real Jira Data Center instance, without OpenChamber, uses a token from the environment and never prints secrets:
+
+```sh
+JIRA_SERVER=https://jira.example.com JIRA_PAT=… JIRA_ISSUE=PROJ-1 bun run smoke:provider
+JIRA_SERVER=https://jira.example.com JIRA_PAT=… JIRA_ISSUE=PROJ-1 bun run smoke:editing
+```
 
 ### Releasing
 

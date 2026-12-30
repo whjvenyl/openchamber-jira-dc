@@ -368,8 +368,11 @@ describe('Jira rail panel helpers', () => {
     expect(await cache.fetch('PROJ-1')).toBe(item);
     expect(calls).toBe(1);
     expect(await cache.fetch('OTHER-1')).toBeNull();
-    cache.clear();
+    cache.invalidate('PROJ-1');
     expect(await cache.fetch('PROJ-1')).toBe(item);
     expect(calls).toBe(3);
+    cache.clear();
+    expect(await cache.fetch('PROJ-1')).toBe(item);
+    expect(calls).toBe(4);
   });
 });

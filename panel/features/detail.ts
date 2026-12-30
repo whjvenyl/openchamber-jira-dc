@@ -280,7 +280,10 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     const expandedValue = disclosure.expandedValues.has(custom.id);
     if (longValue) {
       valueWrap.classList.add('oc-meta-value-long');
+      const textLine = el('span', 'oc-meta-value-line');
       const text = el('span', expandedValue ? 'oc-meta-value-text' : 'oc-meta-value-text oc-clamped', display);
+      textLine.append(text);
+      if (custom.editable) textLine.append(editButtonFor(editableField));
       const actions = el('span', 'oc-meta-long-actions');
       const toggle = disclosureButton(expandedValue ? 'Collapse' : 'Expand', expandedValue, () => {
         if (expandedValue) disclosure.expandedValues.delete(custom.id);
@@ -288,8 +291,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
         options.onRepaint();
       }, 'oc-value-toggle');
       actions.append(toggle);
-      if (custom.editable) actions.append(editButtonFor(editableField));
-      valueWrap.append(text, actions);
+      valueWrap.append(textLine, actions);
     } else {
       valueWrap.append(el('span', display === 'None' ? 'oc-muted' : undefined, display));
       if (custom.editable) valueWrap.append(editButtonFor(editableField));
@@ -312,7 +314,8 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   });
   branchDd.append(branchWrap);
   rows.append(branchDd);
-  detailScroll.append(rows);
+  const metaSection = el('div', 'oc-detail-meta');
+  metaSection.append(rows);
 
   const hasExtraFields = extraRows.length > 0 || customRows.length > 0;
   const showFieldToggle = disclosure.showAllFields ? hasExtraFields : hiddenFieldCount > 0;
@@ -330,8 +333,9 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       'oc-detail-toggle',
     );
     moreWrap.append(toggle);
-    detailScroll.append(moreWrap);
+    metaSection.append(moreWrap);
   }
+  detailScroll.append(metaSection);
 
   const descriptionWrap = el('div', 'oc-description-wrap');
   if (inlineEdit?.field === 'description') {

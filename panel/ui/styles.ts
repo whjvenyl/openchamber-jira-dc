@@ -97,9 +97,10 @@ export const PANEL_STYLE = `
   .oc-state-pill-button:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
   .oc-state-pill-chevron { width: 12px; height: 12px; flex: none; color: var(--oc-muted); }
   .oc-detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--oc-fg); }
-  .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--oc-border); align-items: center; }
-  .oc-detail-rows dt { min-width: 0; font-size: 11px; color: var(--oc-muted); overflow-wrap: anywhere; }
-  .oc-detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; color: var(--oc-muted); text-align: start; overflow-wrap: anywhere; }
+  .oc-detail-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--oc-border); }
+  .oc-detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; align-items: start; }
+  .oc-detail-rows dt { min-width: 0; padding-top: 1px; font-size: 11px; line-height: 1.4; color: var(--oc-muted); overflow-wrap: anywhere; }
+  .oc-detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--oc-muted); text-align: start; overflow-wrap: anywhere; }
   .oc-person { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
   .oc-avatar { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; background: var(--oc-muted-surface); }
   .oc-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; flex: none; background: var(--oc-muted-surface); font-size: 9px; line-height: 1; color: var(--oc-muted); }
@@ -227,12 +228,16 @@ export const PANEL_STYLE = `
   .oc-inline-row .oc-sdk-btn[data-size="xs"] { height: 24px; padding-inline: 7px; }
   .oc-inline-field .oc-sdk-input:focus, .oc-inline-field .oc-sdk-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-fg) 35%, transparent); }
   .oc-detail-rows dd .oc-inline-field { width: 100%; }
-  .oc-detail-more { margin-top: -8px; }
+  .oc-detail-more { margin-top: 0; }
   .oc-detail-toggle { margin-top: 0; }
-  .oc-meta-value-long { flex-direction: column; align-items: flex-start; }
+  .oc-meta-value-long { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .oc-meta-value-line { display: flex; align-items: flex-start; gap: 4px; width: 100%; min-width: 0; }
+  .oc-meta-value-line .oc-meta-value-text { flex: 1 1 auto; min-width: 0; }
+  .oc-meta-value-line .oc-field-pencil { margin-inline-start: 0; margin-top: 0; }
   .oc-meta-value-text { min-width: 0; overflow-wrap: anywhere; }
   .oc-meta-value-text.oc-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .oc-meta-long-actions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .oc-meta-long-actions .oc-disclosure { margin-top: 0; margin-inline-start: -6px; }
   .oc-description.oc-clamped { max-height: min(13rem, 60vh); overflow: clip; mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2.5rem), transparent); }
   .oc-attachments-list { display: flex; flex-direction: column; gap: 6px; }
   .oc-comment-body-wrap { display: flex; flex-direction: column; gap: 1px; }

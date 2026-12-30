@@ -196,6 +196,12 @@ describe('issue detail progressive disclosure', () => {
     expect(labels).not.toContain('Requirement status');
     expect(detailScroll.querySelector('.oc-detail-toggle')?.textContent).toBe('Show 5 more fields');
     expect(detailScroll.querySelector('.oc-detail-toggle')?.getAttribute('aria-expanded')).toBe('false');
+    expect(detailScroll.querySelector('.oc-detail-meta > .oc-detail-rows')).not.toBeNull();
+    expect(detailScroll.querySelector('.oc-detail-meta > .oc-detail-more > .oc-detail-toggle')).not.toBeNull();
+    const longValueLine = detailScroll.querySelector('.oc-meta-value-line');
+    expect(longValueLine?.querySelector('.oc-meta-value-text')).not.toBeNull();
+    expect(longValueLine?.querySelector('.oc-field-pencil')).not.toBeNull();
+    expect(detailScroll.querySelector('.oc-meta-long-actions .oc-field-pencil')).toBeNull();
 
     expect(detailScroll.querySelector('.oc-description')?.classList.contains('oc-clamped')).toBe(true);
     expect(detailScroll.querySelector('.oc-description-toggle')?.textContent).toBe('Expand');

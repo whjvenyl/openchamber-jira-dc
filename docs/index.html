@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Jira Data Center for OpenChamber — demo</title>
+  <link rel="icon" href="../icon.svg" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d0d0d;
+      --surface: #151515;
+      --panel: #181818;
+      --elevated: #222222;
+      --border: #2d2d2d;
+      --border-soft: #242424;
+      --fg: #eeeeee;
+      --muted: #9a9a9a;
+      --subtle: #767676;
+      --hover: rgb(255 255 255 / 7%);
+      --selection: rgb(255 255 255 / 10%);
+      --muted-surface: #1f1f1f;
+      --primary: #e8e8e8;
+      --primary-fg: #111111;
+      --info: #77a9ff;
+      --success: #74d38c;
+      --warning: #f0b85a;
+      --error: #ff7b72;
+      --radius: 10px;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.55; }
+    a { color: inherit; }
+    button { font: inherit; color: inherit; }
+    .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 13px 28px; background: rgb(13 13 13 / 86%); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(16px); }
+    .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
+    .brand img { width: 20px; height: 20px; }
+    .topbar nav { display: flex; align-items: center; gap: 18px; font-size: 13px; color: var(--muted); }
+    .topbar nav a { text-decoration: none; }
+    .topbar nav a:hover { color: var(--fg); }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    .hero { padding: 68px 0 32px; text-align: center; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; }
+    .eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+    h1 { max-width: 760px; margin: 0 auto; font-size: clamp(34px, 5.4vw, 58px); line-height: 1.03; letter-spacing: -0.045em; }
+    .lede { max-width: 660px; margin: 20px auto 0; color: var(--muted); font-size: 16px; }
+    .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 15px; border-radius: 9px; border: 1px solid transparent; font-size: 13px; font-weight: 550; text-decoration: none; cursor: pointer; }
+    .button.primary { background: var(--primary); color: var(--primary-fg); }
+    .button.ghost { background: var(--muted-surface); border-color: var(--border); color: var(--fg); }
+    .button:hover { filter: brightness(1.06); }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+    .chips li { padding: 4px 9px; border: 1px solid var(--border-soft); border-radius: 999px; background: var(--surface); }
+    section { padding: 46px 0; }
+    .section-head { max-width: 680px; margin-bottom: 24px; }
+    .section-head h2 { margin: 0; font-size: clamp(24px, 3vw, 34px); letter-spacing: -0.035em; line-height: 1.1; }
+    .section-head p { margin: 10px 0 0; color: var(--muted); }
+    .demo-layout { display: grid; grid-template-columns: 460px minmax(0, 1fr); gap: 34px; align-items: start; }
+    .demo-notes { padding-top: 24px; }
+    .demo-notes h3 { margin: 0 0 12px; font-size: 15px; }
+    .demo-notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+    .demo-notes li { padding: 11px 13px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13px; }
+    .demo-notes li strong { color: var(--fg); font-weight: 600; }
+    .panel-window { width: 100%; min-height: 760px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 24px 70px rgb(0 0 0 / 45%); display: flex; flex-direction: column; }
+    .native-bar { flex: none; display: flex; align-items: center; justify-content: space-between; height: 46px; padding: 0 14px; border-bottom: 1px solid var(--border); background: #1a1a1a; }
+    .native-title { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+    .native-title img { width: 18px; height: 18px; }
+    .native-actions { display: inline-flex; align-items: center; gap: 11px; color: #c8c8c8; }
+    .native-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .oc-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; position: relative; }
+    .oc-filters { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 9px; }
+    .oc-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: -3px; }
+    .oc-filter-heading { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .oc-quick-actions { display: flex; align-items: center; gap: 2px; margin-inline-end: -4px; color: var(--muted); font-size: 11px; }
+    .oc-quick-actions button { display: inline-flex; align-items: center; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+    .oc-quick-actions button:hover { color: var(--fg); }
+    .oc-quick-actions button[disabled] { opacity: .45; cursor: default; pointer-events: none; }
+    .oc-quick-actions svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .oc-presets { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; width: 100%; padding: 2px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); background: var(--muted-surface); }
+    .preset { height: 22px; padding: 0 7px; border: 0; border-radius: calc(var(--radius) - 4px); background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+    .preset:hover { color: var(--fg); background: var(--hover); }
+    .preset.active { background: var(--panel); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 14%), inset 0 0 0 1px var(--border); }
+    .preset-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); align-self: center; }
+    .saved-pill { display: inline-flex; align-items: center; height: 22px; border-radius: calc(var(--radius) - 4px); }
+    .saved-pill.active { background: var(--panel); box-shadow: 0 1px 2px rgb(0 0 0 / 14%), inset 0 0 0 1px var(--border); }
+    .saved-pill .preset { padding-inline: 7px 3px; }
+    .saved-pill.active .preset { background: transparent; box-shadow: none; color: var(--fg); }
+    .saved-remove { width: 18px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; padding: 0; }
+    .saved-remove:hover { color: var(--fg); background: var(--hover); }
+    .filter-row { display: flex; align-items: center; gap: 6px; position: relative; }
+    .filter-select { flex: 1 1 0; min-width: 0; position: relative; }
+    .filter-select.project { flex: 1.3 1 0; }
+    .select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: calc(var(--radius) - 3px); background: rgb(255 255 255 / 6%); color: var(--fg); font-size: 12px; text-align: start; cursor: pointer; }
+    .select-trigger:hover { background: rgb(255 255 255 / 9%); }
+    .select-trigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .select-trigger svg { flex: none; width: 13px; height: 13px; fill: currentColor; color: var(--muted); }
+    .select-popup { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 300px; max-width: 420px; max-height: 330px; overflow: auto; padding: 4px; border: 1px solid #3a3a3a; border-radius: 11px; background: #1c1c1c; box-shadow: 0 18px 40px rgb(0 0 0 / 60%); }
+    .select-popup.right { left: auto; right: 0; }
+    .select-popup input { display: block; width: 100%; height: 32px; margin-bottom: 4px; padding: 0 10px; border: 1px solid #444; border-radius: 7px; background: #181818; color: var(--fg); font: inherit; font-size: 12px; outline: none; }
+    .select-popup input:focus { border-color: #777; }
+    .select-group { padding: 7px 8px 3px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .select-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font-size: 12px; text-align: start; cursor: pointer; }
+    .select-option:hover, .select-option.active { background: var(--hover); }
+    .select-option .opt-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .select-option .opt-hint { flex: none; color: var(--muted); font-size: 11px; }
+    .select-option .opt-check { width: 14px; color: var(--fg); visibility: hidden; }
+    .select-option.selected .opt-check { visibility: visible; }
+    .select-empty { padding: 12px 8px; color: var(--muted); font-size: 12px; }
+    .search-box { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 8px; background: rgb(255 255 255 / 4%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%); color: var(--muted); }
+    .search-box svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .search-box input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; outline: none; }
+    .search-box input::placeholder { color: var(--muted); }
+    .issue-list { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 10px; overflow: auto; }
+    .issue-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--radius); background: transparent; text-align: left; cursor: pointer; }
+    .issue-row:hover { background: var(--hover); }
+    .issue-row.selected { background: var(--selection); }
+    .state-glyph { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+    .issue-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+    .issue-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--fg); }
+    .issue-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; color: var(--muted); font-size: 11px; }
+    .issue-key { font-family: var(--mono); }
+    .issue-person { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 150px; }
+    .issue-person .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .avatar { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; flex: none; color: #fff; font-size: 8px; font-weight: 700; letter-spacing: 0; }
+    .avatar.sm { width: 14px; height: 14px; font-size: 7px; }
+    .issue-label { display: inline-flex; align-items: center; gap: 4px; max-width: 100px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .issue-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); flex: none; }
+    .detail-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+    .detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+    .detail-top { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+    .back-btn { margin-inline-start: -4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+    .back-btn:hover { color: var(--fg); background: var(--hover); }
+    .detail-key { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline-start: 2px; }
+    .detail-key-code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .detail-head-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; }
+    .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+    .icon-btn:hover { background: var(--hover); color: var(--fg); }
+    .icon-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .state-pill { display: inline-flex; align-items: center; gap: 4px; max-width: 160px; height: 22px; padding: 0 7px; border-radius: 7px; background: color-mix(in srgb, var(--state-color, var(--muted)) 14%, transparent); color: var(--fg); font-size: 11px; font-weight: 500; }
+    .state-pill svg { width: 13px; height: 13px; flex: none; }
+    .detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; }
+    .detail-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--border); align-items: center; }
+    .detail-rows dt { font-size: 11px; color: var(--muted); }
+    .detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+    .detail-rows dd strong { color: var(--fg); font-weight: 500; }
+    .person { display: inline-flex; align-items: center; gap: 5px; }
+    .labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
+    .label-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+    .label-chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+    .branch { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+    .branch code { flex: 1 1 auto; min-width: 0; color: var(--fg); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+    .branch .mini-btn { flex: none; }
+    .child svg { width: 13px; height: 13px; flex: none; }
+    .mini-btn { height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+    .mini-btn:hover { color: var(--fg); background: var(--hover); }
+    .description { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+    .description p { margin: 0 0 6px; }
+    .description ul { margin: 0 0 6px; padding-inline-start: 18px; }
+    .description li { margin: 2px 0; }
+    .description a { color: #8ab4ff; }
+    .description h3, .description h4 { margin: 8px 0 4px; font-size: 13px; }
+    .section { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .section-title { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--fg); }
+    .section-count { font-size: 11px; font-weight: 400; color: var(--muted); }
+    .children { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+    .child { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
+    .child .key { font-family: var(--mono); }
+    .child .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .comments { display: flex; flex-direction: column; gap: 10px; }
+    .comment { display: flex; flex-direction: column; gap: 4px; }
+    .comment-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+    .comment-author { color: var(--fg); font-weight: 600; }
+    .comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; }
+    .comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+    .comment-form label { color: var(--muted); font-size: 11px; font-weight: 500; }
+    .comment-form textarea { width: 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 12px; resize: vertical; }
+    .comment-form textarea:focus { outline: none; border-color: #555; }
+    .comment-form .hint { color: var(--muted); font-size: 10.5px; }
+    .comment-actions { display: flex; gap: 6px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+    .btn.default { background: var(--primary); color: var(--primary-fg); }
+    .btn.secondary { background: rgb(255 255 255 / 8%); color: var(--fg); }
+    .btn.outline { background: rgb(255 255 255 / 8%); color: var(--fg); border: 1px solid rgb(255 255 255 / 4%); }
+    .btn.ghost { background: transparent; color: var(--muted); }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.ghost:hover { color: var(--fg); background: var(--hover); }
+    .btn[disabled] { opacity: .5; pointer-events: none; }
+    .detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); padding: 8px 12px; background: var(--panel); }
+    .detail-footer .btn { flex: 1 1 auto; }
+    .edit-form { display: flex; flex-direction: column; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; font-weight: 500; }
+    .field input, .field textarea, .field select { width: 100%; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 12px; padding: 7px 9px; outline: none; }
+    .field textarea { min-height: 92px; resize: vertical; }
+    .field input:focus, .field textarea:focus, .field select:focus { border-color: #555; }
+    .field .hint { color: var(--muted); font-size: 11px; }
+    .check-list input { width: auto; accent-color: #e8e8e8; }
+    .check-list { display: flex; flex-wrap: wrap; gap: 4px 10px; max-height: 96px; overflow: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #131313; font-size: 11px; }
+    .features-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .feature { padding: 18px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); }
+    .feature h3 { margin: 0 0 7px; font-size: 14px; }
+    .feature p { margin: 0; color: var(--muted); font-size: 13px; }
+    .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .shots figure { margin: 0; padding: 10px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); }
+    .shots img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--border-soft); }
+    .shots figcaption { margin-top: 9px; color: var(--muted); font-size: 12px; }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; counter-reset: step; }
+    .step { padding: 18px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); }
+    .step::before { counter-increment: step; content: counter(step); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-bottom: 9px; border-radius: 50%; background: var(--muted-surface); color: var(--fg); font-size: 11px; font-weight: 600; }
+    .step h3 { margin: 0 0 6px; font-size: 14px; }
+    .step p { margin: 0; color: var(--muted); font-size: 13px; }
+    code.inline { font-family: var(--mono); font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--muted-surface); }
+    .note { padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13px; }
+    footer { padding: 26px 0 42px; color: var(--subtle); font-size: 12px; text-align: center; }
+    .oc-hidden { display: none !important; }
+    @media (max-width: 880px) {
+      .demo-layout { grid-template-columns: 1fr; }
+      .panel-window { max-width: 480px; margin: 0 auto; }
+      .topbar nav { display: none; }
+    }
+    /* Screenshot mode: only the panel stage, cropped for README images. */
+    body.shot { background: #111; }
+    body.shot .topbar, body.shot .hero, body.shot #features, body.shot #screenshots, body.shot #install, body.shot footer, body.shot .section-head, body.shot .demo-notes { display: none !important; }
+    body.shot main { padding: 0; }
+    body.shot section { padding: 0; }
+    body.shot .wrap { max-width: none; padding: 0; }
+    body.shot .demo-layout { display: block; }
+    body.shot .panel-window { width: 448px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><img src="../icon.svg" alt="" /> Jira Data Center</a>
+    <nav>
+      <a href="#try">Try it</a>
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#install">Install</a>
+      <a href="../README.md">README</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow"><i></i> OpenChamber extension · Jira Data Center &amp; Server</p>
+        <h1>Your Jira backlog, in the room where the work happens.</h1>
+        <p class="lede">A native-styled rail panel for OpenChamber with token-searching grouped pickers, saved quick filters, rendered issue previews, comments and field editing. Jira remains the source of truth; reads go through <code class="inline">host.tracker</code>.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#try">Try the panel</a>
+          <a class="button ghost" href="#screenshots">See screenshots</a>
+        </div>
+        <ul class="chips">
+          <li>Jira REST API v2</li>
+          <li>Data Center / Server</li>
+          <li>Token stays in OpenChamber</li>
+          <li>75 tests</li>
+          <li>Mobile panel</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="try" class="wrap">
+      <div class="section-head">
+        <h2>Try the rail panel</h2>
+        <p>This demo runs with sample data in the page. Open the project or people picker, try <strong>alex riv</strong> in People, select an issue, or edit the description.</p>
+      </div>
+      <div class="demo-layout">
+        <div class="panel-window" id="panel-window">
+          <div class="native-bar">
+            <span class="native-title"><img src="../icon.svg" alt="" /> Jira Data Center</span>
+            <span class="native-actions" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </span>
+          </div>
+          <div class="oc-panel" id="demo-panel"></div>
+        </div>
+        <aside class="demo-notes">
+          <h3>Things to try</h3>
+          <ul>
+            <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
+            <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
+            <li><strong>Issue peek:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions.</li>
+            <li><strong>Editing and comments:</strong> use <em>Edit issue</em> for summary, description, assignee, priority, labels, due date, components, fix versions and story points; the comment box posts Markdown through the extension service.</li>
+          </ul>
+          <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="features" class="wrap">
+      <div class="section-head">
+        <h2>Small details that remove tab switches</h2>
+        <p>Built with the OpenChamber SDK UI kit and host theme tokens, in a mobile-enabled panel.</p>
+      </div>
+      <div class="features-grid">
+        <article class="feature"><h3>Grouped, token-searching pickers</h3><p>Project and People dropdowns separate defined filters from Jira data and match multi-word names, hints and usernames in any order, folding accents.</p></article>
+        <article class="feature"><h3>Saved quick filters</h3><p>Save the current project, state, person and search as a named view per account. Duplicate or default views can't be saved; apply and remove saved views beside the built-in presets.</p></article>
+        <article class="feature"><h3>Readable issue preview</h3><p>State pill, mono key, metadata rows, labels as chips, branch hint, safe Markdown rendering, clickable sub-issues with progress and a comments thread with avatars.</p></article>
+        <article class="feature"><h3>Comments, both ways</h3><p>Leave a comment in Markdown from the panel; the service converts it to Jira wiki markup. Empty threads show “No comments yet.”</p></article>
+        <article class="feature"><h3>Edit fields without leaving</h3><p>Summary, description (Markdown ↔ wiki), assignee, priority, labels, due date, components, fix versions and story points, with Jira field errors mapped to names.</p></article>
+        <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
+      </div>
+    </section>
+
+    <section id="screenshots" class="wrap">
+      <div class="section-head">
+        <h2>Captured from the demo</h2>
+        <p>Generated from this page with headless Chrome so the README images stay in sync with the panel styling.</p>
+      </div>
+      <div class="shots">
+        <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
+        <figure><img src="screenshots/project-filter.png" alt="Grouped project picker with Defined filters and Projects" loading="lazy" /><figcaption>Grouped searchable Project picker: defined filters first, then projects with name hints.</figcaption></figure>
+        <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
+        <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
+        <figure><img src="screenshots/edit-issue.png" alt="Edit issue form with summary, description, assignee, priority, labels and due date" loading="lazy" /><figcaption>Field editing with Markdown description conversion.</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="install" class="wrap">
+      <div class="section-head">
+        <h2>Install in OpenChamber</h2>
+        <p>Requires OpenChamber 2.12.1 or newer.</p>
+      </div>
+      <div class="steps">
+        <article class="step"><h3>Add the extension</h3><p>In OpenChamber open Settings → Extensions and add this folder path (or a zipped release), then approve its tracker service and outbound access.</p></article>
+        <article class="step"><h3>Connect Jira</h3><p>Settings → Integrations → Extension accounts → Jira Data Center: enter the server URL and a Personal Access Token. For panel editing and comments, save the same PAT as the secret editing token.</p></article>
+        <article class="step"><h3>Open the panel</h3><p>Pick the Jira icon in the rail, save a view, search or paste an issue key/link, open an issue preview, or start work from an issue.</p></article>
+      </div>
+    </section>
+  </main>
+
+  <footer>Sample data only — no Jira connection is made by this demo page.</footer>
+
+  <script>
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const projects = [
+      { key: 'ACME', name: 'Acme Web' },
+      { key: 'ATLAS', name: 'Atlas Operations' },
+      { key: 'HELIOS', name: 'Helios Mobile' },
+      { key: 'KODA', name: 'Koda Internal Tools' },
+      { key: 'LUMEN', name: 'Lumen Analytics' },
+      { key: 'MERCURY', name: 'Mercury Portal' },
+      { key: 'NIMBUS', name: 'Nimbus Cloud' },
+      { key: 'ORBIT', name: 'Orbit Platform' },
+      { key: 'QUARTZ', name: 'Quartz Data' },
+      { key: 'VEGA', name: 'Vega Payments' },
+    ];
+    const people = [
+      { username: 'aokafor', name: 'Okafor Ada' },
+      { username: 'mchen', name: 'Chen Maya' },
+      { username: 'dsilva', name: 'Silva Diego' },
+      { username: 'egarcia', name: 'García Elena' },
+      { username: 'jkim', name: 'Kim Jordan' },
+      { username: 'pnovak', name: 'Novak Petra' },
+      { username: 'spatel', name: 'Patel Sam' },
+      { username: 'treed', name: 'Reed Taylor' },
+      { username: 'arivera', name: 'Rivera Alex' },
+      { username: 'arivera2', name: 'Rivera Alexandra' },
+      { username: 'x2', name: 'X Two' },
+    ];
+    const stateLook = {
+      todo: { color: 'var(--success)', icon: 'circle' },
+      'in-progress': { color: 'var(--info)', icon: 'progress' },
+      done: { color: 'var(--success)', icon: 'check' },
+      canceled: { color: 'var(--error)', icon: 'cross' },
+    };
+    const issues = [
+      {
+        id: 'ORBIT-210', project: 'ORBIT', title: 'Design system and frontend framework', state: { name: 'Open', category: 'todo' },
+        assignee: 'Rivera Alex', age: '12 m ago', priority: 'High', labels: ['Frontend', 'Designsystem'],
+        description: '## Goal\n\nUnify the **frontend framework** and design system for the Orbit platform.\n\n- Component library with tokens and themes\n- Accessible forms and tables\n- Documentation and examples for teams\n\nSee the [design system guide](https://example.com/design-system).',
+        fields: [['Due date', '2027-01-15'], ['Sprint', 'Orbit Sprint 12'], ['Components', 'Frontend, Design system'], ['Fix version', '2.4.0'], ['Story points', '8']],
+        children: [
+          { id: 'ORBIT-211', title: 'Document design tokens in the library', state: { name: 'Done', category: 'done' }, assignee: 'Patel Sam' },
+          { id: 'ORBIT-212', title: 'Team ceremonies and review rhythm', state: { name: 'In Progress', category: 'in-progress' }, assignee: 'Chen Maya' },
+        ],
+        comments: [
+          { author: 'Rivera Alex', time: '2 h ago', body: 'The first **tokens** are on the branch. Please take a look at the contrast pairs.' },
+          { author: 'Chen Maya', time: '35 m ago', body: 'Review is set for Thursday. I linked the ceremonies as a sub-issue.' },
+        ],
+      },
+      {
+        id: 'ORBIT-137', project: 'ORBIT', title: 'Component library configuration and styling', state: { name: 'Open', category: 'todo' },
+        assignee: 'Kim Jordan', age: '1 d ago', priority: 'Medium', labels: ['Pilot'],
+      },
+      {
+        id: 'ORBIT-212', project: 'ORBIT', title: 'Team ceremonies', state: { name: 'In Progress', category: 'in-progress' },
+        assignee: 'Chen Maya', age: '7 d ago', priority: 'Medium', labels: ['Process'],
+      },
+      {
+        id: 'ORBIT-204', project: 'ORBIT', title: 'Accessible forms and tables', state: { name: 'In Progress', category: 'in-progress' },
+        assignee: 'Novak Petra', age: '2 d ago', priority: 'Medium', labels: ['Accessibility', 'Frontend'],
+      },
+      {
+        id: 'ORBIT-198', project: 'ORBIT', title: 'Document design tokens in the library', state: { name: 'Open', category: 'todo' },
+        assignee: 'Rivera Alex', age: '4 d ago', priority: 'Low', labels: ['Docs'],
+      },
+      {
+        id: 'ORBIT-185', project: 'ORBIT', title: 'Prepare 2.4 release', state: { name: 'Open', category: 'todo' },
+        assignee: 'Chen Maya', age: '6 d ago', priority: 'Medium', labels: ['Release'],
+      },
+      {
+        id: 'NIMBUS-5878', project: 'NIMBUS', title: 'Portal UAT participants', state: { name: 'Open', category: 'todo' },
+        assignee: 'Rivera Alexandra', age: '1 m ago', priority: 'Medium', labels: ['UAT', 'Portal'],
+      },
+      {
+        id: 'VEGA-5682', project: 'VEGA', title: 'Certificate monitoring housekeeping', state: { name: 'In Progress', category: 'in-progress' },
+        assignee: 'Okafor Ada', age: '5 m ago', priority: 'Urgent', labels: ['Operations', 'Security'],
+      },
+    ];
+    const savedFilters = [{ id: 'all-orbit', name: 'All ORBIT', project: 'ORBIT', state: 'open', people: 'any', query: '' }];
+    let state = {
+      view: 'list',
+      project: 'ORBIT',
+      state: 'open',
+      people: 'any',
+      query: '',
+      activePreset: null,
+      activeSaved: 'all-orbit',
+      selectedId: null,
+      openSelect: null,
+      selectQuery: '',
+      commentDraft: '',
+      editMode: false,
+      savedOpen: false,
+    };
+    let remotePeople = [];
+    let remoteTimer = null;
+
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const fold = (value) => value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const hue = (name) => Array.from(name).reduce((sum, ch) => (sum + ch.charCodeAt(0)) % 360, 0);
+    const avatar = (name, small = false) => {
+      const span = el('span', small ? 'avatar sm' : 'avatar', name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase());
+      span.style.background = `hsl(${hue(name)} 52% 45%)`;
+      return span;
+    };
+    const svgIcon = (kind) => {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      const look = stateLook[kind] || stateLook.todo;
+      svg.style.color = look.color;
+      const add = (tag, attrs) => {
+        const node = document.createElementNS(SVG_NS, tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        svg.append(node);
+      };
+      const common = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+      svg.setAttribute('fill', common.fill); svg.setAttribute('stroke', common.stroke); svg.setAttribute('stroke-width', common['stroke-width']); svg.setAttribute('stroke-linecap', common['stroke-linecap']); svg.setAttribute('stroke-linejoin', common['stroke-linejoin']);
+      if (look.icon === 'circle') add('circle', { cx: 12, cy: 12, r: 9 });
+      else if (look.icon === 'progress') { add('circle', { cx: 12, cy: 12, r: 9 }); add('path', { d: 'M12 3a9 9 0 0 1 0 18z', fill: 'currentColor', stroke: 'none' }); }
+      else if (look.icon === 'check') { add('circle', { cx: 12, cy: 12, r: 9 }); add('polyline', { points: '8 12.5 11 15.5 16 9' }); }
+      else { add('circle', { cx: 12, cy: 12, r: 9 }); add('line', { x1: 9, y1: 9, x2: 15, y2: 15 }); add('line', { x1: 15, y1: 9, x2: 9, y2: 15 }); }
+      return svg;
+    };
+    const priorityText = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+    const tokenMatch = (text, query) => {
+      const tokens = fold(query).split(/\s+/).filter(Boolean);
+      return tokens.length === 0 || tokens.every((token) => text.includes(token));
+    };
+    const currentPeopleLabel = () => {
+      if (state.people === 'me') return 'Assigned to me';
+      if (state.people === 'created') return 'Created by me';
+      if (state.people === 'any') return 'Any person';
+      const username = state.people.slice(5);
+      const found = [...people, ...remotePeople].find((person) => person.username.toLowerCase() === username.toLowerCase());
+      return found ? found.name : username;
+    };
+    const projectLabel = () => {
+      if (!state.project) return 'All projects';
+      return state.project;
+    };
+    const stateLabel = () => {
+      if (state.state === 'all') return 'All states';
+      if (state.state === 'open') return 'Open';
+      if (state.state === 'in-progress') return 'In progress';
+      if (state.state === 'done') return 'Done';
+      return state.state;
+    };
+    const matchesFilters = (issue) => {
+      if (state.project && issue.project !== state.project) return false;
+      if (state.state === 'open' && (issue.state.category === 'done' || issue.state.category === 'canceled')) return false;
+      if (state.state === 'in-progress' && issue.state.category !== 'in-progress') return false;
+      if (state.state === 'done' && issue.state.category !== 'done') return false;
+      if (state.people === 'me' && issue.assignee !== 'Rivera Alex') return false;
+      if (state.people === 'created' && issue.project !== 'ORBIT') return false;
+      if (state.people.startsWith('user:')) {
+        const username = state.people.slice(5).toLowerCase();
+        const person = [...people, ...remotePeople].find((entry) => entry.username.toLowerCase() === username);
+        if (person && issue.assignee !== person.name) return false;
+      }
+      if (state.query.trim() !== '') {
+        const text = `${issue.id} ${issue.title} ${issue.assignee} ${(issue.labels || []).join(' ')}`.toLowerCase();
+        if (!tokenMatch(fold(text), state.query)) return false;
+      }
+      return true;
+    };
+    const activeQuickFilter = () => state.activeSaved !== null || state.activePreset !== null;
+    const isDefaultView = () => !state.project && state.state === 'all' && state.people === 'any' && state.query.trim() === '' && !activeQuickFilter();
+    const matchesSaved = () => savedFilters.some((filter) => {
+      return (filter.project || null) === state.project
+        && filter.state === state.state
+        && filter.people === state.people
+        && filter.query.trim() === state.query.trim();
+    });
+    const matchesPreset = () => {
+      if (state.project) return false;
+      if (state.query.trim() === '' && state.state === 'open' && state.people === 'me') return true;
+      if (state.query.trim() === '' && state.state === 'in-progress' && state.people === 'me') return true;
+      if (state.query.trim().toLowerCase() === 'my open bugs' && state.state === 'open' && state.people === 'me') return true;
+      return false;
+    };
+    const canSaveView = () => !isDefaultView() && !matchesSaved() && !matchesPreset();
+
+    function renderPanel() {
+      const panel = document.getElementById('demo-panel');
+      panel.replaceChildren();
+      if (state.view === 'detail' && state.selectedId) {
+        const selected = issues.find((issue) => issue.id === state.selectedId);
+        if (selected) {
+          panel.append(renderDetail(selected));
+          return;
+        }
+      }
+      const filters = el('div', 'oc-filters');
+      panel.append(filters);
+      const head = el('div', 'oc-quick-head');
+      head.append(el('span', 'oc-filter-heading', 'Quick filters'));
+      const actions = el('div', 'oc-quick-actions');
+      const clear = el('button', '', 'Clear');
+      clear.disabled = isDefaultView();
+      clear.addEventListener('click', () => {
+        state.project = null; state.state = 'all'; state.people = 'any'; state.query = '';
+        state.activePreset = null; state.activeSaved = null; state.editMode = false; state.savedOpen = false;
+        renderPanel();
+      });
+      const save = el('button', '', 'Save view');
+      save.disabled = !canSaveView();
+      save.addEventListener('click', () => { state.savedOpen = !state.savedOpen; renderPanel(); });
+      const refresh = el('button');
+      refresh.title = 'Refresh issues';
+      refresh.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/></svg>';
+      refresh.addEventListener('click', () => renderPanel());
+      actions.append(clear, save, refresh);
+      head.append(actions);
+      filters.append(head);
+
+      const presets = el('div', 'oc-presets');
+      const presetDefs = [
+        { id: 'my-open', label: 'My open', people: 'me', state: 'open', query: '' },
+        { id: 'in-progress', label: 'In progress', people: 'me', state: 'in-progress', query: '' },
+        { id: 'my-bugs', label: 'My bugs', people: 'me', state: 'open', query: 'my open bugs' },
+      ];
+      for (const preset of presetDefs) {
+        const button = el('button', `preset ${state.activePreset === preset.id ? 'active' : ''}`, preset.label);
+        button.addEventListener('click', () => {
+          state.activePreset = preset.id; state.activeSaved = null; state.editMode = false;
+          state.project = null; state.people = preset.people; state.state = preset.state; state.query = preset.query;
+          renderPanel();
+        });
+        presets.append(button);
+      }
+      if (savedFilters.length > 0) presets.append(el('span', 'preset-sep'));
+      for (const saved of savedFilters) {
+        const pill = el('span', `saved-pill ${state.activeSaved === saved.id ? 'active' : ''}`);
+        const apply = el('button', `preset ${state.activeSaved === saved.id ? 'active' : ''}`, saved.name);
+        apply.addEventListener('click', () => {
+          state.activeSaved = saved.id; state.activePreset = null; state.editMode = false;
+          state.project = saved.project; state.state = saved.state; state.people = saved.people; state.query = saved.query;
+          renderPanel();
+        });
+        const remove = el('button', 'saved-remove', '×');
+        remove.title = `Remove quick filter ${saved.name}`;
+        remove.addEventListener('click', () => {
+          const index = savedFilters.findIndex((entry) => entry.id === saved.id);
+          if (index >= 0) savedFilters.splice(index, 1);
+          if (state.activeSaved === saved.id) state.activeSaved = null;
+          renderPanel();
+        });
+        pill.append(apply, remove);
+        presets.append(pill);
+      }
+      filters.append(presets);
+
+      if (state.savedOpen) {
+        const box = el('div', 'comment-form');
+        box.style.cssText = 'padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted-surface);';
+        const label = el('label', '', 'Save current view');
+        const input = el('input');
+        input.placeholder = 'Name this view';
+        input.style.cssText = 'height:30px;padding:0 9px;border:1px solid var(--border);border-radius:7px;background:#131313;color:var(--fg);font-size:12px;';
+        const actionsRow = el('div', 'comment-actions');
+        const doSave = el('button', 'btn default', 'Save');
+        doSave.disabled = !canSaveView();
+        doSave.addEventListener('click', () => {
+          const name = input.value.trim().replace(/\s+/g, ' ').slice(0, 60);
+          if (!name || !canSaveView()) return;
+          savedFilters.push({ id: `user-${Date.now()}`, name, project: state.project, state: state.state, people: state.people, query: state.query.trim() });
+          state.activeSaved = null; state.savedOpen = false;
+          renderPanel();
+        });
+        const cancel = el('button', 'btn ghost', 'Cancel');
+        cancel.addEventListener('click', () => { state.savedOpen = false; renderPanel(); });
+        actionsRow.append(doSave, cancel);
+        box.append(label, input, actionsRow);
+        filters.append(box);
+      }
+
+      const row = el('div', 'filter-row');
+      filters.append(row);
+      const selectDefs = [
+        { key: 'project', label: 'Project', value: projectLabel(), current: state.project, options: () => [
+          { header: 'Defined filters' },
+          { id: 'all', label: 'All projects' },
+          { header: 'Projects' },
+          ...projects.map((project) => ({ id: project.key, label: project.key, hint: project.name })),
+        ] },
+        { key: 'state', label: 'State', value: stateLabel(), current: state.state, options: () => [
+          { id: 'open', label: 'Open' }, { id: 'in-progress', label: 'In progress' }, { id: 'all', label: 'All states' }, { id: 'done', label: 'Done' },
+        ] },
+        { key: 'people', label: 'People', value: currentPeopleLabel(), current: state.people, options: () => [
+          { header: 'Defined filters' },
+          { id: 'me', label: 'Assigned to me' }, { id: 'created', label: 'Created by me' }, { id: 'any', label: 'Any person' },
+          ...([...people, ...remotePeople].length > 0 ? [{ header: 'People' }] : []),
+          ...[...people, ...remotePeople].map((person) => ({ id: `user:${person.username}`, label: person.name, hint: person.username })),
+        ] },
+      ];
+      for (const def of selectDefs) {
+        const wrap = el('div', `filter-select ${def.key}`);
+        const trigger = el('button', 'select-trigger');
+        trigger.innerHTML = `<span>${def.value}</span><svg viewBox="0 0 24 24"><path d="M12 13.172l4.95-4.95 1.414 1.414L12 16 5.636 9.636 7.05 8.222z"/></svg>`;
+        trigger.addEventListener('click', () => {
+          if (state.openSelect === def.key) { state.openSelect = null; state.selectQuery = ''; }
+          else { state.openSelect = def.key; state.selectQuery = ''; }
+          renderPanel();
+        });
+        wrap.append(trigger);
+        if (state.openSelect === def.key) {
+          const popup = el('div', `select-popup ${def.key === 'people' ? 'right' : ''}`);
+          let searchInput;
+          if (def.key === 'project' || def.key === 'people') {
+            searchInput = el('input');
+            searchInput.placeholder = def.key === 'project' ? 'Search projects' : 'Search people';
+            searchInput.value = state.selectQuery;
+            searchInput.addEventListener('input', () => {
+              state.selectQuery = searchInput.value;
+              paintSelectPopup();
+            });
+            popup.append(searchInput);
+          }
+          const list = el('div');
+          popup.append(list);
+          const paintSelectPopup = () => {
+            list.replaceChildren();
+            const query = state.selectQuery;
+            const tokens = fold(query).split(/\s+/).filter(Boolean);
+            const all = def.options();
+            let currentHeader = null;
+            let headerAdded = false;
+            let count = 0;
+            for (const option of all) {
+              if (option.header) { currentHeader = option; headerAdded = false; continue; }
+              if (tokens.length > 0) {
+                if (!['project', 'people'].includes(def.key)) continue;
+                const text = fold(`${option.label} ${option.hint || ''} ${option.id.replace(/^user:/, '')}`);
+                if (!tokens.every((token) => text.includes(token))) continue;
+              }
+              if (currentHeader && !headerAdded) {
+                list.append(el('div', 'select-group', currentHeader.header));
+                headerAdded = true;
+              }
+              const button = el('button', `select-option ${def.current === option.id ? 'selected' : ''}`);
+              button.append(el('span', 'opt-label', option.label));
+              if (option.hint) button.append(el('span', 'opt-hint', option.hint));
+              const check = el('span', 'opt-check', '✓');
+              button.append(check);
+              button.addEventListener('click', () => {
+                if (def.key === 'project') { state.project = option.id === 'all' ? null : option.id; state.activePreset = null; state.activeSaved = null; }
+                if (def.key === 'state') { state.state = option.id; state.activePreset = null; state.activeSaved = null; }
+                if (def.key === 'people') { state.people = option.id; state.activePreset = null; state.activeSaved = null; }
+                state.openSelect = null; state.selectQuery = ''; state.editMode = false;
+                renderPanel();
+              });
+              list.append(button);
+              count += 1;
+            }
+            if (count === 0) list.append(el('div', 'select-empty', 'No matches'));
+          };
+          paintSelectPopup();
+          wrap.append(popup);
+          if (searchInput) {
+            setTimeout(() => { searchInput.focus(); searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length); }, 0);
+          }
+        }
+        row.append(wrap);
+      }
+      // Close popups on outside click.
+      if (state.openSelect) {
+        setTimeout(() => {
+          const closer = (event) => {
+            if (event.target.closest && event.target.closest('.filter-select')) return;
+            document.removeEventListener('pointerdown', closer, true);
+            state.openSelect = null; state.selectQuery = '';
+            renderPanel();
+          };
+          document.addEventListener('pointerdown', closer, true);
+        }, 0);
+      }
+
+      const search = el('div', 'search-box');
+      search.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>';
+      const searchInput = el('input');
+      searchInput.placeholder = 'Search, or paste an issue ID or link';
+      searchInput.value = state.query;
+      searchInput.addEventListener('input', () => {
+        state.query = searchInput.value; state.activePreset = null; state.activeSaved = null;
+        state.editMode = false;
+        renderListOnly();
+      });
+      search.append(searchInput);
+      filters.append(search);
+
+      const list = el('div', 'issue-list');
+      list.id = 'issue-list';
+      panel.append(list);
+      paintIssueList(list);
+    }
+
+    function paintIssueList(list) {
+      list.replaceChildren();
+      const visible = issues.filter(matchesFilters);
+      if (visible.length === 0) {
+        list.append(el('div', 'select-empty', 'No issues match these filters.'));
+        return;
+      }
+      for (const issue of visible) {
+        const row = el('button', `issue-row ${state.selectedId === issue.id ? 'selected' : ''}`);
+        row.append(svgIcon(issue.state.category));
+        row.firstChild.classList.add('state-glyph');
+        const main = el('span', 'issue-main');
+        main.append(el('span', 'issue-title', issue.title));
+        const sub = el('span', 'issue-sub');
+        sub.append(el('span', 'issue-key', issue.id));
+        const person = el('span', 'issue-person');
+        person.append(avatar(issue.assignee, true), el('span', 'name', issue.assignee));
+        sub.append(person, el('span', '', issue.age), el('span', '', priorityText(issue.priority)));
+        for (const label of (issue.labels || []).slice(0, 2)) sub.append(el('span', 'issue-label', label));
+        main.append(sub);
+        row.append(main);
+        row.addEventListener('click', () => {
+          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.commentDraft = '';
+          state.openSelect = null; state.selectQuery = '';
+          renderPanel();
+        });
+        list.append(row);
+      }
+    }
+    function renderListOnly() {
+      const list = document.getElementById('issue-list');
+      if (list) paintIssueList(list);
+    }
+
+    const CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.172l9.192-9.193 1.415 1.414L10 18l-6.364-6.364 1.414-1.414z"/></svg>';
+    const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>';
+    const OPEN_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>';
+    const REFRESH_ICON = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/></svg>';
+
+    function markdownToHtml(text) {
+      const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const lines = String(text || '').split(/\r?\n/);
+      const out = [];
+      let inList = false;
+      const inline = (line) => escape(line)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        if (line.trim() === '') { if (inList) { out.push('</ul>'); inList = false; } continue; }
+        const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+        if (heading) { if (inList) { out.push('</ul>'); inList = false; } const level = Math.min(4, heading[1].length + 1); out.push(`<h${level}>${inline(heading[2])}</h${level}>`); continue; }
+        const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+        if (bullet) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${inline(bullet[1])}</li>`); continue; }
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<p>${inline(line)}</p>`);
+      }
+      if (inList) out.push('</ul>');
+      return out.join('');
+    }
+
+    function detailOf(issue) {
+      return {
+        description: issue.description || 'No description yet. Add details and acceptance criteria in Jira.\n\n- Clarify acceptance criteria\n- Review with the team',
+        fields: issue.fields || [['Due date', '2027-02-01'], ['Components', 'Frontend'], ['Fix version', '2.4.0'], ['Story points', '5']],
+        children: issue.children || [],
+        comments: issue.comments || [
+          { author: 'Rivera Alex', time: '3 h ago', body: 'Quick update: the change is on the branch and waiting for review.' },
+        ],
+      };
+    }
+    function statePill(issue) {
+      const look = stateLook[issue.state.category] || stateLook.todo;
+      const pill = el('span', 'state-pill');
+      pill.style.setProperty('--state-color', look.color);
+      pill.append(svgIcon(issue.state.category), el('span', '', issue.state.name));
+      return pill;
+    }
+    function renderDetail(issue) {
+      const detail = detailOf(issue);
+      const pane = el('div', 'detail-pane');
+      const scroll = el('div', 'detail-scroll');
+      pane.append(scroll);
+      const top = el('div', 'detail-top');
+      const back = el('button', 'back-btn', 'Back');
+      back.addEventListener('click', () => { state.view = 'list'; state.editMode = false; state.selectedId = null; renderPanel(); });
+      top.append(back);
+      const keyWrap = el('div', 'detail-key');
+      keyWrap.append(statePill(issue), el('span', 'detail-key-code', issue.id));
+      top.append(keyWrap);
+      const actions = el('div', 'detail-head-actions');
+      for (const [title, icon] of [['Refresh issue', REFRESH_ICON], ['Copy issue link', COPY_ICON], ['Open in Jira', OPEN_ICON]]) {
+        const button = el('button', 'icon-btn');
+        button.title = title; button.setAttribute('aria-label', title); button.innerHTML = icon;
+        actions.append(button);
+      }
+      top.append(actions);
+      scroll.append(top);
+
+      if (state.editMode) {
+        const heading = el('h2', 'detail-title', `Edit ${issue.id}`);
+        scroll.append(heading);
+        const form = el('div', 'edit-form');
+        const field = (label, value, hint, multiline = false) => {
+          const wrap = el('div', 'field');
+          wrap.append(el('label', '', label));
+          const input = el(multiline ? 'textarea' : 'input');
+          input.value = value;
+          wrap.append(input);
+          if (hint) wrap.append(el('span', 'hint', hint));
+          form.append(wrap);
+          return input;
+        };
+        field('Summary', issue.title);
+        field('Description', detail.description, 'Markdown is converted to Jira wiki markup on save.', true);
+        field('Assignee', issue.assignee, 'Currently ' + issue.assignee + '. Leave blank to unassign.');
+        const priorityWrap = el('div', 'field');
+        priorityWrap.append(el('label', '', 'Priority'));
+        const select = el('select');
+        for (const name of ['Highest', 'High', 'Medium', 'Low', 'Lowest']) {
+          const option = el('option', '', name);
+          option.value = name;
+          if (name === issue.priority) option.selected = true;
+          select.append(option);
+        }
+        priorityWrap.append(select);
+        form.append(priorityWrap);
+        field('Labels', (issue.labels || []).join(', '), 'Comma-separated.');
+        field('Due date', '2027-01-15', 'YYYY-MM-DD');
+        for (const [label, options, selected] of [
+          ['Components', ['Frontend', 'Designsystem', 'API'], issue.labels || []],
+          ['Fix versions', ['2.4.0', '2.3.1', 'Next'], ['2.4.0']],
+        ]) {
+          const wrap = el('div', 'field');
+          wrap.append(el('label', '', label));
+          const list = el('div', 'check-list');
+          for (const option of options) {
+            const item = el('label');
+            const box = document.createElement('input');
+            box.type = 'checkbox'; box.checked = selected.includes(option); box.style.width = 'auto'; box.style.marginInlineEnd = '4px';
+            item.append(box, document.createTextNode(option));
+            list.append(item);
+          }
+          wrap.append(list);
+          form.append(wrap);
+        }
+        field('Story points', '8', 'Leave blank to clear.');
+        scroll.append(form);
+        const footer = el('div', 'detail-footer');
+        const saveButton = el('button', 'btn default', 'Save');
+        saveButton.addEventListener('click', () => { state.editMode = false; renderPanel(); });
+        const cancelButton = el('button', 'btn ghost', 'Cancel');
+        cancelButton.addEventListener('click', () => { state.editMode = false; renderPanel(); });
+        footer.append(saveButton, cancelButton);
+        pane.append(footer);
+        return pane;
+      }
+
+      scroll.append(el('h2', 'detail-title', issue.title));
+      const rows = el('dl', 'detail-rows');
+      const addRow = (label, valueNode) => {
+        const dt = el('dt', '', label);
+        const dd = el('dd');
+        if (typeof valueNode === 'string') dd.textContent = valueNode;
+        else dd.append(valueNode);
+        rows.append(dt, dd);
+      };
+      const person = el('span', 'person');
+      person.append(avatar(issue.assignee), el('span', '', issue.assignee));
+      addRow('Assignee', person);
+      const project = projects.find((entry) => entry.key === issue.project);
+      addRow('Project', project ? project.name : issue.project);
+      addRow('Priority', issue.priority);
+      for (const [label, value] of detail.fields) addRow(label, value);
+      addRow('Updated', issue.age);
+      const labelsWrap = el('span', 'labels');
+      for (const label of issue.labels || []) labelsWrap.append(el('span', 'label-chip', label));
+      addRow('Labels', labelsWrap);
+      const branchWrap = el('span', 'branch');
+      branchWrap.append(el('code', '', `feature/${issue.id}-${issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)}`), el('button', 'mini-btn', 'Copy'));
+      addRow('Branch', branchWrap);
+      scroll.append(rows);
+
+      const description = el('div', 'description');
+      description.innerHTML = markdownToHtml(detail.description);
+      scroll.append(description);
+
+      if (detail.children.length > 0) {
+        const section = el('section', 'section');
+        const title = el('h3', 'section-title', 'Sub-issues');
+        const done = detail.children.filter((child) => child.state.category === 'done').length;
+        title.append(el('span', 'section-count', `${done}/${detail.children.length}`));
+        section.append(title);
+        const list = el('ul', 'children');
+        for (const child of detail.children) {
+          const item = el('li', 'child');
+          item.append(svgIcon(child.state.category), el('span', 'key', child.id), el('span', 'title', child.title), el('span', '', child.assignee));
+          list.append(item);
+        }
+        section.append(list);
+        scroll.append(section);
+      }
+
+      const comments = el('section', 'section');
+      const title = el('h3', 'section-title', 'Comments');
+      if (detail.comments.length > 0) title.append(el('span', 'section-count', String(detail.comments.length)));
+      comments.append(title);
+      if (detail.comments.length === 0) comments.append(el('p', '', 'No comments yet.'));
+      const list = el('div', 'comments');
+      for (const comment of detail.comments) {
+        const article = el('article', 'comment');
+        const head = el('div', 'comment-head');
+        head.append(avatar(comment.author), el('span', 'comment-author', comment.author), el('span', '', comment.time));
+        article.append(head);
+        const body = el('div', 'comment-body');
+        body.innerHTML = markdownToHtml(comment.body);
+        article.append(body);
+        list.append(article);
+      }
+      comments.append(list);
+      const form = el('div', 'comment-form');
+      const label = el('label', '', 'Leave a comment');
+      label.htmlFor = 'demo-comment';
+      const textarea = el('textarea');
+      textarea.id = 'demo-comment';
+      textarea.placeholder = 'Write a comment in Markdown';
+      textarea.value = state.commentDraft;
+      textarea.addEventListener('input', () => { state.commentDraft = textarea.value; post.disabled = textarea.value.trim() === ''; });
+      form.append(label, textarea, el('span', 'hint', 'Markdown is converted to Jira wiki markup when posted.'));
+      const row = el('div', 'comment-actions');
+      const post = el('button', 'btn default', 'Post comment');
+      post.disabled = state.commentDraft.trim() === '';
+      post.addEventListener('click', () => {
+        const text = state.commentDraft.trim();
+        if (!text) return;
+        if (!issue.comments) issue.comments = detail.comments;
+        issue.comments.push({ author: 'Rivera Alex', time: 'now', body: text });
+        state.commentDraft = '';
+        renderPanel();
+      });
+      row.append(post);
+      form.append(row);
+      comments.append(form);
+      scroll.append(comments);
+
+      const footer = el('div', 'detail-footer');
+      const start = el('button', 'btn default', 'Start work');
+      const edit = el('button', 'btn secondary', 'Edit issue');
+      edit.addEventListener('click', () => { state.editMode = true; renderPanel(); });
+      const link = el('button', 'btn outline', 'Link to chat');
+      const summarize = el('button', 'btn ghost', 'Summarize');
+      footer.append(start, edit, link, summarize);
+      pane.append(footer);
+      return pane;
+    }
+
+    function applyShot() {
+      const shot = new URLSearchParams(location.search).get('shot');
+      if (!shot) return;
+      document.body.classList.add('shot');
+      if (shot === 'list') {
+        state.view = 'list';
+        state.project = 'ORBIT'; state.state = 'open'; state.people = 'any'; state.query = '';
+        state.activePreset = null; state.activeSaved = 'all-orbit';
+      } else if (shot === 'projects') {
+        state.view = 'list'; state.openSelect = 'project'; state.selectQuery = '';
+      } else if (shot === 'people') {
+        state.view = 'list'; state.openSelect = 'people'; state.selectQuery = 'alex riv';
+      } else if (shot === 'preview') {
+        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
+      } else if (shot === 'edit') {
+        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = true;
+      }
+    }
+
+    applyShot();
+    renderPanel();
+  </script>
+</body>
+</html>

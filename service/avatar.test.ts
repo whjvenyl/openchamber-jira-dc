@@ -48,11 +48,11 @@ describe('Jira avatars', () => {
   });
 
   test('builds bounded initials avatars', () => {
-    const url = initialsAvatarDataUrl('Bannwart Tobias BIT');
+    const url = initialsAvatarDataUrl('Alex Rivera');
     expect(url.startsWith('data:image/svg+xml;base64,')).toBe(true);
     expect(url.length).toBeLessThanOrEqual(2_048);
     const svg = Buffer.from(url.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
-    expect(svg).toContain('>BT</text>');
+    expect(svg).toContain('>AR</text>');
     expect(initialsAvatarDataUrl('A & <B>').length).toBeLessThanOrEqual(2_048);
     expect(initialsAvatarDataUrl('   ')).toContain('Pz');
   });

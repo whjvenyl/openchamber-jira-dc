@@ -88,19 +88,19 @@ describe('Jira rail panel helpers', () => {
 
   test('builds and merges project filter options with key labels and name hints', () => {
     const fromItems = projectOptionsFrom([
-      { id: 'SBIM', key: 'SBIM', name: 'SUPERB Immobilien / PPM' },
-      { id: 'JEAP', key: 'JEAP', name: 'jEAP' },
+      { id: 'LUMEN', key: 'LUMEN', name: 'Lumen Analytics' },
+      { id: 'ACME', key: 'ACME', name: 'Acme Web' },
       { id: 'not a project', key: null, name: 'Board' },
     ]);
     expect(fromItems).toEqual([
-      { id: 'JEAP', label: 'JEAP', hint: 'jEAP' },
-      { id: 'SBIM', label: 'SBIM', hint: 'SUPERB Immobilien / PPM' },
+      { id: 'ACME', label: 'ACME', hint: 'Acme Web' },
+      { id: 'LUMEN', label: 'LUMEN', hint: 'Lumen Analytics' },
     ]);
     const merged = mergeProjectOptions(fromItems, projectOptionsFrom([
       { id: 'ENG', key: 'eng', name: 'Engineering' },
-      { id: 'JEAP', key: 'JEAP', name: 'jEAP' },
+      { id: 'ACME', key: 'ACME', name: 'Acme Web' },
     ]));
-    expect(merged.map((option) => option.id)).toEqual(['ENG', 'JEAP', 'SBIM']);
+    expect(merged.map((option) => option.id)).toEqual(['ACME', 'ENG', 'LUMEN']);
   });
 
   test('builds and merges searchable person options with username hints', () => {
@@ -122,20 +122,20 @@ describe('Jira rail panel helpers', () => {
   test('groups select entries under disabled header rows and skips empty groups', () => {
     expect(groupSelectOptions([
       { id: 'defined', label: 'Defined filters', options: [{ id: 'all', label: 'All projects' }] },
-      { id: 'projects', label: 'Projects', options: [{ id: 'PISA', label: 'PISA', hint: 'PISA NG' }] },
+      { id: 'projects', label: 'Projects', options: [{ id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' }] },
       { id: 'people', label: 'People', options: [] },
     ])).toEqual([
       { id: 'group:defined', label: 'Defined filters', disabled: true },
       { id: 'all', label: 'All projects' },
       { id: 'group:projects', label: 'Projects', disabled: true },
-      { id: 'PISA', label: 'PISA', hint: 'PISA NG' },
+      { id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' },
     ]);
   });
 
   test('detects whether any filter or quick filter is active for Clear', () => {
     const cleared = { project: null, state: 'all', people: 'any', search: '', activePreset: null, activeSavedFilter: null };
     expect(hasActivePanelFilters(cleared)).toBe(false);
-    expect(hasActivePanelFilters({ ...cleared, project: 'PISA' })).toBe(true);
+    expect(hasActivePanelFilters({ ...cleared, project: 'ORBIT' })).toBe(true);
     expect(hasActivePanelFilters({ ...cleared, state: 'open' })).toBe(true);
     expect(hasActivePanelFilters({ ...cleared, people: 'me' })).toBe(true);
     expect(hasActivePanelFilters({ ...cleared, search: 'login' })).toBe(true);
@@ -144,14 +144,14 @@ describe('Jira rail panel helpers', () => {
   });
 
   test('detects when the current view already matches a built-in or saved filter', () => {
-    const saved = { people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA' } };
-    expect(quickFilterMatchesSnapshot(saved, { project: 'PISA', state: 'open', people: 'me', search: ' bug ' })).toBe(true);
+    const saved = { people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'ORBIT', label: 'ORBIT' } };
+    expect(quickFilterMatchesSnapshot(saved, { project: 'ORBIT', state: 'open', people: 'me', search: ' bug ' })).toBe(true);
     expect(quickFilterMatchesSnapshot(saved, { project: null, state: 'open', people: 'me', search: 'bug' })).toBe(false);
-    expect(quickFilterMatchesSnapshot(saved, { project: 'PISA', state: 'open', people: 'me', search: 'login' })).toBe(false);
+    expect(quickFilterMatchesSnapshot(saved, { project: 'ORBIT', state: 'open', people: 'me', search: 'login' })).toBe(false);
     const personSaved = { people: 'any', person: { username: 'x2', name: 'X Two' }, state: 'all', query: '', project: null };
     expect(quickFilterMatchesSnapshot(personSaved, { project: null, state: 'all', people: 'user:x2', search: '' })).toBe(true);
     expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: '' }, { project: null, state: 'open', people: 'me', search: '' })).toBe(true);
-    expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: 'bug' }, { project: 'PISA', state: 'open', people: 'me', search: 'bug' })).toBe(false);
+    expect(presetMatchesSnapshot({ people: 'me', state: 'open', query: 'bug' }, { project: 'ORBIT', state: 'open', people: 'me', search: 'bug' })).toBe(false);
   });
 
   test('maps state options, presets and recent searches', () => {
@@ -171,7 +171,7 @@ describe('Jira rail panel helpers', () => {
     expect(issueKeyFromInput('PROJ-1')).toBe('PROJ-1');
     expect(issueKeyFromInput('  proj-12  ')).toBe('PROJ-12');
     expect(issueKeyFromInput('https://jira.example.com/jira/browse/ENG-42')).toBe('ENG-42');
-    expect(issueKeyFromInput('https://jira.example.com/jira/browse/PISA-210/')).toBe('PISA-210');
+    expect(issueKeyFromInput('https://jira.example.com/jira/browse/ORBIT-210/')).toBe('ORBIT-210');
     expect(issueKeyFromInput('https://jira.example.com/secure/IssueNavigator.jspa?selectedIssue=OPS-7')).toBe('OPS-7');
     expect(issueKeyFromInput('https://evil.example.com/other/PROJ-1')).toBeNull();
     expect(issueKeyFromInput('login timeout')).toBeNull();
@@ -183,16 +183,16 @@ describe('Jira rail panel helpers', () => {
     expect(savedFiltersKey('Mona')).toBe('jira:quick-filters:Mona');
     expect(savedFiltersKey(null)).toBe('jira:quick-filters:anon');
     const parsed = parseSavedQuickFilters([
-      { id: 'a', name: ' My open PISA ', people: 'me', state: 'open', query: 'bug', project: { id: 'pisa', hint: 'PISA NG' } },
+      { id: 'a', name: ' My open ORBIT ', people: 'me', state: 'open', query: 'bug', project: { id: 'orbit', hint: 'Orbit Platform' } },
       { id: 'a', name: 'Duplicate id', people: 'any', state: 'all', query: '' },
-      { name: 'my open pisa', people: 'me', state: 'open' },
+      { name: 'my open orbit', people: 'me', state: 'open' },
       { name: '   ' },
       'bad',
       { id: 'b', name: 'All', people: 'unknown', state: '', query: 4 },
       { id: 'c', name: 'Mona bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'open', query: '' },
     ]);
     expect(parsed).toEqual([
-      { id: 'a', name: 'My open PISA', people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'PISA', label: 'PISA', hint: 'PISA NG' } },
+      { id: 'a', name: 'My open ORBIT', people: 'me', person: null, state: 'open', query: 'bug', project: { id: 'ORBIT', label: 'ORBIT', hint: 'Orbit Platform' } },
       { id: 'saved-2', name: 'Duplicate id', people: 'any', person: null, state: 'all', query: '', project: null },
       { id: 'b', name: 'All', people: 'me', person: null, state: 'open', query: '', project: null },
       { id: 'c', name: 'Mona bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'open', query: '', project: null },
@@ -203,7 +203,7 @@ describe('Jira rail panel helpers', () => {
     });
     expect(created.replaced).toBe(false);
     expect(created.saved.id).toBe('new-id');
-    expect(created.list.map((entry) => entry.name)).toEqual(['My open PISA', 'Duplicate id', 'All', 'Mona bugs', 'Bugs']);
+    expect(created.list.map((entry) => entry.name)).toEqual(['My open ORBIT', 'Duplicate id', 'All', 'Mona bugs', 'Bugs']);
 
     const replaced = upsertSavedQuickFilter(created.list, {
       id: 'ignored', name: 'bugs', people: 'any', person: { username: 'mona', name: 'Mona Lisa' }, state: 'all', query: 'timeout', project: { id: 'ENG', label: 'ENG' },

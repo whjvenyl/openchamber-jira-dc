@@ -11,6 +11,23 @@ service never sees the token.
 It targets **Jira Data Center and Server**, not Jira Cloud (REST API v3 / ADF).
 For Jira Cloud, use the separate [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira) Cloud extension.
 
+## Demo and screenshots
+
+Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo
+using sample data only (no Jira connection is made). It mirrors the rail panel:
+grouped project/person pickers, saved quick filters, issue preview, comment box
+and field editing. For README images, `?shot=list|project|people|preview|edit`
+renders the panel stage on its own; `bun run demo:shots` regenerates the
+screenshots below with headless Chrome.
+
+| Saved quick filters and rich issue rows | Grouped Project picker |
+| :--: | :--: |
+| ![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | ![Grouped searchable Project picker](docs/screenshots/project-filter.png) |
+| **Grouped People picker** | **Issue preview and comments** |
+| ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
+| **Issue field editing** | **All screenshots use fictional sample data** |
+| ![Edit issue form with Markdown description and custom fields](docs/screenshots/edit-issue.png) | The demo names, project keys and issues are fictional and meant only to show the panel states. |
+
 ## Install
 
 1. Download or clone this folder.
@@ -115,7 +132,7 @@ Multiple account/server pairs can be connected and switched.
   native `containerId` list scope. The searchable person picker lists assignable
   users from Jira (`/edit/people`, scoped to the chosen project; falls back to
   assignees seen in loaded issues), matches multi-word names in any order and
-  by username (for example `lukas eis` finds `Eisenring Lukas`), searches Jira
+  by username (for example `alex riv` finds `Rivera Alex`), searches Jira
   on demand for people not in the first page, and filters by the chosen
   username through an explicit `assignee = "username"` clause in the query,
   since the native people option only supports any/me/created. The native board issue detail remains

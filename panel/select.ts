@@ -1,6 +1,6 @@
 // Grouped searchable select for the Jira panel. Mirrors the OpenChamber SDK
 // select markup and popup behavior, with token/order-independent matching over
-// label, hint and id so names like "Eisenring Lukas" match "lukas eis", plus a
+// label, hint and id so names like "Rivera Alex" match "alex riv", plus a
 // callback for on-demand remote searches (the SDK select filters locally only).
 
 export type GroupedSelectOption = {

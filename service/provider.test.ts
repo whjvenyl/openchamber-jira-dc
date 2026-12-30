@@ -311,7 +311,7 @@ describe('Jira Data Center tracker provider', () => {
           { id: '40', key: 'MINE', name: ' My Project ', lead: { name: 'mona' } },
           { id: '50', key: 'SPACE', name: ' Zeta' },
           { id: '60', key: 'REC', name: 'Recent One' },
-          { id: '70', key: 'PISA', name: 'PISA' },
+          { id: '70', key: 'ORBIT', name: 'Orbit Platform' },
         ],
       });
       if (request.path === '/rest/api/2/project/recent') return json([
@@ -319,7 +319,7 @@ describe('Jira Data Center tracker provider', () => {
       ]);
       if (request.path === '/rest/api/2/search') {
         if (request.query?.jql?.includes('assignee = currentUser()')) {
-          return json({ issues: [{ fields: { project: { id: '70', key: 'PISA', name: 'PISA' } } }] });
+          return json({ issues: [{ fields: { project: { id: '70', key: 'ORBIT', name: 'Orbit Platform' } } }] });
         }
         if (request.query?.jql?.includes('lastViewed')) {
           return json({ issues: [{ fields: { project: { id: '50', key: 'SPACE', name: ' Zeta' } } }] });
@@ -351,7 +351,7 @@ describe('Jira Data Center tracker provider', () => {
         containers: [
           { id: 'REC', key: 'REC', name: 'Recent One', kind: 'project' },
           { id: 'SPACE', key: 'SPACE', name: 'Zeta', kind: 'project' },
-          { id: 'PISA', key: 'PISA', name: 'PISA', kind: 'project' },
+          { id: 'ORBIT', key: 'ORBIT', name: 'Orbit Platform', kind: 'project' },
           { id: 'MINE', key: 'MINE', name: 'My Project', kind: 'project' },
           { id: 'ABC', key: 'ABC', name: 'Alpha', kind: 'project' },
           { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
@@ -770,7 +770,7 @@ describe('Jira Data Center tracker provider', () => {
           values: [
             { id: '1', key: 'PROJ', name: 'Project One' },
             { id: '2', key: 'ABC', name: 'Alpha' },
-            { id: '3', key: 'PISA', name: 'PISA' },
+            { id: '3', key: 'ORBIT', name: 'Orbit Platform' },
           ],
         });
       }
@@ -779,12 +779,12 @@ describe('Jira Data Center tracker provider', () => {
       if (request.path === '/rest/agile/1.0/board') return json({}, 404);
       return json({}, 404);
     }, {
-      readSettings: async () => ({ 'pinned-projects': 'pisa, abc' }),
+      readSettings: async () => ({ 'pinned-projects': 'orbit, abc' }),
     });
     const containers = await app.ask('containers.list');
     assertShape('containers.list', containers);
     expect(containers.ok && (containers.data as { containers: Array<{ id: string }> }).containers.map((c) => c.id))
-      .toEqual(['PISA', 'ABC', 'PROJ']);
+      .toEqual(['ORBIT', 'ABC', 'PROJ']);
   });
 
   test('returns malformed-answer and outbound failures as tracker errors', async () => {

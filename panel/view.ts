@@ -95,16 +95,31 @@ export type DetailMetaRow =
 export const detailMetaRows = (item: GuestTrackerItem): DetailMetaRow[] => {
   const rows: DetailMetaRow[] = [];
   if (item.parent) rows.push({ kind: 'parent', label: 'Parent', item: item.parent });
-  if (item.assignee?.name) {
-    rows.push({ kind: 'assignee', label: 'Assignee', name: item.assignee.name, avatarUrl: item.assignee.avatarUrl });
-  }
+  rows.push({
+    kind: 'assignee',
+    label: 'Assignee',
+    name: item.assignee?.name ?? '',
+    avatarUrl: item.assignee?.avatarUrl ?? null,
+  });
   if (item.container?.name) rows.push({ kind: 'text', label: 'Project', value: item.container.name });
-  if (item.priority && item.priority !== 'none') rows.push({ kind: 'text', label: 'Priority', value: item.priority });
-  for (const field of item.fields ?? []) rows.push({ kind: 'text', label: field.label, value: field.value });
+  rows.push({
+    kind: 'text',
+    label: 'Priority',
+    value: item.priority && item.priority !== 'none' ? item.priority : 'None',
+  });
+  let dueDate = 'None';
+  for (const field of item.fields ?? []) {
+    if (field.id === 'due-date' || field.label.toLowerCase() === 'due date') {
+      dueDate = field.value;
+      continue;
+    }
+    rows.push({ kind: 'text', label: field.label, value: field.value });
+  }
+  rows.push({ kind: 'text', label: 'Due date', value: dueDate });
   const updated = ageOf(item.updatedAt);
   if (updated !== '') rows.push({ kind: 'text', label: 'Updated', value: updated });
   const labels = (item.labels ?? []).map((label) => label.name).filter((name) => name !== '');
-  if (labels.length > 0) rows.push({ kind: 'labels', label: 'Labels', labels });
+  rows.push({ kind: 'labels', label: 'Labels', labels });
   return rows;
 };
 

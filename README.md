@@ -25,8 +25,9 @@ screenshots below with headless Chrome.
 | ![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | ![Grouped searchable Project picker](docs/screenshots/project-filter.png) |
 | **Grouped People picker** | **Issue preview and comments** |
 | ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
-| **Issue field editing** | **All screenshots use fictional sample data** |
-| ![Edit issue form with Markdown description and custom fields](docs/screenshots/edit-issue.png) | The demo names, project keys and issues are fictional and meant only to show the panel states. |
+| **Inline editing in the issue view** | **Full issue edit form** |
+| ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Edit issue form with Markdown description and custom fields](docs/screenshots/edit-issue.png) |
+| The demo names, project keys and issues are fictional and meant only to show the panel states. | Use the pencil icons for quick inline edits, or **Edit issue** for every field at once. |
 
 ## Install
 
@@ -109,18 +110,22 @@ Multiple account/server pairs can be connected and switched.
   natural-language JQL preview with Apply, and a paged issue list whose rows
   carry the state glyph, title, key, assignee avatar/name, age, priority and
   label tags. Paste an issue key or Jira link into search to open it directly.
-  The issue peek is modeled on OpenChamber's native tracker preview: state pill
-  and key in the header, refresh/copy-link/open-in-Jira icon actions, metadata
-  rows (parent, assignee with avatar, project, priority, custom fields, updated,
-  labels as chips, branch hint), rendered Markdown description, clickable
-  sub-issues with progress, a comment thread with avatars, rendered Markdown,
-  an empty "No comments yet." state and a **Leave a comment** Markdown box, and
-  a pinned action bar (Start work, Edit issue, Link to chat, Summarize) that
-  stays visible while long issues scroll. Reads use `host.tracker`, so the read
+  The issue peek is modeled on OpenChamber's native tracker preview and the
+  Bitbucket Data Center PR view: state pill and key in the header, edit-title
+  pencil, refresh/copy-link actions and a **Jira Data Center** provider link,
+  metadata rows (parent, assignee with avatar, project, priority, custom fields,
+  due date, updated, labels as chips, branch hint), rendered Markdown
+  description, clickable sub-issues with progress, a comment thread with
+  avatars, rendered Markdown, an empty "No comments yet." state and a **Leave a
+  comment** Markdown box, and a pinned action bar (Start work, Edit issue, Link
+  to chat, Summarize) that stays visible while long issues scroll. Pencil icons
+  edit title, description, assignee, priority, labels and due date in place;
+  **Edit issue** opens the full form. Reads use `host.tracker`, so the read
   credential never reaches the page.
-- **Issue field editing from the panel**: Edit issue supports summary,
-  description (Markdown ↔ Jira wiki markup), assignee, priority, labels, due
-  date, components, fix versions and story points. Because the native tracker
+- **Issue field editing from the panel**: inline pencils edit title, description
+  (Markdown ↔ Jira wiki markup), assignee, priority, labels and due date right
+  in the issue view; the full Edit issue form supports those plus components,
+  fix versions and story points. Because the native tracker
   contract has no update-item method yet, editing uses a dedicated secret
   **Personal access token for editing** stored under Settings → Extensions →
   Jira Data Center and read only by the extension service; the panel calls the

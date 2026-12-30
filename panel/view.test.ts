@@ -68,9 +68,14 @@ describe('Jira rail panel helpers', () => {
       { kind: 'text', label: 'Project', value: 'Project One' },
       { kind: 'text', label: 'Priority', value: 'high' },
       { kind: 'text', label: 'Sprint', value: 'Sprint 4' },
+      { kind: 'text', label: 'Due date', value: 'None' },
       { kind: 'text', label: 'Updated', value: '2 h ago' },
       { kind: 'labels', label: 'Labels', labels: ['backend'] },
     ]);
+    expect(detailMetaRows({ ...item, assignee: null, labels: [], priority: 'none' })).toContainEqual({
+      kind: 'assignee', label: 'Assignee', name: '', avatarUrl: null,
+    });
+    expect(detailMetaRows({ ...item, labels: [] })).toContainEqual({ kind: 'labels', label: 'Labels', labels: [] });
     expect(stateLook('in-progress')).toEqual({ icon: 'progress', color: 'var(--oc-info)' });
     expect(stateLook('done').icon).toBe('check');
     expect(stateLook('canceled').icon).toBe('cross');

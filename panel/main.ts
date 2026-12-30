@@ -138,6 +138,13 @@ let editSaving = false;
 let editError: string | null = null;
 let editMeta: EditMeta | null = null;
 let editDraft: EditDraft | null = null;
+type InlineField = 'summary' | 'description' | 'assignee' | 'priority' | 'labels' | 'dueDate';
+type InlineEdit = { field: InlineField; value: string; meta: EditMeta };
+let inlineEdit: InlineEdit | null = null;
+let inlineSaving = false;
+let inlineError: string | null = null;
+let inlineMetaKey: string | null = null;
+let inlineMeta: EditMeta | null = null;
 let commentDraft = '';
 let commentPosting = false;
 let commentError: string | null = null;
@@ -305,6 +312,11 @@ const REFRESH_ICON: SvgShape[] = [
   { tag: 'path', attrs: { d: 'M20 19v-4h-4' } },
 ];
 
+const PENCIL_ICON: SvgShape[] = [
+  { tag: 'path', attrs: { d: 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z' } },
+  { tag: 'path', attrs: { d: 'M14 5l5 5' } },
+];
+
 const style = document.createElement('style');
 style.textContent = `
   :root { color-scheme: light dark; }
@@ -453,6 +465,26 @@ style.textContent = `
   .oc-comment-actions { display: flex; align-items: center; gap: 8px; }
   .oc-detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--oc-border); padding: 8px 12px; background: var(--oc-bg); }
   .oc-detail-footer .oc-sdk-btn { flex: 1 1 auto; }
+  .oc-provider-link { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .oc-provider-link:hover { color: var(--oc-fg); background: var(--oc-hover); }
+  .oc-provider-link svg { width: 13px; height: 13px; flex: none; }
+  .oc-field-pencil { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; vertical-align: middle; }
+  .oc-field-pencil:hover, .oc-field-pencil:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
+  .oc-field-pencil svg { width: 11px; height: 11px; }
+  .oc-meta-value { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 1px 2px; min-width: 0; }
+  .oc-description-wrap { position: relative; min-width: 0; }
+  .oc-description-wrap > .oc-description, .oc-description-wrap > .oc-muted { padding-inline-end: 22px; }
+  .oc-description-wrap > .oc-field-pencil { position: absolute; top: 0; right: 0; margin: 0; }
+  .oc-inline-field { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+  .oc-inline-field .oc-sdk-field { gap: 4px; }
+  .oc-inline-field .oc-sdk-input, .oc-inline-field select.oc-sdk-input { width: 100%; height: 28px; padding: 0 8px; font-size: 11.5px; }
+  .oc-inline-field textarea.oc-sdk-input { height: auto; min-height: 120px; padding: 8px; font-size: 12px; }
+  .oc-inline-field .oc-sdk-field-note { font-size: 10.5px; color: var(--oc-muted); }
+  .oc-inline-hint { font-size: 10.5px; color: var(--oc-muted); }
+  .oc-inline-error { margin: 0; color: var(--oc-error-text); font-size: 11px; overflow-wrap: anywhere; }
+  .oc-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .oc-inline-title .oc-sdk-input { font-size: 13px; font-weight: 600; }
+  .oc-detail-rows dd .oc-inline-field { width: 100%; }
   .oc-edit-form { display: flex; flex-direction: column; gap: 10px; }
   .oc-edit-form .oc-sdk-field { gap: 4px; }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
@@ -463,6 +495,7 @@ style.textContent = `
   .oc-hidden { display: none !important; }
   @media (max-width: 520px) {
     .oc-state-pill { max-width: 96px; }
+    .oc-provider-link .oc-provider-label { display: none; }
     .oc-filters { padding-inline: 10px; }
     .oc-filter-row { gap: 6px; }
     .oc-filter-row .oc-sdk-select { flex: 1 1 0; }
@@ -1429,6 +1462,9 @@ const paintList = (): void => {
 
 const openEdit = async (): Promise<void> => {
   if (!selected || !connected) return;
+  inlineEdit = null;
+  inlineError = null;
+  inlineSaving = false;
   editMode = true;
   editLoading = true;
   editSaving = false;
@@ -1491,6 +1527,8 @@ const saveEdit = async (): Promise<void> => {
     editMeta = null;
     editDraft = null;
     editError = null;
+    inlineMeta = null;
+    inlineMetaKey = null;
     await host.toast({ kind: 'success', message: `Updated ${item.identifier}` });
     await read(false);
     await selectItem(item.identifier);
@@ -1684,6 +1722,207 @@ const postComment = async (item: GuestTrackerItem): Promise<void> => {
   }
 };
 
+const inlineFieldLabel = (field: InlineField): string => {
+  switch (field) {
+    case 'summary': return 'Summary';
+    case 'description': return 'Description';
+    case 'assignee': return 'Assignee';
+    case 'priority': return 'Priority';
+    case 'labels': return 'Labels';
+    case 'dueDate': return 'Due date';
+  }
+};
+
+const inlineFieldValue = (meta: EditMeta, field: InlineField): string => {
+  switch (field) {
+    case 'summary': return meta.summary;
+    case 'description': return meta.description;
+    case 'assignee': return meta.assignee;
+    case 'priority': return meta.priority;
+    case 'labels': return meta.labels;
+    case 'dueDate': return meta.dueDate;
+  }
+};
+
+const loadInlineMeta = async (item: GuestTrackerItem): Promise<EditMeta | null> => {
+  if (inlineMetaKey === item.identifier && inlineMeta) return inlineMeta;
+  try {
+    const meta = await serviceCall<EditMeta>('/edit/meta', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+    });
+    inlineMetaKey = item.identifier;
+    inlineMeta = meta;
+    return meta;
+  } catch (error) {
+    await host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
+    return null;
+  }
+};
+
+const cancelInlineEdit = (): void => {
+  if (inlineSaving) return;
+  inlineEdit = null;
+  inlineError = null;
+  paintDetail();
+};
+
+const openInlineEdit = async (item: GuestTrackerItem, field: InlineField): Promise<void> => {
+  if (!connected || !selected || inlineSaving) return;
+  if (editMode) {
+    editMode = false;
+    editError = null;
+  }
+  const meta = await loadInlineMeta(item);
+  if (!meta || !selected || selected.identifier !== item.identifier) return;
+  if (!meta.editable[field]) {
+    await host.toast({ kind: 'error', message: `${inlineFieldLabel(field)} is not editable for this issue.` }).catch(() => {});
+    return;
+  }
+  inlineEdit = { field, value: inlineFieldValue(meta, field), meta };
+  inlineError = null;
+  paintDetail();
+  setTimeout(() => {
+    detailScroll.querySelector<HTMLElement>('[data-inline-input="true"]')?.focus();
+  }, 0);
+};
+
+const saveInlineEdit = async (): Promise<void> => {
+  if (!selected || !inlineEdit || inlineSaving) return;
+  const item = selected;
+  const edit = inlineEdit;
+  inlineSaving = true;
+  inlineError = null;
+  paintDetail();
+  try {
+    await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
+      identifier: item.identifier,
+      issueUrl: item.url,
+      fields: { [edit.field]: edit.value },
+    });
+    inlineSaving = false;
+    inlineEdit = null;
+    inlineError = null;
+    inlineMeta = null;
+    inlineMetaKey = null;
+    previewCache.clear();
+    await host.toast({ kind: 'success', message: `Updated ${inlineFieldLabel(edit.field).toLowerCase()}` });
+    await read(false);
+    await selectItem(item.identifier);
+  } catch (error) {
+    inlineSaving = false;
+    inlineError = errorText(error);
+    paintDetail();
+  }
+};
+
+const fieldPencilButton = (label: string, onClick: () => void): HTMLButtonElement => {
+  const button = el('button', 'oc-field-pencil') as HTMLButtonElement;
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(svgNode(PENCIL_ICON));
+  button.addEventListener('click', onClick);
+  return button;
+};
+
+const inlineFieldForRow = (row: ReturnType<typeof detailMetaRows>[number]): InlineField | null => {
+  if (row.kind === 'assignee') return 'assignee';
+  if (row.kind === 'labels') return 'labels';
+  if (row.kind === 'text' && row.label === 'Priority') return 'priority';
+  if (row.kind === 'text' && row.label === 'Due date') return 'dueDate';
+  return null;
+};
+
+const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElement => {
+  const wrap = el('div', field === 'summary' ? 'oc-inline-field oc-inline-title' : 'oc-inline-field');
+  const setValue = (value: string): void => {
+    if (inlineEdit && inlineEdit.field === field) inlineEdit.value = value;
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelInlineEdit();
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void saveInlineEdit();
+    }
+  };
+  if (field === 'description') {
+    const fieldWrap = el('div');
+    wrap.append(fieldWrap);
+    mountTextField(fieldWrap, {
+      label: 'Description',
+      value: edit.value,
+      multiline: true,
+      rows: 8,
+      placeholder: 'Markdown',
+      helper: 'Markdown is converted to Jira wiki markup on save.',
+      disabled: inlineSaving,
+      onChange: setValue,
+    });
+    const area = fieldWrap.querySelector('textarea');
+    if (area) {
+      area.dataset.inlineInput = 'true';
+      area.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          cancelInlineEdit();
+        } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          void saveInlineEdit();
+        }
+      });
+    }
+  } else if (field === 'priority') {
+    const select = el('select', 'oc-sdk-input') as HTMLSelectElement;
+    select.dataset.inlineInput = 'true';
+    select.disabled = inlineSaving;
+    for (const option of edit.meta.priorityOptions) {
+      const node = document.createElement('option');
+      node.value = option.id;
+      node.textContent = option.name;
+      if (option.id === edit.value) node.selected = true;
+      select.append(node);
+    }
+    select.addEventListener('change', () => setValue(select.value));
+    select.addEventListener('keydown', onKeyDown);
+    wrap.append(select);
+  } else {
+    const input = el('input', 'oc-sdk-input') as HTMLInputElement;
+    input.type = 'text';
+    input.value = edit.value;
+    input.disabled = inlineSaving;
+    input.dataset.inlineInput = 'true';
+    input.placeholder = field === 'assignee'
+      ? 'Jira username'
+      : (field === 'labels' ? 'label1, label2' : (field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary'));
+    input.addEventListener('input', () => setValue(input.value));
+    input.addEventListener('keydown', onKeyDown);
+    wrap.append(input);
+    if (field === 'assignee' && edit.meta.assigneeLabel) {
+      wrap.append(el('span', 'oc-inline-hint', `Currently ${edit.meta.assigneeLabel}. Leave blank to unassign.`));
+    }
+  }
+  if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
+  const actions = el('div', 'oc-inline-actions');
+  mountButton(actions, {
+    label: 'Save',
+    size: 'xs',
+    loading: inlineSaving,
+    onClick: () => void saveInlineEdit(),
+  });
+  mountButton(actions, {
+    label: 'Cancel',
+    variant: 'ghost',
+    size: 'xs',
+    disabled: inlineSaving,
+    onClick: () => cancelInlineEdit(),
+  });
+  wrap.append(actions);
+  return wrap;
+};
+
 const paintDetail = (): void => {
   detailScroll.replaceChildren();
   detailFooter.replaceChildren();
@@ -1710,6 +1949,9 @@ const paintDetail = (): void => {
       selected = null;
       editMode = false;
       editError = null;
+      inlineEdit = null;
+      inlineError = null;
+      inlineSaving = false;
       paintDetail();
       paintList();
       if (connected) listPane.classList.remove('oc-hidden');
@@ -1720,34 +1962,66 @@ const paintDetail = (): void => {
   keyWrap.append(el('span', 'oc-detail-key-code', item.identifier));
   top.append(keyWrap);
   const headActions = el('div', 'oc-detail-head-actions');
+  iconButton(headActions, 'Edit title', PENCIL_ICON, () => void openInlineEdit(item, 'summary'));
   iconButton(headActions, 'Refresh issue', REFRESH_ICON, () => {
     previewCache.clear();
     void selectItem(item.identifier);
   });
   iconButton(headActions, 'Copy issue link', COPY_ICON, () => void copyIssueLink());
-  if (item.url) iconButton(headActions, 'Open in Jira', EXTERNAL_ICON, () => void host.openUrl(item.url));
+  if (item.url) {
+    const provider = el('button', 'oc-provider-link') as HTMLButtonElement;
+    provider.type = 'button';
+    provider.title = 'Open in Jira Data Center';
+    provider.append(el('span', 'oc-provider-label', 'Jira Data Center'), svgNode(EXTERNAL_ICON));
+    provider.addEventListener('click', () => {
+      if (item.url) void host.openUrl(item.url);
+    });
+    headActions.append(provider);
+  }
   top.append(headActions);
   detailScroll.append(top);
-  detailScroll.append(el('h2', 'oc-detail-title', item.title));
+  if (inlineEdit?.field === 'summary') {
+    detailScroll.append(renderInlineFieldEditor('summary', inlineEdit));
+  } else {
+    detailScroll.append(el('h2', 'oc-detail-title', item.title));
+  }
 
   const rows = el('dl', 'oc-detail-rows');
   for (const row of detailMetaRows(item)) {
     const dt = el('dt', undefined, row.label);
     const dd = el('dd');
+    const editableField = inlineFieldForRow(row);
+    if (editableField && inlineEdit?.field === editableField) {
+      dd.append(renderInlineFieldEditor(editableField, inlineEdit));
+      rows.append(dt, dd);
+      continue;
+    }
     if (row.kind === 'parent') {
       dd.append(relatedButton(row.item, (id) => void selectItem(id)));
     } else if (row.kind === 'assignee') {
-      dd.append(personNode(row.name, row.avatarUrl));
+      if (row.name) dd.append(personNode(row.name, row.avatarUrl));
+      else dd.append(el('span', 'oc-muted', 'Unassigned'));
+      if (editableField) dd.append(fieldPencilButton('Edit assignee', () => void openInlineEdit(item, editableField)));
     } else if (row.kind === 'labels') {
-      const wrap = el('span', 'oc-labels');
-      for (const label of row.labels) {
-        const chip = el('span', 'oc-label');
-        chip.append(el('span', 'oc-label-dot'), el('span', undefined, label));
-        wrap.append(chip);
+      if (row.labels.length > 0) {
+        const wrap = el('span', 'oc-labels');
+        for (const label of row.labels) {
+          const chip = el('span', 'oc-label');
+          chip.append(el('span', 'oc-label-dot'), el('span', undefined, label));
+          wrap.append(chip);
+        }
+        dd.append(wrap);
+      } else {
+        dd.append(el('span', 'oc-muted', 'None'));
       }
-      dd.append(wrap);
+      if (editableField) dd.append(fieldPencilButton('Edit labels', () => void openInlineEdit(item, editableField)));
     } else {
-      dd.textContent = row.value;
+      const valueWrap = el('span', 'oc-meta-value');
+      valueWrap.append(el('span', row.value === 'None' ? 'oc-muted' : undefined, row.value));
+      if (editableField) {
+        valueWrap.append(fieldPencilButton(`Edit ${row.label.toLowerCase()}`, () => void openInlineEdit(item, editableField)));
+      }
+      dd.append(valueWrap);
     }
     rows.append(dt, dd);
   }
@@ -1766,14 +2040,21 @@ const paintDetail = (): void => {
   rows.append(branchDd);
   detailScroll.append(rows);
 
-  const description = (item.description ?? '').trim();
-  if (description !== '') {
-    const body = el('div', 'oc-description oc-md');
-    body.append(renderMarkdown(document, description));
-    detailScroll.append(body);
+  const descriptionWrap = el('div', 'oc-description-wrap');
+  if (inlineEdit?.field === 'description') {
+    descriptionWrap.append(renderInlineFieldEditor('description', inlineEdit));
   } else {
-    detailScroll.append(el('p', 'oc-muted', 'No description.'));
+    const description = (item.description ?? '').trim();
+    if (description !== '') {
+      const body = el('div', 'oc-description oc-md');
+      body.append(renderMarkdown(document, description));
+      descriptionWrap.append(body);
+    } else {
+      descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
+    }
+    descriptionWrap.append(fieldPencilButton('Edit description', () => void openInlineEdit(item, 'description')));
   }
+  detailScroll.append(descriptionWrap);
 
   const children = item.children ?? [];
   if (children.length > 0) {
@@ -2016,6 +2297,9 @@ const reload = async (): Promise<void> => {
   selected = null;
   editMode = false;
   editError = null;
+  inlineEdit = null;
+  inlineError = null;
+  inlineSaving = false;
   commentDraft = '';
   commentPosting = false;
   commentError = null;
@@ -2038,14 +2322,25 @@ const selectItem = async (identifier: string): Promise<void> => {
       selected = answer.item;
       if (selected?.url) knownIssueUrl = selected.url;
       if (selected && selected.identifier !== previousId) {
+        inlineEdit = null;
+        inlineError = null;
+        inlineSaving = false;
+        inlineMeta = null;
+        inlineMetaKey = null;
         commentDraft = '';
         commentPosting = false;
         commentError = null;
       }
-      if (!selected) showError(`Jira issue ${identifier} was not found or is not visible.`);
+      if (!selected) {
+        inlineEdit = null;
+        inlineError = null;
+        showError(`Jira issue ${identifier} was not found or is not visible.`);
+      }
     }
   } catch (error) {
     selected = null;
+    inlineEdit = null;
+    inlineError = null;
     showError(errorText(error));
   }
   paintDetail();

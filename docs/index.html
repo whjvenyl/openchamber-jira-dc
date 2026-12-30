@@ -146,6 +146,27 @@
     .detail-rows dt { font-size: 11px; color: var(--muted); }
     .detail-rows dd { margin: 0; min-width: 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
     .detail-rows dd strong { color: var(--fg); font-weight: 500; }
+    .provider-link { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
+    .provider-link:hover { color: var(--fg); background: var(--hover); }
+    .provider-link svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .field-pencil { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; vertical-align: middle; }
+    .field-pencil:hover { color: var(--fg); background: var(--hover); }
+    .field-pencil svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .meta-value { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 1px 2px; min-width: 0; }
+    .description-wrap { position: relative; min-width: 0; }
+    .description-wrap > .description, .description-wrap > .muted { padding-inline-end: 22px; }
+    .description-wrap > .field-pencil { position: absolute; top: 0; right: 0; margin: 0; }
+    .muted { color: var(--muted); }
+    .inline-field { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+    .inline-field label { color: var(--muted); font-size: 11px; font-weight: 500; }
+    .inline-field input, .inline-field select, .inline-field textarea { width: 100%; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 11.5px; padding: 6px 8px; outline: none; }
+    .inline-field input, .inline-field select { height: 28px; padding-block: 0; }
+    .inline-field textarea { min-height: 120px; font-size: 12px; resize: vertical; }
+    .inline-field input:focus, .inline-field select:focus, .inline-field textarea:focus { border-color: #555; }
+    .inline-field .hint { color: var(--muted); font-size: 10.5px; }
+    .inline-title input { font-size: 13px; font-weight: 600; }
+    .inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .detail-rows dd .inline-field { width: 100%; }
     .person { display: inline-flex; align-items: center; gap: 5px; }
     .labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
     .label-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
@@ -285,7 +306,7 @@
           <ul>
             <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
-            <li><strong>Issue peek:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions.</li>
+            <li><strong>Issue peek &amp; inline edit:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions. Use the pencil icons in the header, description or metadata rows to edit title, description, assignee, priority, labels or due date in place.</li>
             <li><strong>Editing and comments:</strong> use <em>Edit issue</em> for summary, description, assignee, priority, labels, due date, components, fix versions and story points; the comment box posts Markdown through the extension service.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
@@ -303,7 +324,7 @@
         <article class="feature"><h3>Saved quick filters</h3><p>Save the current project, state, person and search as a named view per account. Duplicate or default views can't be saved; apply and remove saved views beside the built-in presets.</p></article>
         <article class="feature"><h3>Readable issue preview</h3><p>State pill, mono key, metadata rows, labels as chips, branch hint, safe Markdown rendering, clickable sub-issues with progress and a comments thread with avatars.</p></article>
         <article class="feature"><h3>Comments, both ways</h3><p>Leave a comment in Markdown from the panel; the service converts it to Jira wiki markup. Empty threads show “No comments yet.”</p></article>
-        <article class="feature"><h3>Edit fields without leaving</h3><p>Summary, description (Markdown ↔ wiki), assignee, priority, labels, due date, components, fix versions and story points, with Jira field errors mapped to names.</p></article>
+        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), assignee, priority, labels and due date inline; the full form adds components, fix versions and story points, with Jira field errors mapped to names.</p></article>
         <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
       </div>
     </section>
@@ -318,7 +339,8 @@
         <figure><img src="screenshots/project-filter.png" alt="Grouped project picker with Defined filters and Projects" loading="lazy" /><figcaption>Grouped searchable Project picker: defined filters first, then projects with name hints.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
-        <figure><img src="screenshots/edit-issue.png" alt="Edit issue form with summary, description, assignee, priority, labels and due date" loading="lazy" /><figcaption>Field editing with Markdown description conversion.</figcaption></figure>
+        <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, assignee, priority, labels and due date.</figcaption></figure>
+        <figure><img src="screenshots/edit-issue.png" alt="Edit issue form with summary, description, assignee, priority, labels and due date" loading="lazy" /><figcaption>Full edit form with Markdown description conversion.</figcaption></figure>
       </div>
     </section>
 
@@ -429,6 +451,7 @@
       commentDraft: '',
       editMode: false,
       savedOpen: false,
+      inlineEdit: null,
     };
     let remotePeople = [];
     let remoteTimer = null;
@@ -760,7 +783,7 @@
         main.append(sub);
         row.append(main);
         row.addEventListener('click', () => {
-          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.commentDraft = '';
+          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = '';
           state.openSelect = null; state.selectQuery = '';
           renderPanel();
         });
@@ -776,6 +799,7 @@
     const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>';
     const OPEN_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>';
     const REFRESH_ICON = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/></svg>';
+    const PENCIL_ICON = '<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z"/><path d="M14 5l5 5"/></svg>';
 
     function markdownToHtml(text) {
       const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -824,19 +848,103 @@
       pane.append(scroll);
       const top = el('div', 'detail-top');
       const back = el('button', 'back-btn', 'Back');
-      back.addEventListener('click', () => { state.view = 'list'; state.editMode = false; state.selectedId = null; renderPanel(); });
+      back.addEventListener('click', () => { state.view = 'list'; state.editMode = false; state.selectedId = null; state.inlineEdit = null; renderPanel(); });
       top.append(back);
       const keyWrap = el('div', 'detail-key');
       keyWrap.append(statePill(issue), el('span', 'detail-key-code', issue.id));
       top.append(keyWrap);
       const actions = el('div', 'detail-head-actions');
-      for (const [title, icon] of [['Refresh issue', REFRESH_ICON], ['Copy issue link', COPY_ICON], ['Open in Jira', OPEN_ICON]]) {
+      const editTitle = el('button', 'icon-btn');
+      editTitle.title = 'Edit title'; editTitle.setAttribute('aria-label', 'Edit title');
+      editTitle.innerHTML = PENCIL_ICON;
+      editTitle.addEventListener('click', () => { state.inlineEdit = { field: 'summary', value: issue.title }; renderPanel(); setTimeout(() => document.querySelector('[data-inline-input]')?.focus(), 0); });
+      actions.append(editTitle);
+      for (const [title, icon] of [['Refresh issue', REFRESH_ICON], ['Copy issue link', COPY_ICON]]) {
         const button = el('button', 'icon-btn');
         button.title = title; button.setAttribute('aria-label', title); button.innerHTML = icon;
         actions.append(button);
       }
+      const provider = el('button', 'provider-link');
+      provider.title = 'Open in Jira Data Center';
+      provider.innerHTML = `<span class="provider-label">Jira Data Center</span>${OPEN_ICON}`;
+      actions.append(provider);
       top.append(actions);
       scroll.append(top);
+
+      const startInline = (field, value) => {
+        state.editMode = false;
+        state.inlineEdit = { field, value };
+        renderPanel();
+        setTimeout(() => document.querySelector('[data-inline-input]')?.focus(), 0);
+      };
+      const cancelInline = () => { state.inlineEdit = null; renderPanel(); };
+      const saveInline = () => {
+        const edit = state.inlineEdit;
+        if (!edit) return;
+        const value = edit.value;
+        if (edit.field === 'summary') issue.title = value.trim() || issue.title;
+        if (edit.field === 'description') issue.description = value;
+        if (edit.field === 'assignee') issue.assignee = value.trim() || 'Unassigned';
+        if (edit.field === 'priority') issue.priority = value;
+        if (edit.field === 'labels') issue.labels = value.split(',').map((label) => label.trim()).filter(Boolean);
+        if (edit.field === 'dueDate') {
+          if (!issue.fields) issue.fields = detail.fields.map(([label, current]) => [label, current]);
+          const index = issue.fields.findIndex(([label]) => label.toLowerCase() === 'due date');
+          if (index >= 0) issue.fields[index][1] = value || 'None';
+          else issue.fields.push(['Due date', value || 'None']);
+        }
+        state.inlineEdit = null;
+        renderPanel();
+      };
+      const inlineEditor = (field, value) => {
+        const wrap = el('div', `inline-field ${field === 'summary' ? 'inline-title' : ''}`);
+        let input;
+        if (field === 'description') {
+          input = el('textarea');
+          input.value = value;
+          wrap.append(el('label', '', 'Description'));
+          input.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') cancelInline();
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) saveInline();
+          });
+          wrap.append(input, el('span', 'hint', 'Markdown is converted to Jira wiki markup on save.'));
+        } else if (field === 'priority') {
+          input = el('select');
+          for (const name of ['Highest', 'High', 'Medium', 'Low', 'Lowest']) {
+            const option = el('option', '', name);
+            option.value = name;
+            if (name === value) option.selected = true;
+            input.append(option);
+          }
+          input.addEventListener('change', () => { if (state.inlineEdit) state.inlineEdit.value = input.value; });
+          wrap.append(input);
+        } else {
+          input = el('input');
+          input.value = value;
+          input.placeholder = field === 'assignee' ? 'Jira username' : field === 'labels' ? 'label1, label2' : field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary';
+          input.addEventListener('input', () => { if (state.inlineEdit) state.inlineEdit.value = input.value; });
+          input.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') cancelInline();
+            if (event.key === 'Enter') saveInline();
+          });
+          wrap.append(input);
+        }
+        input.dataset.inlineInput = 'true';
+        const row = el('div', 'inline-actions');
+        const save = el('button', 'btn default', 'Save');
+        save.addEventListener('click', saveInline);
+        const cancel = el('button', 'btn ghost', 'Cancel');
+        cancel.addEventListener('click', cancelInline);
+        row.append(save, cancel);
+        wrap.append(row);
+        return wrap;
+      };
+      const pencil = (title, field, value) => {
+        const button = el('button', 'field-pencil');
+        button.title = title; button.setAttribute('aria-label', title); button.innerHTML = PENCIL_ICON;
+        button.addEventListener('click', () => startInline(field, value));
+        return button;
+      };
 
       if (state.editMode) {
         const heading = el('h2', 'detail-title', `Edit ${issue.id}`);
@@ -897,7 +1005,11 @@
         return pane;
       }
 
-      scroll.append(el('h2', 'detail-title', issue.title));
+      if (state.inlineEdit && state.inlineEdit.field === 'summary') {
+        scroll.append(inlineEditor('summary', state.inlineEdit.value));
+      } else {
+        scroll.append(el('h2', 'detail-title', issue.title));
+      }
       const rows = el('dl', 'detail-rows');
       const addRow = (label, valueNode) => {
         const dt = el('dt', '', label);
@@ -906,25 +1018,64 @@
         else dd.append(valueNode);
         rows.append(dt, dd);
       };
-      const person = el('span', 'person');
-      person.append(avatar(issue.assignee), el('span', '', issue.assignee));
-      addRow('Assignee', person);
+      if (state.inlineEdit && state.inlineEdit.field === 'assignee') {
+        addRow('Assignee', inlineEditor('assignee', state.inlineEdit.value));
+      } else {
+        const person = el('span', 'meta-value');
+        const personWrap = el('span', 'person');
+        personWrap.append(avatar(issue.assignee), el('span', '', issue.assignee));
+        person.append(personWrap, pencil('Edit assignee', 'assignee', issue.assignee));
+        addRow('Assignee', person);
+      }
       const project = projects.find((entry) => entry.key === issue.project);
       addRow('Project', project ? project.name : issue.project);
-      addRow('Priority', issue.priority);
-      for (const [label, value] of detail.fields) addRow(label, value);
+      if (state.inlineEdit && state.inlineEdit.field === 'priority') {
+        addRow('Priority', inlineEditor('priority', state.inlineEdit.value));
+      } else {
+        const priority = el('span', 'meta-value');
+        priority.append(el('span', '', issue.priority), pencil('Edit priority', 'priority', issue.priority));
+        addRow('Priority', priority);
+      }
+      let dueDate = 'None';
+      for (const [label, value] of detail.fields) {
+        if (label.toLowerCase() === 'due date') { dueDate = value; continue; }
+        addRow(label, value);
+      }
+      if (state.inlineEdit && state.inlineEdit.field === 'dueDate') {
+        addRow('Due date', inlineEditor('dueDate', state.inlineEdit.value));
+      } else {
+        const due = el('span', 'meta-value');
+        due.append(el('span', dueDate === 'None' ? 'muted' : '', dueDate), pencil('Edit due date', 'dueDate', dueDate === 'None' ? '' : dueDate));
+        addRow('Due date', due);
+      }
       addRow('Updated', issue.age);
-      const labelsWrap = el('span', 'labels');
-      for (const label of issue.labels || []) labelsWrap.append(el('span', 'label-chip', label));
-      addRow('Labels', labelsWrap);
+      if (state.inlineEdit && state.inlineEdit.field === 'labels') {
+        addRow('Labels', inlineEditor('labels', state.inlineEdit.value));
+      } else {
+        const labelsValue = el('span', 'meta-value');
+        if ((issue.labels || []).length === 0) labelsValue.append(el('span', 'muted', 'None'));
+        else {
+          const labelsWrap = el('span', 'labels');
+          for (const label of issue.labels) labelsWrap.append(el('span', 'label-chip', label));
+          labelsValue.append(labelsWrap);
+        }
+        labelsValue.append(pencil('Edit labels', 'labels', (issue.labels || []).join(', ')));
+        addRow('Labels', labelsValue);
+      }
       const branchWrap = el('span', 'branch');
       branchWrap.append(el('code', '', `feature/${issue.id}-${issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)}`), el('button', 'mini-btn', 'Copy'));
       addRow('Branch', branchWrap);
       scroll.append(rows);
 
-      const description = el('div', 'description');
-      description.innerHTML = markdownToHtml(detail.description);
-      scroll.append(description);
+      const descriptionWrap = el('div', 'description-wrap');
+      if (state.inlineEdit && state.inlineEdit.field === 'description') {
+        descriptionWrap.append(inlineEditor('description', state.inlineEdit.value));
+      } else {
+        const description = el('div', 'description');
+        description.innerHTML = markdownToHtml(detail.description);
+        descriptionWrap.append(description, pencil('Edit description', 'description', detail.description));
+      }
+      scroll.append(descriptionWrap);
 
       if (detail.children.length > 0) {
         const section = el('section', 'section');
@@ -987,7 +1138,7 @@
       const footer = el('div', 'detail-footer');
       const start = el('button', 'btn default', 'Start work');
       const edit = el('button', 'btn secondary', 'Edit issue');
-      edit.addEventListener('click', () => { state.editMode = true; renderPanel(); });
+      edit.addEventListener('click', () => { state.editMode = true; state.inlineEdit = null; renderPanel(); });
       const link = el('button', 'btn outline', 'Link to chat');
       const summarize = el('button', 'btn ghost', 'Summarize');
       footer.append(start, edit, link, summarize);
@@ -1011,6 +1162,10 @@
         state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
       } else if (shot === 'edit') {
         state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = true;
+      } else if (shot === 'inline') {
+        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
+        const target = issues.find((issue) => issue.id === 'ORBIT-210');
+        state.inlineEdit = { field: 'description', value: target.description };
       }
     }
 

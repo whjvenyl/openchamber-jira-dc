@@ -23,6 +23,7 @@ shoot list   480 660  rail-list.png
 shoot project 480 580 project-filter.png
 shoot people 480 560  people-search.png
 shoot preview 480 1080 issue-preview.png
+shoot inline  480 980  inline-edit.png
 shoot edit   480 1050 edit-issue.png
 
 echo "Wrote screenshots to $OUT"

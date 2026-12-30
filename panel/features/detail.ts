@@ -339,6 +339,11 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   }
   detailScroll.append(metaSection);
 
+  const descriptionSection = el('section', 'oc-detail-description-section');
+  const descriptionHead = el('div', 'oc-detail-section-head');
+  descriptionHead.append(el('h3', 'oc-detail-section-title', 'Description'));
+  descriptionHead.append(registerPencil('description', fieldPencilButton('Edit description', () => void editing.openInlineEdit(item, 'description'))));
+  descriptionSection.append(descriptionHead);
   const descriptionWrap = el('div', 'oc-description-wrap');
   if (inlineEdit?.field === 'description') {
     descriptionWrap.append(editing.renderInlineFieldEditor('description', inlineEdit));
@@ -353,7 +358,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       decorateMentionLinks(body, resolveMentionPerson);
       descriptionWrap.append(body);
     } else {
-      descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
+      descriptionWrap.append(el('p', 'oc-muted', 'None'));
     }
     if (descriptionLong) {
       const toggle = disclosureButton(disclosure.descriptionExpanded ? 'Collapse' : 'Expand', disclosure.descriptionExpanded, () => {
@@ -362,9 +367,9 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       }, 'oc-description-toggle');
       descriptionWrap.append(toggle);
     }
-    descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void editing.openInlineEdit(item, 'description'))));
   }
-  detailScroll.append(descriptionWrap);
+  descriptionSection.append(descriptionWrap);
+  detailScroll.append(descriptionSection);
 
   for (const entry of richCustomRows) {
     const { custom, display } = entry;

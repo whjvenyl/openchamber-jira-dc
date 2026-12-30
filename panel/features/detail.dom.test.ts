@@ -214,6 +214,9 @@ describe('issue detail progressive disclosure', () => {
     expect(longValueLine?.querySelector('.oc-field-pencil')).not.toBeNull();
     expect(detailScroll.querySelector('.oc-meta-long-actions .oc-field-pencil')).toBeNull();
 
+    const descriptionSection = detailScroll.querySelector('.oc-detail-description-section');
+    expect(descriptionSection?.querySelector('.oc-detail-section-title')?.textContent).toBe('Description');
+    expect(descriptionSection?.querySelector('.oc-detail-section-head button[title="Edit description"]')).toBeTruthy();
     expect(detailScroll.querySelector('.oc-description')?.classList.contains('oc-clamped')).toBe(true);
     expect(detailScroll.querySelector('.oc-description-toggle')?.textContent).toBe('Expand');
     expect(detailScroll.querySelector('.oc-value-toggle')?.textContent).toBe('Expand');

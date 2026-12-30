@@ -212,9 +212,8 @@ export const PANEL_STYLE = `
   .oc-meta-value { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
   .oc-meta-value > span:not(.oc-field-pencil):not(.oc-labels):not(.oc-person) { min-width: 0; overflow-wrap: anywhere; }
   .oc-meta-value > .oc-field-pencil, .oc-meta-value > .oc-person, .oc-meta-value > .oc-labels { margin-inline-start: 0; }
-  .oc-description-wrap { position: relative; min-width: 0; }
-  .oc-description-wrap > .oc-description, .oc-description-wrap > .oc-muted { padding-inline-end: 22px; }
-  .oc-description-wrap > .oc-field-pencil { position: absolute; top: 0; right: 0; margin: 0; }
+  .oc-detail-description-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .oc-description-wrap { min-width: 0; display: flex; flex-direction: column; }
   .oc-inline-field { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
   .oc-inline-field .oc-sdk-field { gap: 4px; }
   .oc-inline-field .oc-sdk-input, .oc-inline-field select.oc-sdk-input { width: 100%; height: 28px; padding: 0 8px; font-size: 11.5px; }

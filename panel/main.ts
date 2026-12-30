@@ -503,7 +503,7 @@ mountButton(clearBox, {
   size: 'xs',
   onClick: () => clearAllFilters(),
 });
-mountButton(quickActions, {
+const saveViewButton = mountButton(quickActions, {
   label: 'Save view',
   variant: 'ghost',
   size: 'xs',
@@ -572,15 +572,21 @@ function paintSavedFilters(): void {
   syncClearButton();
 }
 
-function syncClearButton(): void {
-  clearBox.classList.toggle('oc-hidden', !hasActivePanelFilters({
+function currentFiltersActive(): boolean {
+  return hasActivePanelFilters({
     project: projectFilter,
     state: stateFilter,
     people: peopleFilter,
     search,
     activePreset,
     activeSavedFilter,
-  }));
+  });
+}
+
+function syncClearButton(): void {
+  const active = currentFiltersActive();
+  clearBox.classList.toggle('oc-hidden', !active);
+  saveViewButton.update({ disabled: !active });
 }
 
 function clearAllFilters(): void {
@@ -601,6 +607,7 @@ function clearAllFilters(): void {
   searchField.update({ value: '' });
   suggestBox.classList.add('oc-hidden');
   updatePreview('');
+  if (saveFilterOpen) closeSaveFilter();
   syncPresetButtons();
   paintSavedFilters();
   void reload();
@@ -796,7 +803,7 @@ function showSaveError(message: string): void {
 }
 
 function openSaveFilter(): void {
-  if (!connected) return;
+  if (!connected || !currentFiltersActive()) return;
   if (saveFilterOpen) {
     closeSaveFilter();
     return;
@@ -818,6 +825,10 @@ function closeSaveFilter(): void {
 }
 
 function saveCurrentView(): void {
+  if (!currentFiltersActive()) {
+    showSaveError('The default view is always available. Change a filter before saving a view.');
+    return;
+  }
   const name = saveFilterName.trim().replace(/\s+/g, ' ').slice(0, 60);
   if (name === '') {
     showSaveError('Give this quick filter a name.');

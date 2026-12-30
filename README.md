@@ -81,7 +81,8 @@ Multiple account/server pairs can be connected and switched.
   with segmented quick filters (My open, In progress, My bugs) plus your own
   **Save view** quick filters (a named project/state/people/search snapshot
   stored per account in `host.storage`, applied with one click and removed with
-  ×), a **Clear** action when any filter is active (resets project to all,
+  ×; disabled for the unfiltered default view), a **Clear** action when any
+  filter is active (resets project to all,
   state to all, people to any, clears search and quick-filter highlights),
   recent searches per account, searchable project and person pickers (grouped
   as **Defined filters** first, then **Projects** / **People**) plus a compact

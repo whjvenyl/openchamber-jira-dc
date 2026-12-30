@@ -1,6 +1,6 @@
 {
   "name": "openchamber-jira-datacenter",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Jira Data Center tracker for OpenChamber",
   "type": "module",

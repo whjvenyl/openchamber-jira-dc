@@ -28,7 +28,7 @@ export type EditingContext = {
   api: (
     server: string,
     token: string,
-    method: 'GET' | 'POST' | 'PUT',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     options?: { query?: Record<string, string>; body?: unknown },
   ) => Promise<unknown>;
@@ -169,7 +169,7 @@ export const createEditingContext = ({
   const api = async (
     server: string,
     token: string,
-    method: 'GET' | 'POST' | 'PUT',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     options: { query?: Record<string, string>; body?: unknown } = {},
   ): Promise<unknown> => {

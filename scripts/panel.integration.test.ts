@@ -297,6 +297,27 @@ const runPanel = async (scenario: (ctx: {
           ok({ identifier: 'ORBIT-210', commentId: 'c2' });
           return;
         }
+        if (request.path === '/edit/comment-update') {
+          const commentId = String(body.commentId ?? '');
+          const commentBody = String(body.body ?? '');
+          item = {
+            ...item,
+            comments: (item.comments ?? []).map((comment) => (
+              comment.id === commentId ? { ...comment, body: commentBody } : comment
+            )),
+          };
+          ok({ identifier: 'ORBIT-210', commentId, updated: true });
+          return;
+        }
+        if (request.path === '/edit/comment-delete') {
+          const commentId = String(body.commentId ?? '');
+          item = {
+            ...item,
+            comments: (item.comments ?? []).filter((comment) => comment.id !== commentId),
+          };
+          ok({ identifier: 'ORBIT-210', commentId, deleted: true });
+          return;
+        }
         if (request.path === '/edit/transitions') {
           ok({
             identifier: 'ORBIT-210',
@@ -441,6 +462,34 @@ describe('Jira panel integration harness', () => {
       await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment'), 'comment request');
       await waitFor(() => rootNode.textContent?.includes('Looks good from the harness') ?? false, 'posted comment');
       expect(toasts.some((text) => text.includes('Commented on ORBIT-210'))).toBe(true);
+
+      await waitFor(() => rootNode.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
+      const editComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-action'))
+        .find((button) => button.textContent === 'Edit');
+      expect(editComment).toBeTruthy();
+      editComment!.click();
+      await waitFor(() => rootNode.querySelector('.oc-comment-edit textarea') !== null, 'comment editor');
+      const editArea = rootNode.querySelector<HTMLTextAreaElement>('.oc-comment-edit textarea')!;
+      editArea.value = 'Edited from the harness';
+      editArea.dispatchEvent(childEvent(editArea.ownerDocument.defaultView as unknown as Window, 'input'));
+      const saveComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-edit button'))
+        .find((button) => button.textContent?.includes('Save'));
+      expect(saveComment).toBeTruthy();
+      saveComment!.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment-update'), 'comment update request');
+      await waitFor(() => rootNode.textContent?.includes('Edited from the harness') ?? false, 'updated comment');
+
+      const deleteComment = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-item-actions .oc-comment-action'))
+        .find((button) => button.textContent === 'Delete');
+      expect(deleteComment).toBeTruthy();
+      deleteComment!.click();
+      await waitFor(() => rootNode.querySelector('.oc-comment-confirm') !== null, 'delete confirmation');
+      const confirmDelete = Array.from(rootNode.querySelectorAll<HTMLButtonElement>('.oc-comment-confirm button'))
+        .find((button) => button.textContent?.includes('Delete'));
+      expect(confirmDelete).toBeTruthy();
+      confirmDelete!.click();
+      await waitFor(() => serviceCalls.some((call) => call.path === '/edit/comment-delete'), 'comment delete request');
+      await waitFor(() => !(rootNode.textContent?.includes('Edited from the harness') ?? false), 'deleted comment');
 
       findButton('New').click();
       await waitFor(() => rootNode.ownerDocument.querySelector('.oc-create-dialog')?.textContent?.includes('Description') ?? false, 'create dialog metadata');

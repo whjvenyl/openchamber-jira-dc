@@ -62,6 +62,13 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   let mentionTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingFiles: PendingAttachment[] = [];
   let fileSeq = 0;
+  let editingCommentId: string | null = null;
+  let editingCommentDraft = '';
+  let confirmDeleteId: string | null = null;
+  let commentSaving = false;
+  let currentUser: { username: string; name: string } | null = null;
+  let currentUserKey: string | null = null;
+  const meRequests = new Map<string, Promise<{ username: string; name: string } | null>>();
 
   const closeMentionMenu = (): void => {
     if (mentionTimer) {
@@ -81,7 +88,91 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     pendingFiles = [];
     posting = false;
     error = null;
+    editingCommentId = null;
+    editingCommentDraft = '';
+    confirmDeleteId = null;
+    commentSaving = false;
     closeMentionMenu();
+  };
+
+  const serverKeyOf = (item: GuestTrackerItem): string => {
+    try {
+      const url = new URL(item.url);
+      const lower = url.pathname.toLowerCase();
+      const browse = lower.indexOf('/browse/');
+      return `${url.origin}${browse >= 0 ? url.pathname.slice(0, browse) : ''}`;
+    } catch {
+      return item.url;
+    }
+  };
+
+  const ensureCurrentUser = (item: GuestTrackerItem): void => {
+    if (!item.url) return;
+    const key = serverKeyOf(item);
+    if (currentUserKey === key && currentUser) return;
+    if (meRequests.has(key)) return;
+    const pending = options.api.me(item.url).then((answer) => {
+      currentUser = answer.user;
+      currentUserKey = key;
+      if (options.getIssueUrl() === item.url) options.onRepaint();
+      return answer.user;
+    }).catch(() => null).finally(() => {
+      meRequests.delete(key);
+    });
+    meRequests.set(key, pending);
+  };
+
+  const isOwnComment = (comment: GuestTrackerItem['comments'] extends Array<infer Entry> | undefined ? Entry : never, me: { username: string; name: string } | null): boolean => {
+    if (!me) return false;
+    const author = (comment?.author?.name ?? '').trim().toLowerCase();
+    if (author === '') return false;
+    return author === me.name.trim().toLowerCase() || author === me.username.trim().toLowerCase();
+  };
+
+  const saveCommentEdit = async (item: GuestTrackerItem, commentId: string): Promise<void> => {
+    if (commentSaving) return;
+    const body = editingCommentDraft.trim();
+    if (body === '') {
+      error = 'A comment cannot be empty.';
+      options.onRepaint();
+      return;
+    }
+    commentSaving = true;
+    error = null;
+    options.onRepaint();
+    try {
+      await options.api.updateComment(item, commentId, body);
+      editingCommentId = null;
+      editingCommentDraft = '';
+      confirmDeleteId = null;
+      commentSaving = false;
+      await options.toast({ kind: 'success', message: `Updated comment on ${item.identifier}` });
+      await options.onPosted(item);
+    } catch (caught) {
+      commentSaving = false;
+      error = errorText(caught);
+      options.onRepaint();
+    }
+  };
+
+  const deleteOwnComment = async (item: GuestTrackerItem, commentId: string): Promise<void> => {
+    if (commentSaving) return;
+    commentSaving = true;
+    error = null;
+    options.onRepaint();
+    try {
+      await options.api.deleteComment(item, commentId);
+      editingCommentId = null;
+      editingCommentDraft = '';
+      confirmDeleteId = null;
+      commentSaving = false;
+      await options.toast({ kind: 'success', message: `Deleted comment on ${item.identifier}` });
+      await options.onPosted(item);
+    } catch (caught) {
+      commentSaving = false;
+      error = errorText(caught);
+      options.onRepaint();
+    }
   };
 
   const searchPeople = async (query: string): Promise<PersonOption[]> => {
@@ -207,21 +298,128 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     const title = el('h3', 'oc-detail-section-title', 'Comments');
     if (comments.length > 0) title.append(el('span', 'oc-section-count', commentsCountLabel(comments.length)));
     section.append(title);
+    const serverKey = serverKeyOf(item);
+    const cachedMe = currentUserKey === serverKey ? currentUser : null;
+    const me = cachedMe ?? options.getCurrentUser();
+    if (comments.length > 0 && !cachedMe && !me) ensureCurrentUser(item);
+    if (editingCommentId !== null && !comments.some((comment) => comment.id === editingCommentId)) {
+      editingCommentId = null;
+      editingCommentDraft = '';
+    }
+    if (confirmDeleteId !== null && !comments.some((comment) => comment.id === confirmDeleteId)) {
+      confirmDeleteId = null;
+    }
     if (comments.length === 0) {
       section.append(el('p', 'oc-muted', 'No comments yet.'));
     } else {
       const commentList = el('div', 'oc-comments');
       for (const comment of comments) {
         const article = el('article', 'oc-comment');
+        const own = isOwnComment(comment, me);
+        const editing = own && editingCommentId === comment.id;
+        const confirming = own && confirmDeleteId === comment.id;
         const head = el('div', 'oc-comment-head');
         head.append(personNode(comment.author?.name ?? 'Unknown', comment.author?.avatarUrl ?? null));
         const time = ageOf(comment.createdAt ?? undefined);
         if (time !== '') head.append(el('span', 'oc-comment-time', time));
+        if (own && !editing) {
+          const actions = el('span', 'oc-comment-item-actions');
+          const editButton = el('button', 'oc-comment-action', 'Edit') as HTMLButtonElement;
+          editButton.type = 'button';
+          editButton.disabled = posting || commentSaving;
+          editButton.addEventListener('click', () => {
+            editingCommentId = comment.id;
+            editingCommentDraft = comment.body ?? '';
+            confirmDeleteId = null;
+            error = null;
+            options.onRepaint();
+            setTimeout(() => {
+              document.querySelector<HTMLTextAreaElement>('.oc-comment-edit textarea')?.focus();
+            }, 0);
+          });
+          const deleteButton = el('button', 'oc-comment-action oc-danger', 'Delete') as HTMLButtonElement;
+          deleteButton.type = 'button';
+          deleteButton.disabled = posting || commentSaving;
+          deleteButton.addEventListener('click', () => {
+            confirmDeleteId = comment.id;
+            editingCommentId = null;
+            editingCommentDraft = '';
+            error = null;
+            options.onRepaint();
+          });
+          actions.append(editButton, deleteButton);
+          head.append(actions);
+        }
         article.append(head);
-        const body = el('div', 'oc-comment-body oc-md');
-        body.append(renderMarkdown(document, comment.body ?? ''));
-        decorateMentionLinks(body, options.resolvePerson);
-        article.append(body);
+        if (editing) {
+          const editWrap = el('div', 'oc-comment-edit');
+          const area = document.createElement('textarea');
+          area.rows = 3;
+          area.value = editingCommentDraft;
+          area.placeholder = 'Edit comment in Markdown';
+          area.disabled = commentSaving;
+          area.addEventListener('input', () => { editingCommentDraft = area.value; });
+          area.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              editingCommentId = null;
+              editingCommentDraft = '';
+              options.onRepaint();
+            } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void saveCommentEdit(item, comment.id);
+            }
+          });
+          const editActions = el('div', 'oc-comment-actions');
+          mountButton(editActions, {
+            label: 'Save',
+            size: 'xs',
+            loading: commentSaving,
+            onClick: () => void saveCommentEdit(item, comment.id),
+          });
+          mountButton(editActions, {
+            label: 'Cancel',
+            variant: 'ghost',
+            size: 'xs',
+            disabled: commentSaving,
+            onClick: () => {
+              editingCommentId = null;
+              editingCommentDraft = '';
+              options.onRepaint();
+            },
+          });
+          editWrap.append(area, el('span', 'oc-muted', 'Markdown is converted to Jira wiki markup on save.'), editActions);
+          article.append(editWrap);
+        } else {
+          const body = el('div', 'oc-comment-body oc-md');
+          body.append(renderMarkdown(document, comment.body ?? ''));
+          decorateMentionLinks(body, options.resolvePerson);
+          article.append(body);
+        }
+        if (confirming) {
+          const confirm = el('div', 'oc-comment-confirm');
+          confirm.append(el('span', undefined, 'Delete this comment?'));
+          const actions = el('div', 'oc-comment-actions');
+          mountButton(actions, {
+            label: 'Delete',
+            variant: 'ghost',
+            size: 'xs',
+            loading: commentSaving,
+            onClick: () => void deleteOwnComment(item, comment.id),
+          });
+          mountButton(actions, {
+            label: 'Keep',
+            variant: 'ghost',
+            size: 'xs',
+            disabled: commentSaving,
+            onClick: () => {
+              confirmDeleteId = null;
+              options.onRepaint();
+            },
+          });
+          confirm.append(actions);
+          article.append(confirm);
+        }
         commentList.append(article);
       }
       section.append(commentList);

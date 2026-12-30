@@ -1,6 +1,6 @@
 export type JiraJsonResult = { status: number; body: string };
 export type JiraJsonRequester = (
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   headers: Record<string, string>,
   body?: string,

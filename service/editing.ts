@@ -17,6 +17,8 @@ export type {
   EditAttachmentDownload,
   EditAttachmentsData,
   EditCommentData,
+  EditCommentDeleteData,
+  EditCommentUpdateData,
   EditContainer,
   EditContainersData,
   EditCreateData,

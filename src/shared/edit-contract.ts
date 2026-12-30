@@ -5,6 +5,8 @@ export const EDIT_ROUTES = {
   meta: '/edit/meta',
   update: '/edit/update',
   comment: '/edit/comment',
+  commentUpdate: '/edit/comment-update',
+  commentDelete: '/edit/comment-delete',
   projects: '/edit/projects',
   people: '/edit/people',
   labels: '/edit/labels',
@@ -110,5 +112,7 @@ export type EditLabelsData = { labels: string[] };
 export type EditMeData = { user: EditUser };
 export type EditUpdateData = { identifier: string; updated: true };
 export type EditCommentData = { identifier: string; commentId: string };
+export type EditCommentUpdateData = { identifier: string; commentId: string; updated: true };
+export type EditCommentDeleteData = { identifier: string; commentId: string; deleted: true };
 export type EditTransitionResult = { identifier: string; transitioned: true };
 export type EditUploadData = { identifier: string; attachment: EditAttachment };

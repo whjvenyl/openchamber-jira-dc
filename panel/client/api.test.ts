@@ -43,4 +43,31 @@ describe('typed panel service client', () => {
     const client = createPanelClient(host);
     await expect(client.me('https://jira.example.com/browse/PROJ-1')).rejects.toThrow('The Jira service answered something invalid.');
   });
+
+  test('sends comment edit and delete routes with the issue target', async () => {
+    const { calls, host } = fakeHost({ status: 200, body: '{"ok":true,"data":{"identifier":"PROJ-1","commentId":"55","updated":true}}' });
+    const client = createPanelClient(host);
+    const item = { identifier: 'PROJ-1', url: 'https://jira.example.com/browse/PROJ-1' };
+    await client.updateComment(item, '55', 'Edited');
+    await client.deleteComment(item, '55');
+    expect(calls).toEqual([
+      {
+        path: '/edit/comment-update',
+        body: {
+          identifier: 'PROJ-1',
+          issueUrl: 'https://jira.example.com/browse/PROJ-1',
+          commentId: '55',
+          body: 'Edited',
+        },
+      },
+      {
+        path: '/edit/comment-delete',
+        body: {
+          identifier: 'PROJ-1',
+          issueUrl: 'https://jira.example.com/browse/PROJ-1',
+          commentId: '55',
+        },
+      },
+    ]);
+  });
 });

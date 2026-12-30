@@ -147,6 +147,16 @@ export const PANEL_STYLE = `
   .oc-comment-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--oc-muted); }
   .oc-comment-head .oc-person-name { font-weight: 600; color: var(--oc-fg); }
   .oc-comment-time { flex: none; }
+  .oc-comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
+  .oc-comment-action { border: 0; border-radius: 4px; padding: 1px 4px; background: transparent; color: var(--oc-muted); font: inherit; font-size: 10.5px; cursor: pointer; }
+  .oc-comment-action:hover, .oc-comment-action:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
+  .oc-comment-action.oc-danger { color: var(--oc-error-text); }
+  .oc-comment-action:disabled { opacity: 0.5; cursor: default; }
+  .oc-comment-edit { display: flex; flex-direction: column; gap: 5px; padding-inline-start: 21px; }
+  .oc-comment-edit textarea { width: 100%; min-height: 70px; resize: vertical; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); color: var(--oc-fg); font: inherit; font-size: 12px; line-height: 1.45; padding: 7px 8px; outline: none; }
+  .oc-comment-edit textarea:focus { border-color: color-mix(in srgb, var(--oc-fg) 35%, transparent); }
+  .oc-comment-confirm { display: flex; align-items: center; gap: 8px; margin-inline-start: 21px; padding: 5px 7px; border: 1px solid var(--oc-error); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); font-size: 11px; color: var(--oc-fg); }
+  .oc-comment-confirm .oc-comment-actions { margin-inline-start: auto; }
   .oc-comment-body { padding-inline-start: 21px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--oc-fg); }
   .oc-comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
   .oc-comment-form .oc-sdk-field { gap: 4px; }

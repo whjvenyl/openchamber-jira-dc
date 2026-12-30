@@ -9,6 +9,8 @@ import {
   type EditAttachmentDownload,
   type EditAttachmentsData,
   type EditCommentData,
+  type EditCommentDeleteData,
+  type EditCommentUpdateData,
   type EditContainersData,
   type EditCreateData,
   type EditCreateMetaData,
@@ -30,6 +32,8 @@ export type PanelClient = {
   meta: (item: IssueRef) => Promise<EditMeta>;
   update: (item: IssueRef, fields: Record<string, unknown>) => Promise<EditUpdateData>;
   comment: (item: IssueRef, body: string) => Promise<EditCommentData>;
+  updateComment: (item: IssueRef, commentId: string, body: string) => Promise<EditCommentUpdateData>;
+  deleteComment: (item: IssueRef, commentId: string) => Promise<EditCommentDeleteData>;
   people: (input: { issueUrl: string; project?: string; query?: string }) => Promise<EditPeopleData>;
   labels: (input: { issueUrl: string; identifier?: string; query?: string }) => Promise<EditLabelsData>;
   me: (issueUrl: string) => Promise<EditMeData>;
@@ -74,6 +78,8 @@ export const createPanelClient = (host: ServiceRequestHost): PanelClient => {
     meta: (item) => serviceCall<EditMeta>(host, EDIT_ROUTES.meta, target(item)),
     update: (item, fields) => serviceCall<EditUpdateData>(host, EDIT_ROUTES.update, { ...target(item), fields }),
     comment: (item, body) => serviceCall<EditCommentData>(host, EDIT_ROUTES.comment, { ...target(item), body }),
+    updateComment: (item, commentId, body) => serviceCall<EditCommentUpdateData>(host, EDIT_ROUTES.commentUpdate, { ...target(item), commentId, body }),
+    deleteComment: (item, commentId) => serviceCall<EditCommentDeleteData>(host, EDIT_ROUTES.commentDelete, { ...target(item), commentId }),
     people: (input) => serviceCall<EditPeopleData>(host, EDIT_ROUTES.people, input),
     labels: (input) => serviceCall<EditLabelsData>(host, EDIT_ROUTES.labels, input),
     me: (issueUrl) => serviceCall<EditMeData>(host, EDIT_ROUTES.me, { issueUrl }),

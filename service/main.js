@@ -3070,6 +3070,8 @@ var EDIT_ROUTES = {
   meta: "/edit/meta",
   update: "/edit/update",
   comment: "/edit/comment",
+  commentUpdate: "/edit/comment-update",
+  commentDelete: "/edit/comment-delete",
   projects: "/edit/projects",
   people: "/edit/people",
   labels: "/edit/labels",
@@ -3239,7 +3241,7 @@ Jira Data Center:
 - Issues use keys like PROJ-123 and /browse/PROJ-123. OpenChamber's issues board, composer picker, chips and issue detail read Jira via the native tracker account. Natural-language search maps phrases like my open bugs in ENG this sprint to JQL (my/assigned, reported/created by me, open/done/todo/in progress, issue type, sprint/backlog, overdue and due windows, priorities/p1-p5, label:x, project keys, quoted text); plain text stays text search. The /jira command links an issue by key/search; selection/message actions link issues, copy Jira branch names, summarize an issue and comments to chat, and start a worktree/session from an issue.
 - The tracker supports state filters, people filters, priorities, saved favourite filters, projects and Jira Software boards with active sprints as group scopes. The Jira rail panel has quick filters plus saved views (scope/state/people/search per account in host storage), recent searches, grouped token-searching scope (Defined filters including Jira favourite filters, Boards, Active sprints, Projects), person pickers, search by issue key/link with autocomplete, natural-language JQL preview with Apply, and raw JQL passthrough when search starts with jql: (for example jql: project = PROJ ORDER BY created DESC).
 - Issue rows show project, state, priority, labels, assignee and common fields. The preview has a clickable state pill opening available workflow transitions, metadata, Markdown descriptions/comments, sub-issues, issue links (blocks/relates/duplicates and others), attachments with image thumbnails/lightbox, upload up to 4 MB, and Open in Jira.
-- Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview, Jira [~username] wiki mentions and staged file attachments up to 4 MB; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. The action bar has Start work, Link to chat, Summarize, branch copy and Open issue.
+- Pencil editing appears only for fields Jira editmeta allows: title, description, priority, due date, story points, generic custom fields (text, textarea, number, date, single-select, multi-select), assignee (Pinned Assigned to me/Unassigned, Recently used, People), labels (create allowed), components and fix versions. Create issues from New or the command palette using Jira create metadata for project/issue type. Comments support @ mention picker, chip preview, Jira [~username] wiki mentions, staged file attachments up to 4 MB and editing/deleting your own comments; posted mentions render as chips. Keyboard navigation supports Arrow/Home/End/Enter/Esc and / opens the command palette. The action bar has Start work, Link to chat, Summarize, branch copy and Open issue.
 - Descriptions/comments show Markdown converted from Jira wiki markup; written comments convert back to wiki markup.
 - State changes use allowed workflow transitions. The panel lists per-issue transitions; the native picker lists project statuses and refuses unreachable moves naming allowed moves. Required transition-screen fields stay in Jira.
 - A refused write marks the Jira account as needing attention until a write succeeds or reconnect.
@@ -3795,7 +3797,38 @@ var createCommentHandlers = (ctx) => {
       throw new EditingError("Jira created the comment but answered no id.", 502, "JIRA_MALFORMED");
     return { identifier: key, commentId };
   };
-  return { [EDIT_ROUTES.comment]: comment };
+  const commentIdOf = (input) => {
+    const raw = isRecord2(input) ? input.commentId ?? input.id : null;
+    const id = typeof raw === "string" || typeof raw === "number" ? String(raw).trim() : "";
+    if (!/^\d+$/.test(id) || id.length > 64)
+      throw new EditingError("A valid Jira comment id is required.", 400, "INVALID");
+    return id;
+  };
+  const commentUpdate = async (input) => {
+    const { key, server } = parseTarget(input);
+    const commentId = commentIdOf(input);
+    const token = await readToken(server);
+    const markdown = isRecord2(input) && typeof input.body === "string" ? input.body.trim() : "";
+    if (markdown === "")
+      throw new EditingError("A comment cannot be empty.", 400, "INVALID");
+    const body = markdownToWiki(markdown).trim() || markdown;
+    await api(server, token, "PUT", `/rest/api/2/issue/${encodeURIComponent(key)}/comment/${encodeURIComponent(commentId)}`, {
+      body: { body }
+    });
+    return { identifier: key, commentId, updated: true };
+  };
+  const commentDelete = async (input) => {
+    const { key, server } = parseTarget(input);
+    const commentId = commentIdOf(input);
+    const token = await readToken(server);
+    await api(server, token, "DELETE", `/rest/api/2/issue/${encodeURIComponent(key)}/comment/${encodeURIComponent(commentId)}`);
+    return { identifier: key, commentId, deleted: true };
+  };
+  return {
+    [EDIT_ROUTES.comment]: comment,
+    [EDIT_ROUTES.commentUpdate]: commentUpdate,
+    [EDIT_ROUTES.commentDelete]: commentDelete
+  };
 };
 
 // service/editing/containers.ts

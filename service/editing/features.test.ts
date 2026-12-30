@@ -469,6 +469,58 @@ describe('Jira editing service new capabilities', () => {
     expect((refused.body as { error: { message: string } }).error.message).toContain('No create permission');
   });
 
+  test('updates and deletes comments with Markdown conversion and validates comment ids', async () => {
+    const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string | Buffer }> = [];
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+      request: async (method, url, headers, body) => {
+        calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
+        if (method === 'PUT') return json({ id: '55' });
+        if (method === 'DELETE') return json({}, 204);
+        return json({}, 500);
+      },
+    });
+    const updated = await editing.handle('/edit/comment-update', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, commentId: '55', body: ' **Edited** [link](https://example.com) ',
+    }));
+    expect(updated).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PROJ-1', commentId: '55', updated: true } },
+    });
+    expect(calls[0]).toMatchObject({
+      method: 'PUT',
+      url: 'https://jira.example.com/jira/rest/api/2/issue/PROJ-1/comment/55',
+      headers: { authorization: 'Bearer tok' },
+    });
+    expect(JSON.parse(String(calls[0]?.body ?? '{}'))).toEqual({ body: '*Edited* [link|https://example.com]' });
+
+    const deleted = await editing.handle('/edit/comment-delete', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, commentId: 55,
+    }));
+    expect(deleted).toEqual({
+      status: 200,
+      body: { ok: true, data: { identifier: 'PROJ-1', commentId: '55', deleted: true } },
+    });
+    expect(calls[1]).toMatchObject({
+      method: 'DELETE',
+      url: 'https://jira.example.com/jira/rest/api/2/issue/PROJ-1/comment/55',
+    });
+    expect(calls[1]?.headers.authorization).toBe('Bearer tok');
+
+    const badId = await editing.handle('/edit/comment-update', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, commentId: '../55', body: 'Nope',
+    }));
+    expect(badId.status).toBe(400);
+    expect(badId.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+    const emptyBody = await editing.handle('/edit/comment-update', JSON.stringify({
+      identifier: 'PROJ-1', issueUrl, commentId: '55', body: '   ',
+    }));
+    expect(emptyBody.status).toBe(400);
+    expect(emptyBody.body).toMatchObject({ ok: false, error: { code: 'INVALID' } });
+    expect(calls).toHaveLength(2);
+  });
+
   test('lists favourite filters and issue links through the editing token', async () => {
     const { editing } = fakeJira();
     const filters = await editing.handle('/edit/filters', JSON.stringify({ issueUrl }));

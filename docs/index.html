@@ -257,6 +257,15 @@
     code.inline { font-family: var(--mono); font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--muted-surface); }
     .note { padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13px; }
     footer { padding: 26px 0 42px; color: var(--subtle); font-size: 12px; text-align: center; }
+    .comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
+    .comment-action { border: 0; border-radius: 4px; padding: 1px 4px; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; cursor: pointer; }
+    .comment-action:hover { color: var(--fg); background: var(--hover); }
+    .comment-action.danger { color: var(--error); }
+    .comment-edit { display: flex; flex-direction: column; gap: 5px; padding-inline-start: 21px; }
+    .comment-edit textarea { width: 100%; min-height: 70px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: #131313; color: var(--fg); font: inherit; font-size: 12px; resize: vertical; outline: none; }
+    .comment-edit textarea:focus { border-color: #555; }
+    .comment-confirm { display: flex; align-items: center; gap: 8px; margin-inline-start: 21px; padding: 5px 7px; border: 1px solid var(--error); border-radius: 7px; background: var(--muted-surface); color: var(--fg); font-size: 11px; }
+    .comment-confirm .comment-actions { margin-inline-start: auto; }
     .jql-preview { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); background: var(--muted-surface); font-size: 11px; }
     .jql-preview .jql-label { color: var(--muted); font-size: 10px; font-weight: 600; }
     .jql-preview .jql-text { font-family: var(--mono); font-size: 10.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -375,7 +384,7 @@
             <li><strong>Grouped pickers and favourite filters:</strong> Scope opens with <em>Defined filters</em> (including Jira favourite filters), then <em>Boards</em>, <em>Active sprints</em> and <em>Projects</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Raw JQL and preview:</strong> type ordinary words for text search or an issue key, or start with <code class="inline">jql:</code> to pass raw JQL straight through (for example <code class="inline">jql: project = ORBIT AND statusCategory != Done</code>). The JQL preview updates below the search box.</li>
             <li><strong>Create an issue:</strong> click <em>New</em> to open the create dialog with project and issue type selectors, required-field validation, searchable people/labels pickers and checkbox multi-selects. Creating adds a fictional issue and opens its preview.</li>
-            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment.</li>
+            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment; comments authored by the demo user have Edit and Delete actions with inline editing and confirmation.</li>
             <li><strong>Inline editing and comments:</strong> pencil icons edit title, description, priority, due date, story points and generic custom fields inline, while assignee, labels, components and fix versions open searchable pickers; typing <code class="inline">@</code> in the comment box inserts Jira <code class="inline">[~username]</code> mention chips.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
@@ -393,7 +402,7 @@
         <article class="feature"><h3>Raw JQL or natural language</h3><p>Search with plain words, issue keys or links, or prefix <code class="inline">jql:</code> for exact raw JQL passthrough. The preview shows what will run before applying.</p></article>
         <article class="feature"><h3>Create issues from the panel</h3><p>Load Jira create metadata for a project and issue type, pick people and labels, check multi-selects, validate required fields and open the new issue immediately. Works with Jira 9+ paginated metadata and older servers.</p></article>
         <article class="feature"><h3>Edit fields and custom fields</h3><p>Pencils edit title, description, priority, due date, story points and generic custom fields (text, number, date, select); assignee, labels, components and fix versions open searchable pickers, with Jira errors mapped to field names.</p></article>
-        <article class="feature"><h3>Links, attachments and comments</h3><p>Issue links navigate between related issues; attachments preview and upload up to 4 MB; comments post Markdown with Jira wiki markup, mention chips and staged attachments.</p></article>
+        <article class="feature"><h3>Links, attachments and comments</h3><p>Issue links navigate between related issues; attachments preview and upload up to 4 MB; comments post Markdown with Jira wiki markup, mention chips and staged attachments; your own comments can be edited inline or deleted with confirmation.</p></article>
         <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
       </div>
     </section>
@@ -557,6 +566,9 @@
       shotPopover: null,
       shotMention: false,
       commentFiles: [],
+      editingCommentId: null,
+      editingCommentDraft: '',
+      confirmDeleteId: null,
       createOpen: false,
       createProject: 'ORBIT',
       createType: '1',
@@ -1005,7 +1017,7 @@
         main.append(sub);
         row.append(main);
         row.addEventListener('click', () => {
-          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = ''; state.commentFiles = [];
+          state.selectedId = issue.id; state.view = 'detail'; state.editMode = false; state.inlineEdit = null; state.commentDraft = ''; state.commentFiles = []; state.editingCommentId = null; state.confirmDeleteId = null;
           state.openSelect = null; state.selectQuery = '';
           renderPanel();
         });
@@ -1622,6 +1634,8 @@
             state.inlineEdit = null;
             state.commentDraft = '';
             state.commentFiles = [];
+            state.editingCommentId = null;
+            state.confirmDeleteId = null;
             renderPanel();
           });
           row.append(button);
@@ -1652,24 +1666,118 @@
       if (detail.comments.length > 0) title.append(el('span', 'section-count', String(detail.comments.length)));
       comments.append(title);
       if (detail.comments.length === 0) comments.append(el('p', '', 'No comments yet.'));
+      if (!issue.comments) issue.comments = detail.comments;
+      const commentItems = issue.comments;
+      commentItems.forEach((comment, index) => { if (!comment.id) comment.id = `comment-${index}`; });
+      if (state.editingCommentId && !commentItems.some((comment) => comment.id === state.editingCommentId)) {
+        state.editingCommentId = null;
+        state.editingCommentDraft = '';
+      }
+      if (state.confirmDeleteId && !commentItems.some((comment) => comment.id === state.confirmDeleteId)) {
+        state.confirmDeleteId = null;
+      }
       const list = el('div', 'comments');
-      for (const comment of detail.comments) {
+      commentItems.forEach((comment, index) => {
+        const own = comment.author === currentUser.name || comment.author === currentUser.username;
+        const editing = own && state.editingCommentId === comment.id;
+        const confirming = own && state.confirmDeleteId === comment.id;
         const article = el('article', 'comment');
         const head = el('div', 'comment-head');
         head.append(avatar(comment.author), el('span', 'comment-author', comment.author), el('span', '', comment.time));
+        if (own && !editing) {
+          const actions = el('span', 'comment-item-actions');
+          const edit = el('button', 'comment-action', 'Edit');
+          edit.type = 'button';
+          edit.addEventListener('click', () => {
+            state.editingCommentId = comment.id;
+            state.editingCommentDraft = comment.body;
+            state.confirmDeleteId = null;
+            renderPanel();
+            setTimeout(() => {
+              const area = document.querySelector('#demo-comment-edit');
+              if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }
+            }, 0);
+          });
+          const del = el('button', 'comment-action danger', 'Delete');
+          del.type = 'button';
+          del.addEventListener('click', () => {
+            state.confirmDeleteId = comment.id;
+            state.editingCommentId = null;
+            state.editingCommentDraft = '';
+            renderPanel();
+          });
+          actions.append(edit, del);
+          head.append(actions);
+        }
         article.append(head);
-        const body = el('div', 'comment-body');
-        body.innerHTML = markdownToHtml(comment.body);
-        article.append(body);
-        if ((comment.attachments || []).length > 0) {
-          const files = el('div', 'comment-attachments');
-          for (const attachment of comment.attachments) {
-            files.append(el('span', 'comment-attachment', attachment.name));
+        if (editing) {
+          const editWrap = el('div', 'comment-edit');
+          const area = el('textarea');
+          area.id = 'demo-comment-edit';
+          area.value = state.editingCommentDraft;
+          area.placeholder = 'Edit comment in Markdown';
+          area.addEventListener('input', () => { state.editingCommentDraft = area.value; });
+          area.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+              state.editingCommentId = null;
+              state.editingCommentDraft = '';
+              renderPanel();
+            }
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              const trimmed = state.editingCommentDraft.trim();
+              if (trimmed !== '') { comment.body = trimmed; state.editingCommentId = null; state.editingCommentDraft = ''; renderPanel(); }
+            }
+          });
+          const editActions = el('div', 'comment-actions');
+          const save = el('button', 'btn default', 'Save');
+          save.type = 'button';
+          save.addEventListener('click', () => {
+            const trimmed = state.editingCommentDraft.trim();
+            if (trimmed === '') return;
+            comment.body = trimmed;
+            state.editingCommentId = null;
+            state.editingCommentDraft = '';
+            renderPanel();
+          });
+          const cancel = el('button', 'btn ghost', 'Cancel');
+          cancel.type = 'button';
+          cancel.addEventListener('click', () => { state.editingCommentId = null; state.editingCommentDraft = ''; renderPanel(); });
+          editActions.append(save, cancel);
+          editWrap.append(area, el('span', 'hint', 'Markdown is converted to Jira wiki markup on save.'), editActions);
+          article.append(editWrap);
+        } else {
+          const body = el('div', 'comment-body');
+          body.innerHTML = markdownToHtml(comment.body);
+          article.append(body);
+          if ((comment.attachments || []).length > 0) {
+            const files = el('div', 'comment-attachments');
+            for (const attachment of comment.attachments) {
+              files.append(el('span', 'comment-attachment', attachment.name));
+            }
+            article.append(files);
           }
-          article.append(files);
+        }
+        if (confirming) {
+          const confirm = el('div', 'comment-confirm');
+          confirm.append(el('span', '', 'Delete this comment?'));
+          const confirmActions = el('div', 'comment-actions');
+          const del = el('button', 'btn default', 'Delete');
+          del.type = 'button';
+          del.addEventListener('click', () => {
+            const at = issue.comments.findIndex((entry) => entry.id === comment.id);
+            if (at >= 0) issue.comments.splice(at, 1);
+            state.confirmDeleteId = null;
+            renderPanel();
+          });
+          const keep = el('button', 'btn ghost', 'Keep');
+          keep.type = 'button';
+          keep.addEventListener('click', () => { state.confirmDeleteId = null; renderPanel(); });
+          confirmActions.append(del, keep);
+          confirm.append(confirmActions);
+          article.append(confirm);
         }
         list.append(article);
-      }
+      });
       comments.append(list);
       const form = el('div', 'comment-form');
       const label = el('label', '', 'Leave a comment');
@@ -1731,7 +1839,7 @@
         if (!issue.comments) issue.comments = detail.comments;
         const files = state.commentFiles.map((file) => ({ name: file.name, size: file.size }));
         const body = text || `Attached: ${files.map((file) => file.name).join(', ')}`;
-        issue.comments.push({ author: 'Rivera Alex', time: 'now', body, attachments: files });
+        issue.comments.push({ id: `comment-${Date.now()}`, author: 'Rivera Alex', time: 'now', body, attachments: files });
         state.commentDraft = '';
         state.commentFiles = [];
         renderPanel();

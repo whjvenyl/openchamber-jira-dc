@@ -56,12 +56,24 @@ const waitFor = async (check: () => boolean, label: string): Promise<void> => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 
-const setup = (options: { uploadError?: Error } = {}) => {
+const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string } } = {}) => {
+  const target = options.item ?? item;
   const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
   const comments: string[] = [];
+  const updates: Array<{ commentId: string; body: string }> = [];
+  const deletes: string[] = [];
   const posted: string[] = [];
   const toasts: string[] = [];
   const api = {
+    me: async () => ({ user: options.me ?? { username: 'arivera', name: 'Rivera Alex' } }),
+    updateComment: async (_item: GuestTrackerItem, commentId: string, body: string) => {
+      updates.push({ commentId, body });
+      return { identifier: 'ORBIT-210', commentId, updated: true as const };
+    },
+    deleteComment: async (_item: GuestTrackerItem, commentId: string) => {
+      deletes.push(commentId);
+      return { identifier: 'ORBIT-210', commentId, deleted: true as const };
+    },
     upload: async (_item: GuestTrackerItem, input: { filename: string; mime: string; base64: string }) => {
       uploads.push(input);
       if (options.uploadError) throw options.uploadError;
@@ -80,12 +92,12 @@ const setup = (options: { uploadError?: Error } = {}) => {
   document.body.append(container);
   let controller: ReturnType<typeof createCommentsController>;
   const paint = (): void => {
-    container.replaceChildren(controller.renderSection(item, true));
+    container.replaceChildren(controller.renderSection(target, true));
   };
   controller = createCommentsController({
     api,
     toast: (notification) => { toasts.push(notification.message); },
-    getIssueUrl: () => item.url,
+    getIssueUrl: () => target.url,
     getPeopleProject: () => ({}),
     getPeopleCatalog: () => [],
     loadPeopleCatalog: async () => {},
@@ -97,7 +109,7 @@ const setup = (options: { uploadError?: Error } = {}) => {
     onPosted: async (target) => { posted.push(target.identifier); },
   });
   paint();
-  return { container, uploads, comments, posted, toasts, repaint: paint };
+  return { container, uploads, comments, updates, deletes, posted, toasts, repaint: paint };
 };
 
 const addFile = (container: HTMLElement, file: File): void => {
@@ -161,5 +173,72 @@ describe('comment form attachments', () => {
     expect(comments).toEqual([]);
     expect(container.querySelector('.oc-comment-file')?.textContent).toContain('notes.txt');
     expect(container.querySelector('.oc-comment-file')?.textContent).toContain('Failed');
+  });
+
+  test('shows edit and delete only for own comments and saves an edited comment', async () => {
+    const ownItem: GuestTrackerItem = {
+      ...item,
+      comments: [
+        { id: 'c1', body: 'My first comment', createdAt: null, author: { name: 'Rivera Alex', avatarUrl: null } },
+        { id: 'c2', body: 'Someone else comment', createdAt: null, author: { name: 'Chen Maya', avatarUrl: null } },
+      ],
+    };
+    const { container, updates, posted, toasts, repaint } = setup({ item: ownItem });
+    await waitFor(() => container.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
+    const articles = Array.from(container.querySelectorAll<HTMLElement>('.oc-comment'));
+    expect(articles).toHaveLength(2);
+    expect(articles[0]!.querySelector('.oc-comment-item-actions')?.textContent).toContain('Edit');
+    expect(articles[0]!.querySelector('.oc-comment-item-actions')?.textContent).toContain('Delete');
+    expect(articles[1]!.querySelector('.oc-comment-item-actions')).toBeNull();
+
+    const edit = Array.from(articles[0]!.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+      .find((button) => button.textContent === 'Edit')!;
+    edit.click();
+    repaint();
+    const area = container.querySelector<HTMLTextAreaElement>('.oc-comment-edit textarea')!;
+    expect(area.value).toBe('My first comment');
+    area.value = 'Updated own comment';
+    area.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-edit button'))
+      .find((button) => button.textContent?.includes('Save'))!;
+    save.click();
+    await waitFor(() => updates.length === 1, 'update comment request');
+    expect(updates).toEqual([{ commentId: 'c1', body: 'Updated own comment' }]);
+    expect(toasts).toContain('Updated comment on ORBIT-210');
+    await waitFor(() => posted.length === 1, 'updated callback');
+  });
+
+  test('deletes an own comment only after confirmation', async () => {
+    const ownItem: GuestTrackerItem = {
+      ...item,
+      comments: [
+        { id: 'c9', body: 'Comment to remove', createdAt: null, author: { name: 'Rivera Alex', avatarUrl: null } },
+      ],
+    };
+    const { container, deletes, posted, toasts, repaint } = setup({ item: ownItem });
+    await waitFor(() => container.querySelectorAll('.oc-comment-item-actions').length === 1, 'own comment actions');
+    const del = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+      .find((button) => button.textContent === 'Delete')!;
+    del.click();
+    repaint();
+    expect(container.querySelector('.oc-comment-confirm')?.textContent).toContain('Delete this comment?');
+    const keep = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-confirm button'))
+      .find((button) => button.textContent?.includes('Keep'))!;
+    keep.click();
+    repaint();
+    expect(container.querySelector('.oc-comment-confirm')).toBeNull();
+    expect(deletes).toEqual([]);
+
+    const delAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-action'))
+      .find((button) => button.textContent === 'Delete')!;
+    delAgain.click();
+    repaint();
+    const confirm = Array.from(container.querySelectorAll<HTMLButtonElement>('.oc-comment-confirm button'))
+      .find((button) => button.textContent?.includes('Delete'))!;
+    confirm.click();
+    await waitFor(() => deletes.length === 1, 'delete comment request');
+    expect(deletes).toEqual(['c9']);
+    expect(toasts).toContain('Deleted comment on ORBIT-210');
+    await waitFor(() => posted.length === 1, 'deleted callback');
   });
 });

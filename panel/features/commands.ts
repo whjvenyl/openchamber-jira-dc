@@ -172,8 +172,8 @@ export const buildPaletteItems = (ctx: PaletteCommandContext): PaletteItem[] => 
   if (connected) {
     push({
       id: 'start-work',
-      label: 'Start work',
-      hint: 'Create worktree and session',
+      label: 'Start agent…',
+      hint: 'Choose project and start an agent session',
       group: 'Actions',
       run: () => void startWork(),
     });

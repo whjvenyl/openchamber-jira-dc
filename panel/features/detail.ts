@@ -448,7 +448,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   detailFooter.replaceChildren();
   detailFooter.classList.remove('oc-hidden');
   mountButton(detailFooter, {
-    label: 'Start work',
+    label: 'Start agent…',
     variant: 'default',
     size: 'xs',
     disabled: !connected,

@@ -2244,7 +2244,7 @@
       scroll.append(comments);
 
       const footer = el('div', 'detail-footer');
-      const start = el('button', 'btn default', 'Start work');
+      const start = el('button', 'btn default', 'Start agent…');
       const link = el('button', 'btn outline', 'Link to chat');
       const summarize = el('button', 'btn ghost', 'Summarize');
       footer.append(start, link, summarize);
@@ -2667,7 +2667,7 @@
             badge.dataset.tone = session.tone;
             foot.append(badge);
           }
-          const action = el('button', 'db-action', session ? 'Open chat' : 'Agent');
+          const action = el('button', 'db-action', session ? 'Open chat' : 'Start agent');
           action.type = 'button';
           action.addEventListener('click', (event) => event.stopPropagation());
           foot.append(action);

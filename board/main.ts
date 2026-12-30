@@ -827,7 +827,7 @@ const paintCard = (issue: EditBoardIssue): HTMLElement => {
   }
 
   const busy = starting.has(issue.identifier);
-  const action = el('button', 'board-card-action', link ? 'Open chat' : busy ? 'Starting…' : 'Agent') as HTMLButtonElement;
+  const action = el('button', 'board-card-action', link ? 'Open chat' : busy ? 'Starting…' : 'Start agent') as HTMLButtonElement;
   action.type = 'button';
   action.title = link ? `Open session for ${issue.identifier}` : `Start an agent session for ${issue.identifier}`;
   action.disabled = busy;

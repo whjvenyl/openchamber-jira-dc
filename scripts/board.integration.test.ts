@@ -400,7 +400,7 @@ describe('Jira board page integration harness', () => {
       await waitFor(() => rootNode.querySelectorAll('.board-card').length === 1, 'board refreshed after transition');
 
       const agentButton = rootNode.querySelector<HTMLButtonElement>('.board-card-action')!;
-      expect(agentButton.textContent).toBe('Agent');
+      expect(agentButton.textContent).toBe('Start agent');
       agentButton.click();
       await waitFor(() => rootNode.ownerDocument.querySelector('.oc-agent-dialog') !== null, 'agent project dialog');
       const agentDialog = rootNode.ownerDocument.querySelector('.oc-agent-dialog')!;

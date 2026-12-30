@@ -132,6 +132,10 @@ export const stateLook = (category: string | null | undefined): { icon: 'circle'
       return { icon: 'check', color: 'var(--oc-success)' };
     case 'canceled':
       return { icon: 'cross', color: 'var(--oc-error)' };
+    case 'todo':
+    case 'backlog':
+    case 'triage':
+      return { icon: 'circle', color: 'var(--oc-primary)' };
     default:
       return { icon: 'circle', color: 'var(--oc-muted)' };
   }

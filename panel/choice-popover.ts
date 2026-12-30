@@ -5,7 +5,7 @@
 
 import { filterGroupedSelectOptions, type GroupedSelectOption } from './select.ts';
 
-export type ChoiceOption = GroupedSelectOption & { selected?: boolean };
+export type ChoiceOption = GroupedSelectOption & { selected?: boolean; category?: string | null };
 
 export type ChoicePopoverProps = {
   anchor: HTMLElement;
@@ -17,6 +17,9 @@ export type ChoicePopoverProps = {
   remoteSearch?: (query: string) => Promise<ChoiceOption[]>;
   onPick?: (option: ChoiceOption) => void;
   onSave?: (selectedIds: string[]) => Promise<void> | void;
+  searchable?: boolean;
+  variant?: 'default' | 'state';
+  renderIcon?: (option: ChoiceOption) => Node | null;
 };
 
 export type ChoicePopoverHandle = {
@@ -27,6 +30,7 @@ export type ChoicePopoverHandle = {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CHECK_PATH = 'M10 15.172l9.192-9.193 1.415 1.414L10 18l-6.364-6.364 1.414-1.414z';
 let popupCount = 0;
+let activeClose: (() => void) | null = null;
 
 const checkIcon = (): SVGSVGElement => {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -59,6 +63,7 @@ const place = (popup: HTMLElement, anchor: HTMLElement): void => {
 };
 
 export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHandle => {
+  activeClose?.();
   let props = initial;
   const uid = `oc-choice-${popupCount += 1}`;
   let query = '';
@@ -71,6 +76,9 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
 
   const popup = document.createElement('div');
   popup.className = 'oc-sdk oc-sdk-popup oc-choice-popup';
+  const variant = initial.variant ?? 'default';
+  const searchable = initial.searchable ?? true;
+  if (variant !== 'default') popup.dataset.variant = variant;
   const searchSlot = document.createElement('div');
   searchSlot.className = 'oc-sdk-popup-search';
   const search = document.createElement('input');
@@ -83,10 +91,11 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
   searchSlot.append(search);
   const listbox = document.createElement('div');
   listbox.className = 'oc-choice-list';
-  listbox.setAttribute('role', props.multi ? 'listbox' : 'listbox');
-  listbox.setAttribute('aria-multiselectable', props.multi ? 'true' : 'false');
-  listbox.tabIndex = -1;
-  popup.append(searchSlot, listbox);
+  listbox.setAttribute('role', variant === 'state' ? 'menu' : 'listbox');
+  if (variant !== 'state') listbox.setAttribute('aria-multiselectable', props.multi ? 'true' : 'false');
+  listbox.tabIndex = 0;
+  if (searchable) popup.append(searchSlot);
+  popup.append(listbox);
 
   const footer = document.createElement('div');
   footer.className = 'oc-choice-footer';
@@ -111,6 +120,7 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
   const close = (): void => {
     if (closed) return;
     closed = true;
+    if (activeClose === close) activeClose = null;
     if (remoteTimer) clearTimeout(remoteTimer);
     remoteSeq += 1;
     document.removeEventListener('pointerdown', onPointerDown, true);
@@ -178,13 +188,21 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
       const node = makeButton('oc-sdk-option');
       node.id = `${uid}-${option.id}`;
       node.dataset.optionId = option.id;
-      node.setAttribute('role', 'option');
+      const isState = variant === 'state';
+      node.setAttribute('role', isState ? 'menuitem' : 'option');
       node.tabIndex = -1;
       node.disabled = Boolean(option.disabled);
       const original = options.find((entry) => entry.id === option.id);
       const isSelected = props.multi ? selected.has(option.id) : Boolean(original?.selected);
-      node.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-      node.dataset.mark = 'check';
+      if (!isState) node.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      if (!isState) node.dataset.mark = 'check';
+      if (isState) {
+        const iconSlot = document.createElement('span');
+        iconSlot.className = 'oc-choice-icon';
+        const rendered = props.renderIcon?.(option) ?? null;
+        if (rendered) iconSlot.append(rendered);
+        node.append(iconSlot);
+      }
       const label = document.createElement('span');
       label.className = 'oc-sdk-option-label';
       label.textContent = option.label;
@@ -195,10 +213,12 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
         hint.textContent = option.hint;
         node.append(hint);
       }
-      const check = document.createElement('span');
-      check.className = 'oc-sdk-option-check';
-      check.append(checkIcon());
-      node.append(check);
+      if (!isState) {
+        const check = document.createElement('span');
+        check.className = 'oc-sdk-option-check';
+        check.append(checkIcon());
+        node.append(check);
+      }
       if (!option.disabled) {
         node.addEventListener('pointerenter', () => setActive(option.id));
       }
@@ -306,16 +326,20 @@ export const openChoicePopover = (initial: ChoicePopoverProps): ChoicePopoverHan
     spacer.className = 'oc-choice-spacer';
     footer.append(errorLine, spacer, saveButton, cancelButton);
   }
-  search.addEventListener('input', onSearchInput);
-  search.addEventListener('keydown', onSearchKey);
+  if (searchable) {
+    search.addEventListener('input', onSearchInput);
+    search.addEventListener('keydown', onSearchKey);
+  }
   listbox.addEventListener('keydown', onSearchKey);
   document.body.append(popup);
   paintOptions();
   place(popup, props.anchor);
+  activeClose = close;
   document.addEventListener('pointerdown', onPointerDown, true);
   window.addEventListener('resize', close);
   window.addEventListener('scroll', onScroll, true);
-  search.focus();
+  if (searchable) search.focus();
+  else listbox.focus();
 
   return {
     close,

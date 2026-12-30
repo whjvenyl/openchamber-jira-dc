@@ -427,8 +427,9 @@ style.textContent = `
   .oc-state-pill { display: inline-flex; height: 22px; align-items: center; gap: 4px; padding: 0 7px; border-radius: calc(var(--oc-radius) - 2px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); font-size: 11px; font-weight: 500; color: var(--oc-fg); max-width: 150px; min-width: 0; }
   .oc-state-pill svg { width: 13px; height: 13px; flex: none; color: var(--oc-state-color, var(--oc-muted)); }
   .oc-state-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .oc-state-pill-button { display: inline-flex; align-items: center; gap: 1px; padding: 0; border: 0; border-radius: calc(var(--oc-radius) - 2px); background: transparent; color: inherit; cursor: pointer; }
-  .oc-state-pill-button:hover .oc-state-pill { filter: brightness(1.12); }
+  .oc-state-pill-button { display: inline-flex; height: 24px; align-items: center; gap: 3px; padding: 0 6px; border: 0; border-radius: calc(var(--oc-radius) - 1px); background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 14%, transparent); color: inherit; cursor: pointer; }
+  .oc-state-pill-button .oc-state-pill { height: auto; padding: 0; background: transparent; }
+  .oc-state-pill-button:hover { background: color-mix(in srgb, var(--oc-state-color, var(--oc-muted)) 22%, transparent); }
   .oc-state-pill-button:focus-visible { outline: 1.5px solid var(--oc-focus, var(--oc-primary)); outline-offset: 1px; }
   .oc-state-pill-chevron { width: 12px; height: 12px; flex: none; color: var(--oc-muted); }
   .oc-detail-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--oc-fg); }
@@ -517,8 +518,15 @@ style.textContent = `
   .oc-inline-field .oc-sdk-input:focus, .oc-inline-field .oc-sdk-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-fg) 35%, transparent); }
   .oc-detail-rows dd .oc-inline-field { width: 100%; }
   .oc-choice-popup { display: flex; flex-direction: column; min-width: 250px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); padding: 4px; overflow: hidden; }
+  .oc-choice-popup[data-variant="state"] { min-width: 210px; max-width: min(300px, calc(100vw - 16px)); padding: 6px; gap: 2px; }
   .oc-choice-popup .oc-sdk-popup-search { flex: 0 0 auto; }
-  .oc-choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .oc-choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; outline: none; }
+  .oc-choice-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; }
+  .oc-choice-icon svg { width: 16px; height: 16px; }
+  .oc-choice-popup[data-variant="state"] .oc-sdk-option { min-height: 32px; gap: 10px; padding: 5px 8px; font-size: 12px; }
+  .oc-choice-popup[data-variant="state"] .oc-sdk-option-label { font-weight: 500; }
+  .oc-choice-popup .oc-sdk-option-hint { margin-inline-start: auto; color: var(--oc-muted); font-size: 10.5px; }
+  .oc-choice-popup[data-variant="state"] .oc-sdk-option-hint { max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .oc-choice-footer { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--oc-border); }
   .oc-choice-error { flex: 1 1 auto; min-width: 0; color: var(--oc-error-text); font-size: 10.5px; overflow-wrap: anywhere; }
   .oc-choice-spacer { flex: 1 1 auto; }
@@ -1945,6 +1953,7 @@ const openStateMenu = async (item: GuestTrackerItem, anchor: HTMLElement): Promi
         id: transition.id,
         label: transition.toName,
         ...(transition.name !== transition.toName ? { hint: transition.name } : {}),
+        category: transition.toCategory,
       });
     }
     if (options.length === 0) {
@@ -1956,6 +1965,9 @@ const openStateMenu = async (item: GuestTrackerItem, anchor: HTMLElement): Promi
       placeholder: 'Search states',
       emptyText: 'No transitions found',
       options,
+      variant: 'state',
+      searchable: options.length > 8,
+      renderIcon: (option) => stateGlyphSvg(option.category),
       onPick: (option) => {
         void (async () => {
           try {
@@ -2446,6 +2458,7 @@ const paintDetail = (): void => {
     stateButton.type = 'button';
     stateButton.title = 'Change state';
     stateButton.setAttribute('aria-label', `Change state (currently ${item.state.name})`);
+    stateButton.style.setProperty('--oc-state-color', stateLook(item.state.category).color);
     stateButton.append(statePill(item.state.category, item.state.name), svgNode(CHEVRON_DOWN_ICON, 'oc-state-pill-chevron'));
     stateButton.addEventListener('click', () => void openStateMenu(item, stateButton));
     keyWrap.append(stateButton);

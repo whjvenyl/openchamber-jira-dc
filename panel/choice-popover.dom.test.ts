@@ -137,6 +137,42 @@ describe('anchored choice popover', () => {
     button.remove();
   });
 
+  test('renders the state menu variant with icons and no search for short lists', () => {
+    const button = anchor();
+    const picked: string[] = [];
+    openChoicePopover({
+      anchor: button,
+      variant: 'state',
+      searchable: false,
+      options: [
+        { id: '31', label: 'In Progress', hint: 'Start Progress', category: 'in-progress' },
+        { id: '41', label: 'Closed', category: 'done' },
+      ],
+      renderIcon: (option) => {
+        const span = document.createElement('span');
+        span.textContent = option.category === 'done' ? '✓' : '◐';
+        return span;
+      },
+      onPick: (option) => picked.push(option.id),
+    });
+    const node = popup();
+    expect(node.dataset.variant).toBe('state');
+    expect(node.querySelector('input')).toBeNull();
+    expect(node.querySelector('.oc-choice-icon')?.textContent).toBe('◐');
+    const options = node.querySelectorAll<HTMLButtonElement>('.oc-sdk-option');
+    expect(options).toHaveLength(2);
+    expect(options[0]?.getAttribute('role')).toBe('menuitem');
+    expect(options[0]?.textContent).toBe('◐In ProgressStart Progress');
+    expect(options[0]?.querySelector('.oc-choice-icon')?.textContent).toBe('◐');
+    expect(options[1]?.querySelector('.oc-choice-check')).toBeNull();
+    const menu = node.querySelector<HTMLElement>('.oc-choice-list')!;
+    menu.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }) as unknown as Event);
+    menu.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
+    expect(picked).toEqual(['41']);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+    button.remove();
+  });
+
   test('keeps a multi picker open and shows the error when Save fails', async () => {
     const button = anchor();
     let attempts = 0;

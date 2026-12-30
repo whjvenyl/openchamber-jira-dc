@@ -146,3 +146,18 @@ export const CHEVRON_DOWN_ICON: SvgShape[] = [
   { tag: 'path', attrs: { d: 'M6 9l6 6 6-6' } },
 ];
 
+/** Native-style disclosure action: chevron + label, rotated when expanded. */
+export const disclosureButton = (
+  label: string,
+  expanded: boolean,
+  onClick: () => void,
+  className?: string,
+): HTMLButtonElement => {
+  const button = el('button', className ? `oc-disclosure ${className}` : 'oc-disclosure') as HTMLButtonElement;
+  button.type = 'button';
+  button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  button.append(svgNode(CHEVRON_DOWN_ICON, 'oc-disclosure-chevron'), el('span', undefined, label));
+  button.addEventListener('click', onClick);
+  return button;
+};
+

@@ -28,6 +28,7 @@ import {
   REFRESH_ICON,
   PENCIL_ICON,
   CHEVRON_DOWN_ICON,
+  disclosureButton,
 } from '../ui/dom.ts';
 import { renderMarkdown } from '../ui/markdown.ts';
 import {
@@ -281,14 +282,11 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       valueWrap.classList.add('oc-meta-value-long');
       const text = el('span', expandedValue ? 'oc-meta-value-text' : 'oc-meta-value-text oc-clamped', display);
       const actions = el('span', 'oc-meta-long-actions');
-      const toggle = el('button', 'oc-link-btn oc-value-toggle', expandedValue ? 'Less' : 'More') as HTMLButtonElement;
-      toggle.type = 'button';
-      toggle.setAttribute('aria-expanded', expandedValue ? 'true' : 'false');
-      toggle.addEventListener('click', () => {
+      const toggle = disclosureButton(expandedValue ? 'Collapse' : 'Expand', expandedValue, () => {
         if (expandedValue) disclosure.expandedValues.delete(custom.id);
         else disclosure.expandedValues.add(custom.id);
         options.onRepaint();
-      });
+      }, 'oc-value-toggle');
       actions.append(toggle);
       if (custom.editable) actions.append(editButtonFor(editableField));
       valueWrap.append(text, actions);
@@ -320,15 +318,17 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   const showFieldToggle = disclosure.showAllFields ? hasExtraFields : hiddenFieldCount > 0;
   if (showFieldToggle) {
     const moreWrap = el('div', 'oc-detail-more');
-    const toggle = el('button', 'oc-link-btn oc-detail-toggle', disclosure.showAllFields
-      ? 'Show fewer fields'
-      : `Show ${hiddenFieldCount} more field${hiddenFieldCount === 1 ? '' : 's'}`) as HTMLButtonElement;
-    toggle.type = 'button';
-    toggle.setAttribute('aria-expanded', disclosure.showAllFields ? 'true' : 'false');
-    toggle.addEventListener('click', () => {
-      disclosure.showAllFields = !disclosure.showAllFields;
-      options.onRepaint();
-    });
+    const toggle = disclosureButton(
+      disclosure.showAllFields
+        ? 'Show fewer fields'
+        : `Show ${hiddenFieldCount} more field${hiddenFieldCount === 1 ? '' : 's'}`,
+      disclosure.showAllFields,
+      () => {
+        disclosure.showAllFields = !disclosure.showAllFields;
+        options.onRepaint();
+      },
+      'oc-detail-toggle',
+    );
     moreWrap.append(toggle);
     detailScroll.append(moreWrap);
   }
@@ -350,13 +350,10 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
     }
     if (descriptionLong) {
-      const toggle = el('button', 'oc-link-btn oc-description-toggle', disclosure.descriptionExpanded ? 'Collapse' : 'Expand') as HTMLButtonElement;
-      toggle.type = 'button';
-      toggle.setAttribute('aria-expanded', disclosure.descriptionExpanded ? 'true' : 'false');
-      toggle.addEventListener('click', () => {
+      const toggle = disclosureButton(disclosure.descriptionExpanded ? 'Collapse' : 'Expand', disclosure.descriptionExpanded, () => {
         disclosure.descriptionExpanded = !disclosure.descriptionExpanded;
         options.onRepaint();
-      });
+      }, 'oc-description-toggle');
       descriptionWrap.append(toggle);
     }
     descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void editing.openInlineEdit(item, 'description'))));

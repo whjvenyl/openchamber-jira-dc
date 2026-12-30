@@ -263,13 +263,14 @@
     .meta-long-actions { display: inline-flex; align-items: center; gap: 6px; }
     .description-wrap.collapsed::after { content: ""; position: absolute; left: 0; right: 22px; bottom: 20px; height: 40px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--panel)); }
     .description.clamped { max-height: 190px; overflow: hidden; }
-    .description-toggle { margin-top: 4px; align-self: flex-start; }
-    .section-toggle { align-self: flex-start; padding: 0; border: 0; background: transparent; color: #8ab4ff; font: inherit; font-size: 11px; cursor: pointer; }
-    .section-toggle:hover { text-decoration: underline; }
-    .comment-body-wrap { display: flex; flex-direction: column; gap: 2px; }
+    .description-toggle { margin-top: 2px; }
+    .section-toggle, .comment-toggle { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 2px 4px; margin-inline-start: -4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.4; cursor: pointer; }
+    .section-toggle:hover, .section-toggle:focus-visible, .comment-toggle:hover, .comment-toggle:focus-visible { color: var(--fg); background: var(--hover); outline: none; }
+    .section-toggle svg, .comment-toggle svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s ease; }
+    .section-toggle[aria-expanded="true"] svg, .comment-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .comment-body-wrap { display: flex; flex-direction: column; gap: 1px; }
     .comment-body.clamped { max-height: 230px; overflow: hidden; mask-image: linear-gradient(to bottom, #000 78%, transparent); }
-    .comment-toggle { margin-inline-start: 21px; padding: 0; border: 0; background: transparent; color: #8ab4ff; font: inherit; font-size: 10.5px; cursor: pointer; }
-    .comment-toggle:hover { text-decoration: underline; }
+    .comment-toggle { margin-inline-start: 17px; }
     .comment-item-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
     .comment-action { border: 0; border-radius: 4px; padding: 1px 4px; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; cursor: pointer; }
     .comment-action:hover { color: var(--fg); background: var(--hover); }
@@ -397,7 +398,7 @@
             <li><strong>Grouped pickers and favourite filters:</strong> Scope opens with <em>Defined filters</em> (including Jira favourite filters), then <em>Boards</em>, <em>Active sprints</em> and <em>Projects</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Raw JQL and preview:</strong> type ordinary words for text search or an issue key, or start with <code class="inline">jql:</code> to pass raw JQL straight through (for example <code class="inline">jql: project = ORBIT AND statusCategory != Done</code>). The JQL preview updates below the search box.</li>
             <li><strong>Create an issue:</strong> click <em>New</em> to open the create dialog with project and issue type selectors, required-field validation, searchable people/labels pickers and checkbox multi-selects. Creating adds a fictional issue and opens its preview.</li>
-            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment; comments authored by the demo user have Edit and Delete actions with inline editing and confirmation. Long descriptions and comments clamp with Expand/Show more, and the metadata header keeps core fields visible behind Show more fields.</li>
+            <li><strong>Issue preview, links and attachments:</strong> click an issue to see the state pill, metadata, custom fields with pencils, rendered Markdown, issue links that navigate between issues, attachments with Add attachment, sub-issues, comments and pinned actions. The comment box stages files with Attach files and posts them with the comment; comments authored by the demo user have Edit and Delete actions with inline editing and confirmation. Long descriptions, custom values and comments clamp with the same chevron Expand/Collapse control as OpenChamber's native issue view, and the metadata header keeps core fields visible behind Show more fields.</li>
             <li><strong>Inline editing and comments:</strong> pencil icons edit title, description, priority, due date, story points and generic custom fields inline, while assignee, labels, components and fix versions open searchable pickers; typing <code class="inline">@</code> in the comment box inserts Jira <code class="inline">[~username]</code> mention chips.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
@@ -641,6 +642,15 @@
       const text = String(value || '').trim();
       if (text === '') return false;
       return text.length > maxChars || text.split(/\r?\n/).length > maxLines;
+    };
+    const disclosureToggle = (label, expanded, onClick, className = 'section-toggle') => {
+      const button = el('button', className);
+      button.type = 'button';
+      button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+      button.append(el('span', '', label));
+      button.addEventListener('click', onClick);
+      return button;
     };
     const tokenMatch = (text, query) => {
       const tokens = fold(query).split(/\s+/).filter(Boolean);
@@ -1594,10 +1604,7 @@
           wrap.classList.add('meta-value-long');
           const text = el('span', `meta-value-text ${expanded ? '' : 'clamped'}`.trim(), display);
           const actions = el('span', 'meta-long-actions');
-          const toggle = el('button', 'section-toggle', expanded ? 'Less' : 'More');
-          toggle.type = 'button';
-          toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-          toggle.addEventListener('click', () => {
+          const toggle = disclosureToggle(expanded ? 'Collapse' : 'Expand', expanded, () => {
             state.expandedValues[custom.id] = !expanded;
             renderPanel();
           });
@@ -1631,13 +1638,14 @@
       const hiddenFieldCount = state.showAllFields ? 0 : extraSpecs.length + (customFields.length - visibleCustom.length);
       if (state.showAllFields ? extraSpecs.length + customFields.length > 0 : hiddenFieldCount > 0) {
         const moreWrap = el('div');
-        const toggle = el('button', 'section-toggle', state.showAllFields ? 'Show fewer fields' : `Show ${hiddenFieldCount} more field${hiddenFieldCount === 1 ? '' : 's'}`);
-        toggle.type = 'button';
-        toggle.setAttribute('aria-expanded', state.showAllFields ? 'true' : 'false');
-        toggle.addEventListener('click', () => {
-          state.showAllFields = !state.showAllFields;
-          renderPanel();
-        });
+        const toggle = disclosureToggle(
+          state.showAllFields ? 'Show fewer fields' : `Show ${hiddenFieldCount} more field${hiddenFieldCount === 1 ? '' : 's'}`,
+          state.showAllFields,
+          () => {
+            state.showAllFields = !state.showAllFields;
+            renderPanel();
+          },
+        );
         moreWrap.append(toggle);
         scroll.append(moreWrap);
       }
@@ -1654,13 +1662,15 @@
         description.innerHTML = markdownToHtml(descriptionText);
         descriptionWrap.append(description, pencil('Edit description', 'description', detail.description));
         if (descriptionLong) {
-          const toggle = el('button', 'section-toggle description-toggle', state.descriptionExpanded ? 'Collapse' : 'Expand');
-          toggle.type = 'button';
-          toggle.setAttribute('aria-expanded', state.descriptionExpanded ? 'true' : 'false');
-          toggle.addEventListener('click', () => {
-            state.descriptionExpanded = !state.descriptionExpanded;
-            renderPanel();
-          });
+          const toggle = disclosureToggle(
+            state.descriptionExpanded ? 'Collapse' : 'Expand',
+            state.descriptionExpanded,
+            () => {
+              state.descriptionExpanded = !state.descriptionExpanded;
+              renderPanel();
+            },
+            'section-toggle description-toggle',
+          );
           descriptionWrap.append(toggle);
         }
       }
@@ -1688,13 +1698,14 @@
         }
         if (attachmentsAll.length === 0) list.append(el('p', 'muted', 'No attachments.'));
         if (attachmentsAll.length > 5) {
-          const toggle = el('button', 'section-toggle', state.attachmentsExpanded ? 'Show fewer attachments' : `Show all ${attachmentsAll.length} attachments`);
-          toggle.type = 'button';
-          toggle.setAttribute('aria-expanded', state.attachmentsExpanded ? 'true' : 'false');
-          toggle.addEventListener('click', () => {
-            state.attachmentsExpanded = !state.attachmentsExpanded;
-            renderPanel();
-          });
+          const toggle = disclosureToggle(
+            state.attachmentsExpanded ? 'Show fewer attachments' : `Show all ${attachmentsAll.length} attachments`,
+            state.attachmentsExpanded,
+            () => {
+              state.attachmentsExpanded = !state.attachmentsExpanded;
+              renderPanel();
+            },
+          );
           list.append(toggle);
         }
         section.append(list);
@@ -1756,13 +1767,14 @@
           list.append(row);
         }
         if (linksAll.length > 5) {
-          const toggle = el('button', 'section-toggle', state.linksExpanded ? 'Show fewer links' : `Show all ${linksAll.length} links`);
-          toggle.type = 'button';
-          toggle.setAttribute('aria-expanded', state.linksExpanded ? 'true' : 'false');
-          toggle.addEventListener('click', () => {
-            state.linksExpanded = !state.linksExpanded;
-            renderPanel();
-          });
+          const toggle = disclosureToggle(
+            state.linksExpanded ? 'Show fewer links' : `Show all ${linksAll.length} links`,
+            state.linksExpanded,
+            () => {
+              state.linksExpanded = !state.linksExpanded;
+              renderPanel();
+            },
+          );
           list.append(toggle);
         }
         section.append(list);
@@ -1878,13 +1890,15 @@
           if (longComment) {
             const wrap = el('div', 'comment-body-wrap');
             wrap.append(body);
-            const toggle = el('button', 'comment-toggle', expandedComment ? 'Show less' : 'Show more');
-            toggle.type = 'button';
-            toggle.setAttribute('aria-expanded', expandedComment ? 'true' : 'false');
-            toggle.addEventListener('click', () => {
-              state.expandedComments[comment.id] = !expandedComment;
-              renderPanel();
-            });
+            const toggle = disclosureToggle(
+              expandedComment ? 'Collapse' : 'Expand',
+              expandedComment,
+              () => {
+                state.expandedComments[comment.id] = !expandedComment;
+                renderPanel();
+              },
+              'comment-toggle',
+            );
             wrap.append(toggle);
             article.append(wrap);
           } else {

@@ -255,14 +255,15 @@ describe('comment form attachments', () => {
     await waitFor(() => container.querySelector('.oc-comment-toggle') !== null, 'comment expand toggle');
     expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(true);
     const showMore = container.querySelector<HTMLButtonElement>('.oc-comment-toggle')!;
-    expect(showMore.textContent).toBe('Show more');
+    expect(showMore.textContent).toBe('Expand');
+    expect(showMore.classList.contains('oc-disclosure')).toBe(true);
     expect(showMore.getAttribute('aria-expanded')).toBe('false');
     showMore.click();
     repaint();
     expect(disclosure.expandedComments.has('long-1')).toBe(true);
     expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(false);
     const showLess = container.querySelector<HTMLButtonElement>('.oc-comment-toggle')!;
-    expect(showLess.textContent).toBe('Show less');
+    expect(showLess.textContent).toBe('Collapse');
     showLess.click();
     repaint();
     expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(true);

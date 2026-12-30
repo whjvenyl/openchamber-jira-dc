@@ -6,7 +6,7 @@ import type { GuestTrackerItem } from '@openchamber/sdk';
 
 import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
-import { el } from '../ui/dom.ts';
+import { disclosureButton, el } from '../ui/dom.ts';
 import { formatBytes, isImageMime, VISIBLE_ATTACHMENTS } from '../model/index.ts';
 import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
 
@@ -267,17 +267,15 @@ export const createAttachmentController = (
             : attachments;
           paintRows(visible, listBox, item, seq);
           if (attachments.length > VISIBLE_ATTACHMENTS) {
-            const toggle = el(
-              'button',
-              'oc-link-btn oc-section-toggle',
+            const toggle = disclosureButton(
               expandedState.attachmentsExpanded ? 'Show fewer attachments' : `Show all ${attachments.length} attachments`,
-            ) as HTMLButtonElement;
-            toggle.type = 'button';
-            toggle.setAttribute('aria-expanded', expandedState.attachmentsExpanded ? 'true' : 'false');
-            toggle.addEventListener('click', () => {
-              expandedState.attachmentsExpanded = !expandedState.attachmentsExpanded;
-              paintList();
-            });
+              expandedState.attachmentsExpanded,
+              () => {
+                expandedState.attachmentsExpanded = !expandedState.attachmentsExpanded;
+                paintList();
+              },
+              'oc-section-toggle',
+            );
             listBox.append(toggle);
           }
         };

@@ -4,7 +4,7 @@
 import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk';
 
 import type { PanelClient } from '../client/api.ts';
-import { el, relatedButton } from '../ui/dom.ts';
+import { disclosureButton, el, relatedButton } from '../ui/dom.ts';
 import { VISIBLE_ISSUE_LINKS } from '../model/index.ts';
 
 export type LinksControllerOptions = {
@@ -57,17 +57,15 @@ export const createLinksController = (options: LinksControllerOptions) => {
           body.append(row);
         }
         if (answer.links.length > VISIBLE_ISSUE_LINKS) {
-          const toggle = el(
-            'button',
-            'oc-link-btn oc-section-toggle',
+          const toggle = disclosureButton(
             expandedState.linksExpanded ? 'Show fewer links' : `Show all ${answer.links.length} links`,
-          ) as HTMLButtonElement;
-          toggle.type = 'button';
-          toggle.setAttribute('aria-expanded', expandedState.linksExpanded ? 'true' : 'false');
-          toggle.addEventListener('click', () => {
-            expandedState.linksExpanded = !expandedState.linksExpanded;
-            paintLinks();
-          });
+            expandedState.linksExpanded,
+            () => {
+              expandedState.linksExpanded = !expandedState.linksExpanded;
+              paintLinks();
+            },
+            'oc-section-toggle',
+          );
           body.append(toggle);
         }
       };

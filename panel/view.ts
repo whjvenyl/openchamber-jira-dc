@@ -409,6 +409,36 @@ export const applyCommentMentions = (text: string, mentions: ReadonlyMap<string,
   return result;
 };
 
+export type RecentPerson = { username: string; name: string };
+export const MAX_RECENT_PEOPLE = 5;
+
+export const recentPeopleKey = (accountName: string | null): string => `jira:recent-people:${accountName?.trim() || 'anon'}`;
+
+export const parseRecentPeople = (value: unknown): RecentPerson[] => {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: RecentPerson[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const username = typeof record.username === 'string' ? record.username.trim().slice(0, 128) : '';
+    if (username === '' || seen.has(username.toLowerCase())) continue;
+    seen.add(username.toLowerCase());
+    const name = typeof record.name === 'string' && record.name.trim() !== '' ? record.name.trim().slice(0, 256) : username;
+    result.push({ username, name });
+    if (result.length >= MAX_RECENT_PEOPLE) break;
+  }
+  return result;
+};
+
+export const rememberRecentPerson = (list: readonly RecentPerson[], person: RecentPerson): RecentPerson[] => {
+  const username = person.username.trim();
+  if (username === '') return [...list];
+  const name = person.name.trim() || username;
+  const rest = list.filter((entry) => entry.username.toLowerCase() !== username.toLowerCase());
+  return [{ username, name }, ...rest].slice(0, MAX_RECENT_PEOPLE);
+};
+
 export const recentKey = (accountName: string | null): string => `jira:recent:${accountName?.trim() || 'anon'}`;
 
 export const shouldStoreRecent = (value: string): boolean => {

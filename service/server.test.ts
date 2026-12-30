@@ -67,7 +67,7 @@ describe('Jira tracker service server', () => {
       expect(comment.status).toBe(200);
       const labels = await app.request('/edit/labels', { method: 'POST', headers: auth, body: '{"query":"back"}' });
       expect(labels.status).toBe(200);
-      for (const path of ['/edit/update', '/edit/projects', '/edit/people']) {
+      for (const path of ['/edit/update', '/edit/projects', '/edit/people', '/edit/me']) {
         const reply = await app.request(path, { method: 'POST', headers: auth, body: '{}' });
         expect(reply.status).toBe(200);
         expect(await reply.json()).toMatchObject({ ok: true, data: { path } });

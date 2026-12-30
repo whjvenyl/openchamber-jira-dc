@@ -44,6 +44,7 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown; editme
     calls.push({ method, url, headers, ...(body !== undefined ? { body } : {}) });
     const path = new URL(url).pathname;
     if (method === 'GET' && path.endsWith('/rest/api/2/field')) return json(fieldCatalog);
+    if (method === 'GET' && path.endsWith('/rest/api/2/myself')) return json({ name: 'arivera', displayName: 'Rivera Alex' });
     if (method === 'GET' && path.endsWith('/rest/api/2/project')) {
       return json([{ id: '10001', key: 'PROJ', name: 'Project One' }, { id: '10002', key: 'ENG', name: 'Engineering' }, { key: '' }]);
     }
@@ -297,6 +298,15 @@ describe('Jira panel editing service', () => {
     const malformed = await editing.handle('/edit/update', '{not json');
     expect(malformed.status).toBe(400);
     expect(malformed.body).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+  });
+
+  test('reads the current user for the pinned Assigned to me option and caches it', async () => {
+    const { calls, editing } = fakeJira();
+    const first = await editing.handle('/edit/me', JSON.stringify({ issueUrl }));
+    expect(first).toEqual({ status: 200, body: { ok: true, data: { user: { username: 'arivera', name: 'Rivera Alex' } } } });
+    const second = await editing.handle('/edit/me', JSON.stringify({ issueUrl }));
+    expect(second.status).toBe(200);
+    expect(calls.filter((call) => call.url.endsWith('/rest/api/2/myself'))).toHaveLength(1);
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

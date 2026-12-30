@@ -37,6 +37,7 @@ export type EditingHandler = (path: string, body: string) => Promise<EditingRepl
 export type EditOption = { id: string; name: string };
 export type EditProject = { key: string; name: string };
 export type EditPerson = { username: string; name: string };
+export type EditUser = { username: string; name: string };
 export type EditMeta = {
   identifier: string;
   summary: string;
@@ -245,6 +246,7 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
   const projectCache = new Map<string, { projects: EditProject[]; expiresAt: number }>();
   const peopleCache = new Map<string, { people: EditPerson[]; expiresAt: number }>();
   const labelCache = new Map<string, { labels: string[]; expiresAt: number }>();
+  const meCache = new Map<string, { user: EditUser; expiresAt: number }>();
 
   const readToken = async (): Promise<string> => {
     let settings: Record<string, string> = {};
@@ -716,6 +718,23 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
     return { labels: list };
   };
 
+  const me = async (input: unknown): Promise<{ user: EditUser }> => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const cached = meCache.get(server);
+    if (cached && cached.expiresAt > Date.now()) return { user: cached.user };
+    const token = await readToken();
+    const payload = await api(server, token, 'GET', '/rest/api/2/myself');
+    if (!isRecord(payload)) throw new EditingError('Jira answered an invalid user record.', 502, 'JIRA_MALFORMED');
+    const username = (textOf(payload.name) ?? textOf(payload.key) ?? textOf(payload.accountId) ?? '').trim();
+    if (username === '') throw new EditingError('Jira answered a user without a username.', 502, 'JIRA_MALFORMED');
+    const name = (textOf(payload.displayName)?.trim() ?? textOf(payload.emailAddress)?.trim() ?? username) || username;
+    const user: EditUser = { username: truncate(username, 128), name: truncate(name, 256) };
+    meCache.set(server, { user, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
+    return { user };
+  };
+
   const comment = async (input: unknown): Promise<{ identifier: string; commentId: string }> => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -766,6 +785,10 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
         if (path === '/edit/labels') {
           const input = JSON.parse(rawBody) as unknown;
           return { status: 200, body: { ok: true, data: await labels(input) } };
+        }
+        if (path === '/edit/me') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await me(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: 'Unknown Jira edit route.', code: 'NOT_FOUND' } } };
       } catch (error) {

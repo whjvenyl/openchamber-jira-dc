@@ -182,6 +182,7 @@
     .choice-footer { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--border); }
     .choice-footer .spacer { flex: 1 1 auto; }
     .choice-create .choice-option-label { color: #8ab4ff; }
+    .choice-group { padding: 7px 8px 3px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
     .person { display: inline-flex; align-items: center; gap: 5px; }
     .labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
     .label-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
@@ -323,7 +324,7 @@
             <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
             <li><strong>Issue peek &amp; inline edit:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions. Use the pencil icons in the header, description or metadata rows to edit title, description, assignee, priority, labels or due date in place.</li>
-            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee, labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service, and typing <code class="inline">@</code> opens a mention picker that inserts Jira <code class="inline">[~username]</code> mentions.</li>
+            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee (with pinned Assigned to me, Unassigned and recently used people), labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service, and typing <code class="inline">@</code> opens a mention picker that inserts Jira <code class="inline">[~username]</code> mentions.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
         </aside>
@@ -340,7 +341,7 @@
         <article class="feature"><h3>Saved quick filters</h3><p>Save the current project, state, person and search as a named view per account. Duplicate or default views can't be saved; apply and remove saved views beside the built-in presets.</p></article>
         <article class="feature"><h3>Readable issue preview</h3><p>State pill, mono key, metadata rows, labels as chips, branch hint, safe Markdown rendering, clickable sub-issues with progress and a comments thread with avatars.</p></article>
         <article class="feature"><h3>Comments, both ways</h3><p>Leave a comment in Markdown from the panel; the service converts it to Jira wiki markup. Empty threads show “No comments yet.”</p></article>
-        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), priority, due date and story points inline; assignee, labels, components and fix versions open searchable pickers, with Jira field errors mapped to names.</p></article>
+        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), priority, due date and story points inline; assignee (with pinned Assigned to me, Unassigned and recently used people), labels, components and fix versions open searchable pickers, with Jira field errors mapped to names.</p></article>
         <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
       </div>
     </section>
@@ -357,7 +358,7 @@
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
         <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, priority, due date and story points.</figcaption></figure>
         <figure><img src="screenshots/label-picker.png" alt="Searchable label picker with checkboxes and create row" loading="lazy" /><figcaption>Labels open a searchable multi-select picker with free-text creation.</figcaption></figure>
-        <figure><img src="screenshots/assignee-picker.png" alt="Searchable people picker for the assignee field" loading="lazy" /><figcaption>Assignee opens the searchable People picker with username hints.</figcaption></figure>
+        <figure><img src="screenshots/assignee-picker.png" alt="Searchable people picker for the assignee field" loading="lazy" /><figcaption>Assignee opens the searchable People picker with pinned Assigned to me / Unassigned, Recently used and People groups.</figcaption></figure>
         <figure><img src="screenshots/mention-picker.png" alt="Mention suggestions while typing in the comment box" loading="lazy" /><figcaption>Typing @ in a comment opens mention suggestions and posts Jira <code class="inline">[~username]</code> mentions.</figcaption></figure>
       </div>
     </section>
@@ -404,6 +405,9 @@
       { username: 'arivera2', name: 'Rivera Alexandra' },
       { username: 'x2', name: 'X Two' },
     ];
+    const currentUser = { username: 'arivera', name: 'Rivera Alex' };
+    const recentPeople = ['mchen', 'pnovak'];
+
     const stateLook = {
       todo: { color: 'var(--success)', icon: 'circle' },
       'in-progress': { color: 'var(--info)', icon: 'progress' },
@@ -884,8 +888,27 @@
       let options = [];
       let selected = new Set();
       if (field === 'assignee') {
-        selected.add(issue.assignee === 'Unassigned' ? '__unassigned__' : `user:${(people.find((person) => person.name === issue.assignee) || {}).username || ''}`);
-        options = [{ id: '__unassigned__', label: 'Unassigned' }, ...people.map((person) => ({ id: `user:${person.username}`, label: person.name, hint: person.username }))];
+        const matchedPerson = people.find((person) => person.name === issue.assignee);
+        selected = new Set([
+          issue.assignee === 'Unassigned' || issue.assignee === ''
+            ? '__unassigned__'
+            : (issue.assignee === currentUser.name ? '__me__' : `user:${matchedPerson ? matchedPerson.username : ''}`),
+        ]);
+        const recent = recentPeople
+          .map((username) => people.find((person) => person.username === username))
+          .filter(Boolean);
+        const shown = new Set(['arivera', ...recent.map((person) => person.username)]);
+        options = [
+          { id: 'group:pinned', label: 'Pinned', disabled: true },
+          { id: '__me__', label: 'Assigned to me', hint: currentUser.name },
+          { id: '__unassigned__', label: 'Unassigned' },
+          ...(recent.length > 0 ? [
+            { id: 'group:recent', label: 'Recently used', disabled: true },
+            ...recent.map((person) => ({ id: `user:${person.username}`, label: person.name, hint: person.username })),
+          ] : []),
+          { id: 'group:people', label: 'People', disabled: true },
+          ...people.filter((person) => !shown.has(person.username)).map((person) => ({ id: `user:${person.username}`, label: person.name, hint: person.username })),
+        ];
       } else if (field === 'labels') {
         selected = new Set(issue.labels || []);
         const known = new Set(issue.labels || []);
@@ -906,10 +929,21 @@
         list.replaceChildren();
         const tokens = fold(query).split(/\s+/).filter(Boolean);
         let count = 0;
+        let currentHeader = null;
+        let headerAdded = false;
         for (const option of options) {
           if (option.id.startsWith('create:')) continue;
+          if (option.disabled) {
+            currentHeader = option;
+            headerAdded = false;
+            continue;
+          }
           const text = fold(`${option.label} ${option.hint || ''} ${option.id.replace(/^user:/, '')}`);
           if (tokens.length > 0 && !tokens.every((token) => text.includes(token))) continue;
+          if (currentHeader && !headerAdded) {
+            list.append(el('div', 'choice-group', currentHeader.label));
+            headerAdded = true;
+          }
           const row = el('button', `choice-option ${selected.has(option.id) ? 'selected' : ''}`);
           row.append(el('span', 'choice-option-label', option.label));
           if (option.hint) row.append(el('span', 'choice-option-hint', option.hint));
@@ -946,7 +980,9 @@
       };
       const applyPopup = (option) => {
         if (field === 'assignee') {
-          issue.assignee = option.id === '__unassigned__' ? 'Unassigned' : option.label;
+          issue.assignee = option.id === '__unassigned__'
+            ? 'Unassigned'
+            : option.id === '__me__' ? currentUser.name : option.label;
           closeChoicePopup();
           renderPanel();
           return;

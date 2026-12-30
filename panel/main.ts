@@ -34,16 +34,20 @@ import {
   MAX_SAVED_FILTERS,
   mergePersonOptions,
   mergeProjectOptions,
+  parseRecentPeople,
   parseSavedQuickFilters,
   personOptionsFrom,
   presetMatchesSnapshot,
   quickFilterMatchesSnapshot,
   projectOptionsFrom,
+  recentPeopleKey,
   removeSavedQuickFilter,
+  rememberRecentPerson,
   savedFiltersKey,
   upsertSavedQuickFilter,
   type PersonOption,
   type ProjectOption,
+  type RecentPerson,
   type SavedQuickFilter,
   type SavedQuickFilterPerson,
   stateLook,
@@ -96,6 +100,9 @@ let activeSavedFilter: string | null = null;
 let saveFilterOpen = false;
 let saveFilterName = '';
 let savedFilterSeq = 0;
+let recentPeople: RecentPerson[] = [];
+let currentUser: { username: string; name: string } | null = null;
+let currentUserKey: string | null = null;
 
 type EditOption = { id: string; name: string };
 type EditMeta = {
@@ -1256,6 +1263,22 @@ const hydrateRecent = async (): Promise<void> => {
   paintRecent();
 };
 
+const hydrateRecentPeople = async (): Promise<void> => {
+  try {
+    recentPeople = parseRecentPeople(await host.storage.get(recentPeopleKey(accountName)));
+  } catch {
+    recentPeople = [];
+  }
+};
+
+const persistRecentPeople = async (): Promise<void> => {
+  try {
+    await host.storage.set(recentPeopleKey(accountName), recentPeople);
+  } catch {
+    // storage is optional for this view
+  }
+};
+
 const hydrateSavedFilters = async (): Promise<void> => {
   try {
     savedFilters = parseSavedQuickFilters(await host.storage.get(savedFiltersKey(accountName)));
@@ -1598,6 +1621,30 @@ const applyFieldUpdate = async (
   await selectItem(item.identifier);
 };
 
+const serverKeyOf = (item: GuestTrackerItem): string => {
+  try {
+    const url = new URL(item.url);
+    const lower = url.pathname.toLowerCase();
+    const browse = lower.indexOf('/browse/');
+    return `${url.origin}${browse >= 0 ? url.pathname.slice(0, browse) : ''}`;
+  } catch {
+    return item.url;
+  }
+};
+
+const loadCurrentUser = async (item: GuestTrackerItem): Promise<{ username: string; name: string } | null> => {
+  const key = serverKeyOf(item);
+  if (currentUser && currentUserKey === key) return currentUser;
+  try {
+    const answer = await serviceCall<{ user: { username: string; name: string } }>('/edit/me', { issueUrl: item.url });
+    currentUser = answer.user;
+    currentUserKey = key;
+    return currentUser;
+  } catch {
+    return null;
+  }
+};
+
 const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anchor: HTMLElement): Promise<void> => {
   if (!connected || !selected) return;
   const meta = await loadInlineMeta(item);
@@ -1608,11 +1655,61 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
   }
   if (field === 'assignee') {
     await loadPeopleCatalog();
-    const currentId = meta.assignee === '' ? '__unassigned__' : `user:${meta.assignee}`;
-    const options: ChoiceOption[] = [
-      { id: '__unassigned__', label: 'Unassigned', selected: currentId === '__unassigned__' },
-      ...peopleCatalog.map((option) => ({ ...option, selected: option.id === currentId })),
-    ];
+    const me = await loadCurrentUser(item);
+    const meLower = me?.username.toLowerCase() ?? null;
+    const currentLower = meta.assignee.toLowerCase();
+    const pinned: ChoiceOption[] = [];
+    if (me) {
+      pinned.push({
+        id: '__me__',
+        label: 'Assigned to me',
+        hint: me.name,
+        selected: meta.assignee !== '' && currentLower === meLower,
+      });
+    }
+    pinned.push({ id: '__unassigned__', label: 'Unassigned', selected: meta.assignee === '' });
+
+    const recentOptions: ChoiceOption[] = [];
+    const seenPeople = new Set<string>();
+    if (meLower) seenPeople.add(`user:${meLower}`);
+    for (const person of recentPeople) {
+      const id = `user:${person.username}`;
+      if (seenPeople.has(id.toLowerCase())) continue;
+      seenPeople.add(id.toLowerCase());
+      recentOptions.push({
+        id,
+        label: person.name,
+        hint: person.username,
+        selected: meta.assignee !== '' && person.username.toLowerCase() === currentLower,
+      });
+      if (recentOptions.length >= 5) break;
+    }
+    const peopleOptions: ChoiceOption[] = peopleCatalog
+      .filter((option) => option.id.startsWith('user:'))
+      .filter((option) => !seenPeople.has(option.id.toLowerCase()))
+      .map((option) => ({
+        ...option,
+        selected: meta.assignee !== '' && option.id.slice(5).toLowerCase() === currentLower,
+      }));
+    if (meta.assignee !== '' && !pinned.some((option) => option.selected)
+      && !recentOptions.some((option) => option.selected)
+      && !peopleOptions.some((option) => option.selected)) {
+      peopleOptions.unshift({
+        id: `user:${meta.assignee}`,
+        label: meta.assigneeLabel ?? meta.assignee,
+        hint: meta.assignee,
+        selected: true,
+      });
+    }
+    const options: ChoiceOption[] = [];
+    const pushGroup = (id: string, label: string, entries: ChoiceOption[]): void => {
+      if (entries.length === 0) return;
+      options.push({ id: `group:${id}`, label, disabled: true }, ...entries);
+    };
+    pushGroup('pinned', 'Pinned', pinned);
+    pushGroup('recent', 'Recently used', recentOptions);
+    pushGroup('people', 'People', peopleOptions);
+
     openChoicePopover({
       anchor,
       placeholder: 'Search people',
@@ -1637,13 +1734,31 @@ const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anc
             peopleCatalog = mergePersonOptions(peopleCatalog, incoming);
             updatePeopleSelect();
           }
-          return incoming.map((option) => ({ ...option, selected: option.id === currentId }));
+          return incoming.map((option) => ({
+            ...option,
+            selected: meta.assignee !== '' && option.id.slice(5).toLowerCase() === currentLower,
+          }));
         } catch {
           return [];
         }
       },
       onPick: (option) => {
-        const username = option.id === '__unassigned__' ? '' : option.id.replace(/^user:/, '');
+        let username = '';
+        let personName = '';
+        if (option.id === '__unassigned__') {
+          username = '';
+        } else if (option.id === '__me__') {
+          if (!me) return;
+          username = me.username;
+          personName = me.name;
+        } else {
+          username = option.id.replace(/^user:/, '');
+          personName = option.label;
+        }
+        if (username !== '' && (!me || username.toLowerCase() !== me.username.toLowerCase())) {
+          recentPeople = rememberRecentPerson(recentPeople, { username, name: personName || username });
+          void persistRecentPeople();
+        }
         void applyFieldUpdate(item, 'assignee', username, 'assignee').catch((error) => {
           void host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
         });
@@ -2419,6 +2534,7 @@ host.onReady((context: HostReadyContext) => {
   }).catch(() => {});
   void hydrateRecent();
   void hydrateSavedFilters();
+  void hydrateRecentPeople();
   void reload();
 });
 
@@ -2429,6 +2545,7 @@ host.onConnection((connection) => {
   applyButton.update({ disabled: !connected || !!latestPreview.warning || !latestPreview.jql });
   void hydrateRecent();
   void hydrateSavedFilters();
+  void hydrateRecentPeople();
   if (!connection.connected) {
     closeSaveFilter();
     items = [];

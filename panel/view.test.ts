@@ -7,6 +7,10 @@ import {
   dedupeRecent,
   detailMetaRows,
   issueKeyFromInput,
+  MAX_RECENT_PEOPLE,
+  parseRecentPeople,
+  recentPeopleKey,
+  rememberRecentPerson,
   groupSelectOptions,
   hasActivePanelFilters,
   MAX_SAVED_FILTERS,
@@ -181,6 +185,30 @@ describe('Jira rail panel helpers', () => {
     expect(shouldStoreRecent('My open')).toBe(false);
     expect(dedupeRecent(['a', 'b', 'c'], 'b')).toEqual(['b', 'a', 'c']);
     expect(dedupeRecent(['a', 'b', 'c'], 'd')).toEqual(['d', 'a', 'b']);
+  });
+
+  test('sanitizes and remembers recently used assignee people per account', () => {
+    expect(recentPeopleKey('Mona')).toBe('jira:recent-people:Mona');
+    expect(recentPeopleKey(null)).toBe('jira:recent-people:anon');
+    const parsed = parseRecentPeople([
+      { username: 'arivera', name: 'Rivera Alex' },
+      { username: 'ARIVERA', name: 'Duplicate' },
+      { username: '', name: 'Bad' },
+      'bad',
+      { username: 'mchen', name: '' },
+    ]);
+    expect(parsed).toEqual([
+      { username: 'arivera', name: 'Rivera Alex' },
+      { username: 'mchen', name: 'mchen' },
+    ]);
+    let recent = parsed;
+    for (let index = 0; index < 7; index += 1) {
+      recent = rememberRecentPerson(recent, { username: `user${index}`, name: `User ${index}` });
+    }
+    expect(recent).toHaveLength(MAX_RECENT_PEOPLE);
+    expect(recent[0]).toEqual({ username: 'user6', name: 'User 6' });
+    expect(rememberRecentPerson(recent, { username: 'USER3', name: 'User Three' })[0]).toEqual({ username: 'USER3', name: 'User Three' });
+    expect(rememberRecentPerson(recent, { username: '   ', name: 'Bad' })).toEqual(recent);
   });
 
   test('extracts issue keys from bare keys and pasted Jira URLs only', () => {

@@ -1,29 +1,42 @@
 // Avatars for the account card are embedded as data URLs because the host's
 // renderer may not trust a self-hosted Jira certificate or reach its cookie-
-// protected avatar endpoint. A single fetch at connect time keeps the stored
-// account self-contained, and initials are used when Jira cannot be read
-// anonymously (or the image does not fit the 2 KB tracker field limit).
+// protected avatar endpoint. This follows the same service-side pattern as the
+// Bitbucket Data Center extension's image proxy: validate the origin and
+// context path, follow only same-origin redirects, cap the size and answer a
+// data URL. The tracker service has no credential of its own, so the fetch is
+// anonymous; when Jira requires a login we fall back to initials instead.
 
 import fs from 'node:fs';
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
 
 export type AvatarBytes = { bytes: Buffer; contentType: string };
-export type AvatarFetcher = (url: string) => Promise<AvatarBytes | null>;
+export type AvatarFetcher = (url: string, server: string) => Promise<AvatarBytes | null>;
+
+const MAX_IMAGE_BYTES = 2_000_000;
+const IMAGE_TIMEOUT_MS = 4_000;
+const MAX_REDIRECTS = 3;
 
 const CA_PATHS = [
   '/etc/ssl/certs/ca-certificates.crt',
   '/etc/pki/tls/certs/ca-bundle.crt',
+  '/etc/ssl/ca-bundle.pem',
   '/etc/ssl/cert.pem',
-  '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem',
 ];
 
 let cachedCa: string[] | null = null;
 const systemCa = (): string[] => {
   if (cachedCa) return cachedCa;
   const list = [...tls.rootCertificates];
-  const files = [process.env.NODE_EXTRA_CA_CERTS, ...CA_PATHS].filter((value): value is string => typeof value === 'string' && value !== '');
+  const files = [
+    process.env.NODE_EXTRA_CA_CERTS,
+    process.env.SSL_CERT_FILE,
+    `${process.env.HOME ?? ''}/.config/opencode/certs/ca-bundle.crt`,
+    `${process.env.HOME ?? ''}/.config/openchamber/certs/ca-bundle.crt`,
+    ...CA_PATHS,
+  ].filter((value): value is string => typeof value === 'string' && value !== '');
   for (const path of files) {
     try {
       const pem = fs.readFileSync(path, 'utf8');
@@ -36,70 +49,139 @@ const systemCa = (): string[] => {
   return list;
 };
 
-const fetchOnce = (url: string, timeoutMs: number, depth: number): Promise<AvatarBytes | null> => new Promise((resolve) => {
-  let parsed: URL;
+const matchesServer = (target: URL, server: string): boolean => {
   try {
-    parsed = new URL(url);
+    const base = new URL(server);
+    if (target.origin !== base.origin) return false;
+    const prefix = base.pathname.replace(/\/+$/, '');
+    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
   } catch {
-    resolve(null);
-    return;
+    return false;
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    resolve(null);
-    return;
+};
+
+const validateUrl = (raw: string, server: string): URL | null => {
+  if (raw.length > 4_096) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
   }
-  const client = parsed.protocol === 'https:' ? https : http;
+  if (url.username || url.password) return null;
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  url.hash = '';
+  return matchesServer(url, server) ? url : null;
+};
+
+export type AvatarBinaryAnswer = { status: number; headers: IncomingHttpHeaders; body: Buffer };
+export type AvatarBinaryRequester = (url: URL, headers: Record<string, string>) => Promise<AvatarBinaryAnswer>;
+
+const requestBinary = (url: URL, headers: Record<string, string>): Promise<AvatarBinaryAnswer> => new Promise((resolve, reject) => {
   let settled = false;
-  const finish = (value: AvatarBytes | null) => {
+  const fail = (error: Error) => {
     if (settled) return;
     settled = true;
-    resolve(value);
+    reject(error);
   };
-  const request = client.get(parsed, {
-    headers: { accept: 'image/*', 'user-agent': 'OpenChamber-Jira' },
-    ...(parsed.protocol === 'https:' ? { ca: systemCa() } : {}),
-    timeout: timeoutMs,
-  }, (response) => {
+  const client = url.protocol === 'https:' ? https : http;
+  const request = client.get(url, {
+    headers,
+    timeout: IMAGE_TIMEOUT_MS,
+    ...(url.protocol === 'https:' ? { ca: systemCa() } : {}),
+  }, (response: IncomingMessage) => {
     const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400 && typeof response.headers.location === 'string' && depth < 3) {
+    if (status >= 300 && status < 400) {
       response.resume();
-      const next = new URL(response.headers.location, parsed).href;
-      void fetchOnce(next, timeoutMs, depth + 1).then(finish);
+      if (!settled) {
+        settled = true;
+        resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+      }
       return;
     }
-    if (status !== 200) {
+    if (status < 200 || status >= 300) {
       response.resume();
-      finish(null);
+      fail(new Error(`image host answered ${status}`));
       return;
     }
-    const contentType = String(response.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-    if (!contentType.startsWith('image/')) {
+    const mime = String(response.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!mime.startsWith('image/')) {
       response.resume();
-      finish(null);
+      fail(new Error('not an image'));
+      return;
+    }
+    const declared = Number(response.headers['content-length'] ?? '0');
+    if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
+      response.destroy();
+      fail(new Error('image too large'));
       return;
     }
     const chunks: Buffer[] = [];
     let size = 0;
     response.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 200_000) {
-        request.destroy();
-        finish(null);
+      if (size > MAX_IMAGE_BYTES) {
+        response.destroy();
+        fail(new Error('image too large'));
         return;
       }
       chunks.push(chunk);
     });
-    response.on('end', () => finish({ bytes: Buffer.concat(chunks), contentType }));
-    response.on('error', () => finish(null));
+    response.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+    });
+    response.on('error', () => fail(new Error('image read failed')));
   });
   request.on('timeout', () => {
     request.destroy();
-    finish(null);
+    fail(new Error('image timeout'));
   });
-  request.on('error', () => finish(null));
+  request.on('error', () => fail(new Error('image request failed')));
 });
 
-export const fetchAvatarBytes: AvatarFetcher = (url) => fetchOnce(url, 3_500, 0);
+export const fetchAvatarBytes = async (
+  rawUrl: string,
+  server: string,
+  options: { binary?: AvatarBinaryRequester } = {},
+): Promise<AvatarBytes | null> => {
+  let target = validateUrl(rawUrl, server);
+  if (!target) return null;
+  const seen = new Set<string>();
+  const ask = options.binary ?? requestBinary;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (seen.has(target.href)) return null;
+    seen.add(target.href);
+    let answer: AvatarBinaryAnswer;
+    try {
+      answer = await ask(target, {
+        accept: 'image/*,*/*;q=0.8',
+        'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Jira Data Center)',
+      });
+    } catch {
+      return null;
+    }
+    if (answer.status >= 300 && answer.status < 400) {
+      const location = answer.headers.location;
+      if (typeof location !== 'string' || location === '') return null;
+      let next: URL;
+      try {
+        next = new URL(location, target);
+      } catch {
+        return null;
+      }
+      target = validateUrl(next.href, server);
+      if (!target) return null;
+      continue;
+    }
+    if (answer.status < 200 || answer.status >= 300) return null;
+    const mime = String(answer.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!mime.startsWith('image/') || answer.body.length === 0 || answer.body.length > MAX_IMAGE_BYTES) return null;
+    return { bytes: answer.body, contentType: mime };
+  }
+  return null;
+};
 
 const MIME_BY_TYPE: Record<string, string> = {
   'image/png': 'image/png',

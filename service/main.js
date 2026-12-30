@@ -1412,18 +1412,27 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
+var MAX_IMAGE_BYTES = 2000000;
+var IMAGE_TIMEOUT_MS = 4000;
+var MAX_REDIRECTS = 3;
 var CA_PATHS = [
   "/etc/ssl/certs/ca-certificates.crt",
   "/etc/pki/tls/certs/ca-bundle.crt",
-  "/etc/ssl/cert.pem",
-  "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+  "/etc/ssl/ca-bundle.pem",
+  "/etc/ssl/cert.pem"
 ];
 var cachedCa = null;
 var systemCa = () => {
   if (cachedCa)
     return cachedCa;
   const list = [...tls.rootCertificates];
-  const files = [process.env.NODE_EXTRA_CA_CERTS, ...CA_PATHS].filter((value) => typeof value === "string" && value !== "");
+  const files = [
+    process.env.NODE_EXTRA_CA_CERTS,
+    process.env.SSL_CERT_FILE,
+    `${process.env.HOME ?? ""}/.config/opencode/certs/ca-bundle.crt`,
+    `${process.env.HOME ?? ""}/.config/openchamber/certs/ca-bundle.crt`,
+    ...CA_PATHS
+  ].filter((value) => typeof value === "string" && value !== "");
   for (const path of files) {
     try {
       const pem = fs.readFileSync(path, "utf8");
@@ -1434,70 +1443,141 @@ var systemCa = () => {
   cachedCa = list;
   return list;
 };
-var fetchOnce = (url, timeoutMs, depth) => new Promise((resolve) => {
-  let parsed;
+var matchesServer = (target, server) => {
   try {
-    parsed = new URL(url);
+    const base = new URL(server);
+    if (target.origin !== base.origin)
+      return false;
+    const prefix = base.pathname.replace(/\/+$/, "");
+    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
   } catch {
-    resolve(null);
-    return;
+    return false;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    resolve(null);
-    return;
+};
+var validateUrl = (raw, server) => {
+  if (raw.length > 4096)
+    return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
   }
-  const client = parsed.protocol === "https:" ? https : http;
+  if (url.username || url.password)
+    return null;
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    return null;
+  url.hash = "";
+  return matchesServer(url, server) ? url : null;
+};
+var requestBinary = (url, headers) => new Promise((resolve, reject) => {
   let settled = false;
-  const finish = (value) => {
+  const fail = (error) => {
     if (settled)
       return;
     settled = true;
-    resolve(value);
+    reject(error);
   };
-  const request = client.get(parsed, {
-    headers: { accept: "image/*", "user-agent": "OpenChamber-Jira" },
-    ...parsed.protocol === "https:" ? { ca: systemCa() } : {},
-    timeout: timeoutMs
+  const client = url.protocol === "https:" ? https : http;
+  const request = client.get(url, {
+    headers,
+    timeout: IMAGE_TIMEOUT_MS,
+    ...url.protocol === "https:" ? { ca: systemCa() } : {}
   }, (response) => {
     const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400 && typeof response.headers.location === "string" && depth < 3) {
+    if (status >= 300 && status < 400) {
       response.resume();
-      const next = new URL(response.headers.location, parsed).href;
-      fetchOnce(next, timeoutMs, depth + 1).then(finish);
+      if (!settled) {
+        settled = true;
+        resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+      }
       return;
     }
-    if (status !== 200) {
+    if (status < 200 || status >= 300) {
       response.resume();
-      finish(null);
+      fail(new Error(`image host answered ${status}`));
       return;
     }
-    const contentType = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!contentType.startsWith("image/")) {
+    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/")) {
       response.resume();
-      finish(null);
+      fail(new Error("not an image"));
+      return;
+    }
+    const declared = Number(response.headers["content-length"] ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
+      response.destroy();
+      fail(new Error("image too large"));
       return;
     }
     const chunks = [];
     let size = 0;
     response.on("data", (chunk) => {
       size += chunk.length;
-      if (size > 200000) {
-        request.destroy();
-        finish(null);
+      if (size > MAX_IMAGE_BYTES) {
+        response.destroy();
+        fail(new Error("image too large"));
         return;
       }
       chunks.push(chunk);
     });
-    response.on("end", () => finish({ bytes: Buffer.concat(chunks), contentType }));
-    response.on("error", () => finish(null));
+    response.on("end", () => {
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+    });
+    response.on("error", () => fail(new Error("image read failed")));
   });
   request.on("timeout", () => {
     request.destroy();
-    finish(null);
+    fail(new Error("image timeout"));
   });
-  request.on("error", () => finish(null));
+  request.on("error", () => fail(new Error("image request failed")));
 });
-var fetchAvatarBytes = (url) => fetchOnce(url, 3500, 0);
+var fetchAvatarBytes = async (rawUrl, server, options = {}) => {
+  let target = validateUrl(rawUrl, server);
+  if (!target)
+    return null;
+  const seen = new Set;
+  const ask = options.binary ?? requestBinary;
+  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (seen.has(target.href))
+      return null;
+    seen.add(target.href);
+    let answer;
+    try {
+      answer = await ask(target, {
+        accept: "image/*,*/*;q=0.8",
+        "user-agent": "Mozilla/5.0 (compatible; OpenChamber Jira Data Center)"
+      });
+    } catch {
+      return null;
+    }
+    if (answer.status >= 300 && answer.status < 400) {
+      const location = answer.headers.location;
+      if (typeof location !== "string" || location === "")
+        return null;
+      let next;
+      try {
+        next = new URL(location, target);
+      } catch {
+        return null;
+      }
+      target = validateUrl(next.href, server);
+      if (!target)
+        return null;
+      continue;
+    }
+    if (answer.status < 200 || answer.status >= 300)
+      return null;
+    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/") || answer.body.length === 0 || answer.body.length > MAX_IMAGE_BYTES)
+      return null;
+    return { bytes: answer.body, contentType: mime };
+  }
+  return null;
+};
 var MIME_BY_TYPE = {
   "image/png": "image/png",
   "image/jpeg": "image/jpeg",
@@ -2297,13 +2377,13 @@ var createHandlers = (client, avatarFetch) => {
       const sourceUrl = avatarUrlOf(call.instance, me);
       let avatarUrl = null;
       if (sourceUrl) {
-        const fetched = await avatarFetch(sourceUrl);
+        const fetched = await avatarFetch(sourceUrl, call.instance);
         if (fetched) {
           avatarUrl = avatarDataUrl(fetched);
           if (avatarUrl === null) {
             const smaller = smallAvatarUrl(sourceUrl);
             if (smaller) {
-              const small = await avatarFetch(smaller);
+              const small = await avatarFetch(smaller, call.instance);
               if (small)
                 avatarUrl = avatarDataUrl(small);
             }

@@ -717,13 +717,13 @@ const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher): Handler
       const sourceUrl = avatarUrlOf(call.instance, me as Record<string, unknown>);
       let avatarUrl: string | null = null;
       if (sourceUrl) {
-        const fetched = await avatarFetch(sourceUrl);
+        const fetched = await avatarFetch(sourceUrl, call.instance);
         if (fetched) {
           avatarUrl = avatarDataUrl(fetched);
           if (avatarUrl === null) {
             const smaller = smallAvatarUrl(sourceUrl);
             if (smaller) {
-              const small = await avatarFetch(smaller);
+              const small = await avatarFetch(smaller, call.instance);
               if (small) avatarUrl = avatarDataUrl(small);
             }
           }

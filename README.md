@@ -9,7 +9,7 @@ v2 using a personal access token through OpenChamber's outbound proxy; the
 service never sees the token.
 
 It targets **Jira Data Center and Server**, not Jira Cloud (REST API v3 / ADF).
-For Jira Cloud, use the separate `openchamber-jira` Cloud extension.
+For Jira Cloud, use the separate [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira) Cloud extension.
 
 ## Install
 

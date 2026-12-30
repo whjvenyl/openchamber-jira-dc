@@ -23,6 +23,8 @@ service/
     wiki.ts              Jira wiki <-> Markdown conversion
     agile.ts             boards and active sprints
     avatar.ts            bounded avatar fetch and initials fallback
+  mentions.ts            @ menu search/resolve with jira: scoped filters
+  mention-servers.ts     remembered Jira server origins for the mention service
   editing/               editing-token capabilities
     index.ts             handler map + response envelope
     context.ts           token/API/catalog cache context

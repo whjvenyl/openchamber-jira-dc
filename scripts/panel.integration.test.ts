@@ -367,6 +367,8 @@ describe('Jira panel integration harness', () => {
   test('renders the issue list, opens an issue and drives edit, transition, comment and filter flows', async () => {
     await runPanel(async ({ rootNode, serviceCalls, trackerCalls, toasts }) => {
       await waitFor(() => rootNode.textContent?.includes('Design system and frontend framework') ?? false, 'issue row');
+      expect(rootNode.querySelector('.oc-panel-loading')?.classList.contains('oc-hidden')).toBe(true);
+      expect(rootNode.querySelector('.oc-spinner')).toBeNull();
       await waitFor(
         () => serviceCalls.some((call) => call.path === '/edit/containers')
           && serviceCalls.some((call) => call.path === '/edit/people')

@@ -410,7 +410,15 @@ ${Ps}`;var Ls="oc-sdk-ui-style";var Pe=(e)=>{let t=document.getElementById(Ls);i
   .oc-jql-text { font-family: var(--oc-mono); font-size: 11px; overflow-wrap: anywhere; white-space: pre-wrap; }
   .oc-jql-warning { color: var(--oc-warning-text); font-size: 11px; }
   .oc-jql-actions { display: flex; gap: 8px; }
-  .oc-spinner { padding: 2px 12px 6px; }
+  .oc-panel-loading { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: var(--oc-muted); flex: none; }
+  .oc-panel-spinner-icon { width: 14px; height: 14px; animation: oc-spin 0.85s linear infinite; }
+  .oc-issue-list.oc-list-refreshing { opacity: 0.55; pointer-events: none; transition: opacity 0.15s ease; }
+  .oc-list-loading { display: flex; align-items: center; justify-content: center; padding: 24px 0; color: var(--oc-muted); }
+  .oc-list-loading-icon { width: 18px; height: 18px; animation: oc-spin 0.85s linear infinite; }
+  @keyframes oc-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .oc-panel-spinner-icon, .oc-list-loading-icon { animation-duration: 1.8s; }
+  }
   .oc-error { margin: 0; padding: 0 12px 6px; color: var(--oc-error-text); font-size: 12px; overflow-wrap: anywhere; }
   .oc-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
   .oc-issue-list { display: flex; flex-direction: column; gap: 2px; outline: none; }

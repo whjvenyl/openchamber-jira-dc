@@ -4,6 +4,7 @@ import type { GuestTrackerItem, GuestTrackerItemSummary } from '@openchamber/sdk
 
 import { ageOf } from '../model/issue.ts';
 import { avatarNode, el, stateGlyphSvg } from '../ui/dom.ts';
+import { filledIcon, LOADER_ICON } from '../ui/button.ts';
 
 export const LIST_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter']);
 
@@ -80,7 +81,15 @@ export const createListController = (options: ListControllerOptions) => {
     const selectedId = options.getSelected()?.identifier ?? null;
     options.listBox.replaceChildren();
     if (items.length === 0) {
-      options.listBox.append(el('div', 'oc-list-empty', 'No issues match these filters.'));
+      if (options.getLoading()) {
+        const loading = el('div', 'oc-list-loading');
+        loading.setAttribute('role', 'status');
+        loading.setAttribute('aria-label', 'Refreshing issues');
+        loading.append(filledIcon(LOADER_ICON, 'oc-list-loading-icon'));
+        options.listBox.append(loading);
+      } else {
+        options.listBox.append(el('div', 'oc-list-empty', 'No issues match these filters.'));
+      }
     } else {
       for (const item of items) {
         const row = el('button', 'oc-issue-row') as HTMLButtonElement;

@@ -13,7 +13,6 @@ import {
   applyHostReady,
   mountButton,
   mountEmpty,
-  mountSpinner,
 } from '@openchamber/sdk/ui';
 
 
@@ -44,6 +43,7 @@ import { openCommandPalette } from './features/palette.ts';
 import { buildPaletteItems } from './features/commands.ts';
 import { isTypingTarget } from './ui/keyboard.ts';
 import { el } from './ui/dom.ts';
+import { filledIcon, LOADER_ICON } from './ui/button.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -139,6 +139,11 @@ mountButton(filtersUi.quickActions, {
   size: 'xs',
   onClick: () => createUi.open(),
 });
+const loadingSpinner = el('span', 'oc-panel-loading oc-hidden');
+loadingSpinner.setAttribute('role', 'status');
+loadingSpinner.setAttribute('aria-label', 'Refreshing issues');
+loadingSpinner.append(filledIcon(LOADER_ICON, 'oc-panel-spinner-icon'));
+filtersUi.quickActions.append(loadingSpinner);
 
 const links = createLinksController({
   api,
@@ -159,10 +164,6 @@ const searchUi = createSearchController({
   onViewChange: () => filtersUi.persistView(),
 });
 
-const spinnerBox = el('div', 'oc-spinner oc-hidden');
-listPane.append(spinnerBox);
-mountSpinner(spinnerBox, { label: 'Reading Jira…', size: 'sm' });
-
 const errorLine = el('p', 'oc-error oc-hidden');
 listPane.append(errorLine);
 
@@ -173,6 +174,11 @@ listBox.setAttribute('role', 'listbox');
 listBox.setAttribute('aria-label', 'Jira issues');
 listBox.tabIndex = 0;
 listScroll.append(listBox);
+
+const setListLoading = (active: boolean): void => {
+  loadingSpinner.classList.toggle('oc-hidden', !active);
+  listBox.classList.toggle('oc-list-refreshing', active && items.length > 0);
+};
 
 const moreBox = el('div', 'oc-more oc-hidden');
 listPane.append(moreBox);
@@ -484,7 +490,7 @@ const read = async (append: boolean): Promise<void> => {
   const seq = ++requestSeq;
   loading = true;
   showError(null);
-  spinnerBox.classList.remove('oc-hidden');
+  setListLoading(true);
   paintList();
   try {
     const answer = await host.tracker.list({
@@ -520,7 +526,7 @@ const read = async (append: boolean): Promise<void> => {
   } finally {
     if (seq === requestSeq) {
       loading = false;
-      spinnerBox.classList.add('oc-hidden');
+      setListLoading(false);
       paintList();
     }
   }

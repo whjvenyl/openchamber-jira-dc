@@ -1,7 +1,7 @@
-// Hidden background frame for the /jira slash command and chat link actions.
+// Hidden background frame for chat link, selection and message actions.
 // It reads the extension's tracker through the host (`host.tracker`), so the
-// credential stays in OpenChamber. Each invocation gets one action or resolve
-// request and the frame is removed when the handler settles.
+// credential stays in OpenChamber. Each invocation gets one action and the
+// frame is removed when the handler settles.
 
 import {
   connectHost,
@@ -9,7 +9,6 @@ import {
   type GuestActionItem,
   type GuestTrackerItemSummary,
   type HostReadyContext,
-  type ResolveRequest,
 } from '@openchamber/sdk';
 import { EDIT_ROUTES } from '../src/shared/edit-contract.ts';
 import { branchHintFor, createIssueSummary, detectKeys, summarizeForChat } from './helpers.ts';
@@ -27,8 +26,6 @@ host.onReady((context) => {
   settleReady(context);
 });
 
-const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
-
 const chipOf = (item: GuestTrackerItemSummary): AttachIssueRequest => ({
   providerId: item.provider,
   id: item.identifier,
@@ -39,26 +36,6 @@ const chipOf = (item: GuestTrackerItemSummary): AttachIssueRequest => ({
 
 const notConnected = () =>
   new Error('Jira Data Center is not connected. Connect an account in Settings → Integrations → Extension accounts.');
-
-const resolveIssue = async (args: string): Promise<AttachIssueRequest> => {
-  const query = args.trim();
-  if (query === '') throw new Error('Usage: /jira PROJ-123 or /jira search words');
-  if (ISSUE_KEY.test(query)) {
-    const found = await host.tracker.get(query.toUpperCase());
-    if (!found.connected) throw notConnected();
-    if (found.item) return chipOf(found.item);
-  }
-  const listed = await host.tracker.list({
-    query,
-    state: 'open',
-    people: 'any',
-    priority: 'all',
-  });
-  if (!listed.connected) throw notConnected();
-  const first = listed.items[0];
-  if (!first) throw new Error(`No open Jira issue matches "${query}".`);
-  return chipOf(first);
-};
 
 const actionText = (item: GuestActionItem): string =>
   'text' in item && typeof item.text === 'string' ? item.text : '';
@@ -182,16 +159,6 @@ const runAction = async (item: GuestActionItem) => {
 host.onAction(async (item) => {
   try {
     await runAction(item);
-  } catch (error) {
-    throw new Error(error instanceof Error ? error.message : String(error));
-  }
-});
-
-host.onResolve(async (request: ResolveRequest): Promise<AttachIssueRequest | null> => {
-  if (request.command !== 'jira') throw new Error(`Unknown Jira command "${request.command}".`);
-  try {
-    await readyPromise;
-    return await resolveIssue(request.args);
   } catch (error) {
     throw new Error(error instanceof Error ? error.message : String(error));
   }

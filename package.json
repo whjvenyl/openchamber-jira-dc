@@ -76,12 +76,6 @@
       "background": {
         "entry": "background/index.html"
       },
-      "commands": [
-        {
-          "name": "jira",
-          "description": "Link a Jira issue by key or search"
-        }
-      ],
       "instructions": true,
       "actions": [
         {

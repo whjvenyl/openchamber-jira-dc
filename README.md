@@ -28,6 +28,7 @@ Jira Data Center and Server only. Jira Cloud uses REST API v3 and ADF; use the s
 OpenChamber already knows your sessions, linked issues and agent. This extension connects that workspace to a self-hosted Jira Data Center or Server instance, so the issue is not in another browser tab.
 
 - **The native tracker has the whole issue.** Open Jira in OpenChamber's Issues and PRs board, composer picker, chips, issue detail and Work Status: search, filters, projects, boards, active sprints, workflow states, comments and live issue states.
+- **Mention issues in chat.** Pick a Jira issue in OpenChamber's native tracker picker/chips, then write the prompt beside the chip — for example pick `PROJ-12` and ask it to implement the acceptance criteria. No Jira-specific slash command is needed.
 - **The rail panel is a fast peek.** A mobile-enabled panel beside chat with quick filters, saved views, grouped token-searching pickers, issue-key/link search, natural-language JQL preview, rich rows and the full issue preview/editor. It shares the Jira Board's server-searched, paged Scope picker, paints its last view and list cache immediately on reopen, and uses skeleton rows on a first visit.
 - **The Jira Board is the full desktop workspace.** Open **Jira Board** from the Extension pages menu for board, sprint, project or filter columns, grouped Scope/People filters, raw `jql:` search, drag-to-transition cards, issue detail/edit and linked agent statuses.
 - **Hand the issue to the agent.** Use **Start agent** from the panel, the board or a chat selection to pick the OpenChamber project and worktree branch. Issue context is sent as the first message, and the issue stays linked to the session in Work Status and on the board.
@@ -84,7 +85,7 @@ Every repository, user, project key and issue in the demo is fictional.
 - **Jira Cloud is refused.** This extension targets REST API v2 on Data Center and Server. For Cloud use [pgquiles/openchamber-jira](https://github.com/pgquiles/openchamber-jira).
 - **Native issue updates are upstream-blocked.** The tracker contract has no items create/update method yet ([openchamber#7647](https://github.com/openchamber/openchamber/issues/7647)). Panel field editing, comments and creation work through the editing token; native board detail, picker and composer remain read-only for fields.
 - **Jira Board scope and limits.** The board loads issues in pages of up to 100 with server-side JQL and **Load more issues** appends older pages; Refresh and mutations reset to the first page. Backlog ranking, sprint assignment and transition-screen fields are not supported; workflow transitions with required screens stay in Jira, and linked sessions never auto-move an issue to Done.
-- **Data Center constraints.** State changes with screen fields stay in Jira, the native state picker lists project statuses rather than per-issue transitions, agent waits and `@` mentions are not offered, and a specific-person filter appends an explicit `assignee = "username"` clause.
+- **Data Center constraints.** State changes with screen fields stay in Jira, the native state picker lists project statuses rather than per-issue transitions, agent waits are not offered, composer issue mentions use the native tracker picker and chips rather than a separate mention provider, and a specific-person filter appends an explicit `assignee = "username"` clause.
 - **Shortcuts are frame-local.** Panel and board keyboard shortcuts run inside the extension frame; OpenChamber does not yet expose extension shortcut registration, so they are not listed or rebindable in **Settings → Shortcuts**.
 - **More detail.** See [`docs/features.md`](docs/features.md) for field-by-field behaviour, loading/caching rules and the full notes; [`ARCHITECTURE.md`](ARCHITECTURE.md) documents the module layout and enforced boundaries.
 
@@ -97,7 +98,7 @@ It is an extension, not a fork. The host provides sessions, the issues board, co
 | Native tracker provider | `service/provider/*` and `service/jira/*`: Jira auth, search, issue detail, states, comments, live summaries, projects, boards, sprints, saved filters, wiki conversion and account health |
 | Panel service | `service/editing/*`: editing-token routes for metadata, updates, comments, transitions, creation, attachments, links, filters, people and board data in `service/editing/board.ts` |
 | Rail panel and Jira Board | `panel/` and `board/`: shared SDK-styled UI, grouped pickers, issue preview/editor/comments/attachments, action palette, overlay keyboard router and cached/skeleton rendering |
-| Background and Work Status | `background/` `/jira` command and selection actions; `status/` linked issues and assigned-open count |
+| Background and Work Status | `background/` chat selection and message actions; `status/` linked issues and assigned-open count |
 
 The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5. Shared request types and JQL rules live in `src/shared/`. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full module map and invariants.
 

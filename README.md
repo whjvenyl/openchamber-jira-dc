@@ -40,7 +40,9 @@ Multiple account/server pairs can be connected and switched.
 - **Issue detail**: summary, description, state, priority, labels, assignee,
   project, parent, subtasks with progress, and up to 100 comments.
 - **State changes**: workflow transitions by target status id; a failed screen
-  requirement surfaces Jira's error.
+  requirement surfaces Jira's error with custom-field display names (keeping the
+  field id searchable), resolved from the site's field catalog and exact field
+  lookup.
 - **Comments**: `comments.create` posts a comment and also serves session
   comments.
 - **Projects, boards and sprints**: `containers.list` maps Jira projects plus
@@ -57,6 +59,9 @@ Multiple account/server pairs can be connected and switched.
 - **Wiki markup**: Jira DC descriptions and comments are converted from wiki
   markup to Markdown, and comments written in OpenChamber are sent back as wiki
   markup.
+- **Account health**: a refused write (403) marks the account card as needing
+  attention with Jira's reason on the next read, and a successful write or a
+  reconnect clears it.
 
 ## Development
 

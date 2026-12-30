@@ -575,6 +575,82 @@ describe('Jira Data Center tracker provider', () => {
     });
   });
 
+  test('explains custom field ids in transition screen errors', async () => {
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/issue/PROJ-1' && request.method === 'GET') return json(issueFixture());
+      if (request.path === '/rest/api/2/issue/PROJ-1/transitions' && request.method === 'GET') {
+        return json({
+          transitions: [
+            { id: '21', name: 'Start progress', to: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } } },
+          ],
+        });
+      }
+      if (request.path === '/rest/api/2/issue/PROJ-1/transitions' && request.method === 'POST') {
+        return json({ errorMessages: [], errors: { customfield_10010: 'Field is required' } }, 400);
+      }
+      if (request.path === '/rest/api/2/field') {
+        return json([{ id: 'customfield_10010', name: 'Old Points', schema: { type: 'number' } }]);
+      }
+      if (request.path === '/rest/api/2/field/search') {
+        return json({ values: [{ id: 'customfield_10010', name: 'Story Points' }] });
+      }
+      return json({}, 404);
+    });
+    const failed = await app.ask('items.updateState', { id: 'PROJ-1', stateId: '3' });
+    expect(failed).toMatchObject({ ok: false, error: { status: 400 } });
+    if (failed.ok) return;
+    expect(failed.error.message).toContain('Story Points (customfield_10010): Field is required');
+    expect(failed.error.message).not.toContain('customfield_10010: Field');
+    expect(app.calls.some((call) => call.path === '/rest/api/2/field/search' && call.query?.query === 'customfield_10010')).toBe(true);
+  });
+
+  test('reports refused writes as account health on the next read and clears it after a write succeeds', async () => {
+    let allowWrite = false;
+    const app = setup((request) => {
+      if (request.path === '/rest/api/2/issue/PROJ-1' && request.method === 'GET') return json(issueFixture());
+      if (request.path === '/rest/api/2/issue/PROJ-1/transitions' && request.method === 'GET') {
+        return json({
+          transitions: [
+            { id: '21', name: 'Start progress', to: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } } },
+          ],
+        });
+      }
+      if (request.path === '/rest/api/2/issue/PROJ-1/transitions' && request.method === 'POST') {
+        if (!allowWrite) return json({ errorMessages: ['No permission to transition this issue'] }, 403);
+        return { status: 204, headers: {}, body: '' };
+      }
+      if (request.path === '/rest/api/2/issue/PROJ-1/comment' && request.method === 'GET') return json({ comments: [] });
+      if (request.path === '/rest/api/2/search') return json({ issues: [], total: 0, startAt: 0, maxResults: 50 });
+      if (request.path === '/rest/api/2/field') return json([]);
+      return json({}, 404);
+    });
+
+    const refused = await app.ask('items.updateState', { id: 'PROJ-1', stateId: '3' });
+    expect(refused).toMatchObject({ ok: false, error: { status: 403 } });
+
+    const read = await app.ask('items.list', { state: 'open', people: 'any', priority: 'all', containerId: null });
+    expect(read).toMatchObject({ ok: true, health: { state: 'needs-attention', reason: expect.stringContaining('No permission to transition this issue') } });
+
+    allowWrite = true;
+    const wrote = await app.ask('items.updateState', { id: 'PROJ-1', stateId: '3' });
+    expect(wrote).toMatchObject({ ok: true, health: { state: 'ok' } });
+
+    const after = await app.ask('items.list', { state: 'open', people: 'any', priority: 'all', containerId: null });
+    expect(after.ok).toBe(true);
+    expect(after.ok && 'health' in after).toBe(false);
+
+    const readRefused = setup((request) => {
+      if (request.path !== '/rest/api/2/search') return json({ issues: [] });
+      if (request.query?.jql?.startsWith('key in')) return json({ issues: [] });
+      return json({ errorMessages: ['Forbidden'] }, 403);
+    });
+    expect(await readRefused.ask('items.list', { state: 'open', people: 'any', priority: 'all', containerId: null }))
+      .toMatchObject({ ok: false, error: { status: 403 } });
+    const live = await readRefused.ask('items.liveSummaries', { identifiers: ['PROJ-1'] });
+    expect(live.ok).toBe(true);
+    expect(live.ok && 'health' in live).toBe(false);
+  });
+
   test('returns malformed-answer and outbound failures as tracker errors', async () => {
     const malformed = setup((request) => request.path === '/rest/api/2/project/search' ? json('<html>') : json({}, 500));
     expect(await malformed.ask('containers.list')).toEqual({

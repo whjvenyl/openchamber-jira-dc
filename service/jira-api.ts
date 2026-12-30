@@ -81,18 +81,21 @@ export type Call = {
 export class CallError extends Error {
   readonly status: number;
   readonly code: string | undefined;
+  readonly fields: readonly string[];
 
-  constructor(message: string, status: number, options: { code?: string } = {}) {
+  constructor(message: string, status: number, options: { code?: string; fields?: readonly string[] } = {}) {
     super(message);
     this.name = 'CallError';
     this.status = status;
     this.code = options.code;
+    this.fields = options.fields ?? [];
   }
 }
 
-type JiraFailure = { detail: string };
+type JiraFailure = { detail: string; fields: string[] };
 
 const jiraFailure = (response: SourceControlOutboundResponse): JiraFailure => {
+  const failedFields: string[] = [];
   try {
     const parsed: unknown = JSON.parse(response.body);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -103,16 +106,19 @@ const jiraFailure = (response: SourceControlOutboundResponse): JiraFailure => {
       }
       if (record.errors && typeof record.errors === 'object' && !Array.isArray(record.errors)) {
         for (const [field, value] of Object.entries(record.errors)) {
-          if (typeof value === 'string' && value.trim() !== '') messages.push(`${field}: ${value}`);
+          if (typeof value === 'string' && value.trim() !== '') {
+            messages.push(`${field}: ${value}`);
+            failedFields.push(field);
+          }
         }
       }
       if (messages.length === 0 && typeof record.message === 'string' && record.message.trim() !== '') messages.push(record.message);
-      if (messages.length > 0) return { detail: messages.join(' ') };
+      if (messages.length > 0) return { detail: messages.join(' '), fields: failedFields };
     }
   } catch {
     // fall through to the raw body
   }
-  return { detail: truncate(response.body.trim(), 300) };
+  return { detail: truncate(response.body.trim(), 300), fields: failedFields };
 };
 
 const headerValue = (headers: Record<string, string> | undefined, name: string): string | null => {
@@ -171,12 +177,12 @@ export const createJiraClient = (outbound: TrackerOutbound): JiraClient => {
       });
 
       if (response.status < 200 || response.status >= 300) {
-        const { detail } = jiraFailure(response);
+        const { detail, fields } = jiraFailure(response);
         const wait = retryAfterMs(response.headers);
         const failure = new CallError(
           refusalMessage(response.status, detail, wait),
           response.status,
-          { code: failureCode(response.status) },
+          { code: failureCode(response.status), fields },
         );
         if (method !== 'GET' || (response.status !== 429 && response.status !== 503) || attempt >= RETRY_MAX_ATTEMPTS) {
           throw failure;

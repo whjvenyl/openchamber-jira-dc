@@ -219,12 +219,14 @@ var TRACKER_PROVIDER_METHODS = [
   "filters.list",
   "comments.create"
 ];
+var TRACKER_PROVIDER_WRITE_METHODS = ["items.updateState", "comments.create"];
 var TRACKER_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
 var TRACKER_PROVIDER_LIVE_SUMMARIES_MAX = 50;
 var TRACKER_PROVIDER_CONTAINERS_MAX = 500;
 var TRACKER_OUTBOUND_PATH = "/tracker/outbound";
 var TRACKER_OUTBOUND_TIMEOUT_MS = 20000;
+var isTrackerProviderWriteMethod = (method) => TRACKER_PROVIDER_WRITE_METHODS.some((write) => write === method);
 var isTrackerProviderMethod = (value) => TRACKER_PROVIDER_METHODS.some((method) => method === value);
 var readTrackerProviderRequest = (body) => {
   let wire;
@@ -283,6 +285,8 @@ var createTrackerOutbound = ({ env }) => {
   };
 };
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
+// node_modules/@openchamber/sdk/dist/tracker-provider-health.js
+var TRACKER_PROVIDER_HEALTH_REASON_MAX = 256;
 // node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
@@ -502,14 +506,17 @@ var buildJql = (input, priorityNames) => {
 class CallError extends Error {
   status;
   code;
+  fields;
   constructor(message, status, options = {}) {
     super(message);
     this.name = "CallError";
     this.status = status;
     this.code = options.code;
+    this.fields = options.fields ?? [];
   }
 }
 var jiraFailure = (response) => {
+  const failedFields = [];
   try {
     const parsed = JSON.parse(response.body);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -520,17 +527,19 @@ var jiraFailure = (response) => {
       }
       if (record.errors && typeof record.errors === "object" && !Array.isArray(record.errors)) {
         for (const [field, value] of Object.entries(record.errors)) {
-          if (typeof value === "string" && value.trim() !== "")
+          if (typeof value === "string" && value.trim() !== "") {
             messages.push(`${field}: ${value}`);
+            failedFields.push(field);
+          }
         }
       }
       if (messages.length === 0 && typeof record.message === "string" && record.message.trim() !== "")
         messages.push(record.message);
       if (messages.length > 0)
-        return { detail: messages.join(" ") };
+        return { detail: messages.join(" "), fields: failedFields };
     }
   } catch {}
-  return { detail: truncate(response.body.trim(), 300) };
+  return { detail: truncate(response.body.trim(), 300), fields: failedFields };
 };
 var headerValue = (headers, name) => {
   if (!headers)
@@ -570,9 +579,9 @@ var createJiraClient = (outbound) => {
         ...options.body !== undefined ? { body: JSON.stringify(options.body) } : {}
       });
       if (response.status < 200 || response.status >= 300) {
-        const { detail } = jiraFailure(response);
+        const { detail, fields } = jiraFailure(response);
         const wait = retryAfterMs(response.headers);
-        const failure = new CallError(refusalMessage(response.status, detail, wait), response.status, { code: failureCode(response.status) });
+        const failure = new CallError(refusalMessage(response.status, detail, wait), response.status, { code: failureCode(response.status), fields });
         if (method !== "GET" || response.status !== 429 && response.status !== 503 || attempt >= RETRY_MAX_ATTEMPTS) {
           throw failure;
         }
@@ -693,6 +702,41 @@ var itemRowsOf = (issueFields, ids) => {
   push("components", "Components", namesOf(issueFields.components));
   push("fix-version", "Fix version", namesOf(issueFields.fixVersions));
   return rows;
+};
+var CUSTOM_FIELD = /^customfield_\d+$/;
+var isCustomFieldId = (value) => CUSTOM_FIELD.test(value);
+var jiraFieldNames = (payload) => {
+  const names = new Map;
+  for (const field of fieldDefs(payload)) {
+    if (field.name === "" || field.name === field.id)
+      continue;
+    names.set(field.id, field.name);
+  }
+  return names;
+};
+var jiraFieldSearchName = (payload, id) => {
+  if (!isRecord(payload) || !Array.isArray(payload.values))
+    return null;
+  for (const value of payload.values) {
+    if (!isRecord(value) || value.id !== id)
+      continue;
+    const name = typeof value.name === "string" ? value.name.trim() : "";
+    if (name !== "" && name !== id)
+      return name;
+  }
+  return null;
+};
+var explainFieldErrors = (message, ids, names) => {
+  let explained = message;
+  for (const id of ids) {
+    if (!isCustomFieldId(id))
+      continue;
+    const name = names.get(id);
+    if (!name || name === id)
+      continue;
+    explained = explained.split(`${id}: `).join(`${name} (${id}): `);
+  }
+  return explained;
 };
 
 // service/wiki.ts
@@ -1363,6 +1407,7 @@ var createHandlers = (client) => {
   const priorityCache = new Map;
   const issueProjectCache = new Map;
   const fieldCache = new Map;
+  const fieldSearchCache = new Map;
   const agile = createJiraAgile(client);
   const loadAgileContainers = async (call, budget) => {
     if (budget <= 0)
@@ -1421,20 +1466,66 @@ var createHandlers = (client) => {
     priorityCache.set(call.instance, { names, expiresAt: Date.now() + PRIORITY_CACHE_TTL_MS });
     return names;
   };
-  const siteFields = async (call) => {
+  const fieldCatalog = async (call) => {
     const cached = fieldCache.get(call.instance);
     if (cached && cached.expiresAt > Date.now())
-      return cached.ids;
+      return { ids: cached.ids, names: cached.names };
     let ids = EMPTY_SITE_FIELDS;
+    let names = new Map;
+    let read = false;
     try {
       const payload = await client.request(call, "GET", "/rest/api/2/field");
       ids = parseSiteFieldIds(payload);
+      names = jiraFieldNames(payload);
+      read = true;
     } catch {
       ids = EMPTY_SITE_FIELDS;
+      names = new Map;
     }
     const found = ids.sprint !== null || ids.storyPoints !== null || ids.epicLink !== null;
-    fieldCache.set(call.instance, { ids, expiresAt: Date.now() + (found ? PRIORITY_CACHE_TTL_MS : 60000) });
-    return ids;
+    fieldCache.set(call.instance, {
+      ids,
+      names,
+      expiresAt: Date.now() + (read && found ? PRIORITY_CACHE_TTL_MS : 60000)
+    });
+    return { ids, names };
+  };
+  const siteFields = async (call) => (await fieldCatalog(call)).ids;
+  const searchedFieldNames = async (call, ids) => {
+    const names = new Map;
+    const wanted = [...new Set(ids)].filter(isCustomFieldId).slice(0, 10);
+    for (const id of wanted) {
+      const key = `${call.instance}\x00${id}`;
+      const cached = fieldSearchCache.get(key);
+      let name;
+      if (cached && cached.expiresAt > Date.now()) {
+        name = cached.name;
+      } else {
+        try {
+          const payload = await client.request(call, "GET", "/rest/api/2/field/search", { query: { query: id } });
+          name = jiraFieldSearchName(payload, id);
+        } catch {
+          name = null;
+        }
+        fieldSearchCache.set(key, { name, expiresAt: Date.now() + 60000 });
+      }
+      if (name)
+        names.set(id, name);
+    }
+    return names;
+  };
+  const explainFailureFields = async (call, error) => {
+    if (error.fields.length === 0)
+      return error;
+    const searched = await searchedFieldNames(call, error.fields);
+    const catalog = await fieldCatalog(call);
+    const names = new Map([...catalog.names, ...searched]);
+    if (names.size === 0)
+      return error;
+    return new CallError(explainFieldErrors(error.message, error.fields, names), error.status, {
+      code: error.code,
+      fields: error.fields
+    });
   };
   const listProjects = async (call) => {
     const collected = [];
@@ -1730,9 +1821,15 @@ var createHandlers = (client) => {
       if (!transition || transition.id === undefined || transition.id === null) {
         throw new CallError("No workflow transition from the current status to that state.", 409, { code: "TRANSITION_NOT_FOUND" });
       }
-      await client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/transitions`, {
-        body: { transition: { id: String(transition.id) } }
-      });
+      try {
+        await client.request(call, "POST", `/rest/api/2/issue/${seg2(key)}/transitions`, {
+          body: { transition: { id: String(transition.id) } }
+        });
+      } catch (error) {
+        if (error instanceof CallError)
+          throw await explainFailureFields(call, error);
+        throw error;
+      }
       return { item: await loadItem(call, key, true) };
     },
     "items.liveSummaries": async (call, input) => {
@@ -1939,21 +2036,50 @@ var failureOf = (error) => {
   }
   return failure;
 };
+var HEALTH_METHODS = new Set([
+  "items.list",
+  "items.get",
+  "items.updateState",
+  "items.liveSummaries",
+  "states.list",
+  "containers.list",
+  "comments.create"
+]);
 var createJiraTrackerProvider = (options) => {
   const client = createJiraClient(options.outbound);
   const handlers = createHandlers(client);
+  const healthNotes = new Map;
   const answer = async (request) => {
     const call = {
       instance: request.session.instance ?? "",
       handle: request.session.handle,
       account: request.session.account ?? null
     };
+    const method = request.method;
+    const accountId = call.account?.id ?? null;
+    const healthKey = accountId === null ? null : `${call.instance}\x00${accountId}`;
     try {
-      const handler = handlers[request.method];
+      const handler = handlers[method];
       const data = await handler(call, request.input);
-      return { ok: true, data };
+      if (healthKey === null || !HEALTH_METHODS.has(method))
+        return { ok: true, data };
+      const note = healthNotes.get(healthKey);
+      if (isTrackerProviderWriteMethod(method)) {
+        if (note === undefined)
+          return { ok: true, data };
+        healthNotes.delete(healthKey);
+        return { ok: true, data, health: { state: "ok" } };
+      }
+      if (note === undefined)
+        return { ok: true, data };
+      return { ok: true, data, health: { state: "needs-attention", reason: note } };
     } catch (error) {
-      return { ok: false, error: failureOf(error) };
+      const failure = error instanceof Error ? error : new Error(String(error));
+      const status = failure instanceof CallError ? failure.status : failure instanceof TrackerOutboundError ? failure.status : 0;
+      if (healthKey !== null && status === 403 && isTrackerProviderWriteMethod(method)) {
+        healthNotes.set(healthKey, truncate(failure.message, TRACKER_PROVIDER_HEALTH_REASON_MAX) || "Jira refused the change.");
+      }
+      return { ok: false, error: failureOf(failure) };
     }
   };
   return {

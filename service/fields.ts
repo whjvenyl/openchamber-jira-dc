@@ -115,3 +115,40 @@ export const itemRowsOf = (issueFields: Record<string, unknown>, ids: SiteFieldI
   push('fix-version', 'Fix version', namesOf(issueFields.fixVersions));
   return rows;
 };
+
+const CUSTOM_FIELD = /^customfield_\d+$/;
+
+export const isCustomFieldId = (value: string): boolean => CUSTOM_FIELD.test(value);
+
+/** The display names of every field a site reports, by id. */
+export const jiraFieldNames = (payload: unknown): Map<string, string> => {
+  const names = new Map<string, string>();
+  for (const field of fieldDefs(payload)) {
+    if (field.name === '' || field.name === field.id) continue;
+    names.set(field.id, field.name);
+  }
+  return names;
+};
+
+/** The display name of the field with `id` in a `/field/search` answer. */
+export const jiraFieldSearchName = (payload: unknown, id: string): string | null => {
+  if (!isRecord(payload) || !Array.isArray(payload.values)) return null;
+  for (const value of payload.values) {
+    if (!isRecord(value) || value.id !== id) continue;
+    const name = typeof value.name === 'string' ? value.name.trim() : '';
+    if (name !== '' && name !== id) return name;
+  }
+  return null;
+};
+
+/** Rewrite custom-field ids in a Jira error as display names, keeping the id. */
+export const explainFieldErrors = (message: string, ids: readonly string[], names: ReadonlyMap<string, string>): string => {
+  let explained = message;
+  for (const id of ids) {
+    if (!isCustomFieldId(id)) continue;
+    const name = names.get(id);
+    if (!name || name === id) continue;
+    explained = explained.split(`${id}: `).join(`${name} (${id}): `);
+  }
+  return explained;
+};

@@ -1,9 +1,11 @@
 import {
   TRACKER_PROVIDER_CONTAINERS_MAX,
   TRACKER_PROVIDER_ERROR_MESSAGE_MAX,
+  TRACKER_PROVIDER_HEALTH_REASON_MAX,
   TRACKER_PROVIDER_LIST_MAX,
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
   TrackerOutboundError,
+  isTrackerProviderWriteMethod,
   readTrackerProviderRequest,
   type SourceControlJsonObject,
   type SourceControlOutboundResponse,
@@ -57,7 +59,11 @@ import {
 import {
   EMPTY_SITE_FIELDS,
   type SiteFieldIds,
+  explainFieldErrors,
+  isCustomFieldId,
   itemRowsOf,
+  jiraFieldNames,
+  jiraFieldSearchName,
   parseSiteFieldIds,
   rowFieldsFor,
 } from './fields.ts';
@@ -224,7 +230,8 @@ type Handlers = {
 const createHandlers = (client: JiraClient): Handlers => {
   const priorityCache = new Map<string, { names: string[]; expiresAt: number }>();
   const issueProjectCache = new Map<string, { projects: JiraProject[]; expiresAt: number }>();
-  const fieldCache = new Map<string, { ids: SiteFieldIds; expiresAt: number }>();
+  const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
+  const fieldSearchCache = new Map<string, { name: string | null; expiresAt: number }>();
   const agile = createJiraAgile(client);
 
   const loadAgileContainers = async (call: Call, budget: number): Promise<TrackerProviderContainer[]> => {
@@ -283,19 +290,65 @@ const createHandlers = (client: JiraClient): Handlers => {
     return names;
   };
 
-  const siteFields = async (call: Call): Promise<SiteFieldIds> => {
+  const fieldCatalog = async (call: Call): Promise<{ ids: SiteFieldIds; names: Map<string, string> }> => {
     const cached = fieldCache.get(call.instance);
-    if (cached && cached.expiresAt > Date.now()) return cached.ids;
+    if (cached && cached.expiresAt > Date.now()) return { ids: cached.ids, names: cached.names };
     let ids = EMPTY_SITE_FIELDS;
+    let names = new Map<string, string>();
+    let read = false;
     try {
       const payload = await client.request<unknown>(call, 'GET', '/rest/api/2/field');
       ids = parseSiteFieldIds(payload);
+      names = jiraFieldNames(payload);
+      read = true;
     } catch {
       ids = EMPTY_SITE_FIELDS;
+      names = new Map();
     }
     const found = ids.sprint !== null || ids.storyPoints !== null || ids.epicLink !== null;
-    fieldCache.set(call.instance, { ids, expiresAt: Date.now() + (found ? PRIORITY_CACHE_TTL_MS : 60_000) });
-    return ids;
+    fieldCache.set(call.instance, {
+      ids,
+      names,
+      expiresAt: Date.now() + (read && found ? PRIORITY_CACHE_TTL_MS : 60_000),
+    });
+    return { ids, names };
+  };
+
+  const siteFields = async (call: Call): Promise<SiteFieldIds> => (await fieldCatalog(call)).ids;
+
+  const searchedFieldNames = async (call: Call, ids: readonly string[]): Promise<Map<string, string>> => {
+    const names = new Map<string, string>();
+    const wanted = [...new Set(ids)].filter(isCustomFieldId).slice(0, 10);
+    for (const id of wanted) {
+      const key = `${call.instance}\0${id}`;
+      const cached = fieldSearchCache.get(key);
+      let name: string | null;
+      if (cached && cached.expiresAt > Date.now()) {
+        name = cached.name;
+      } else {
+        try {
+          const payload = await client.request<unknown>(call, 'GET', '/rest/api/2/field/search', { query: { query: id } });
+          name = jiraFieldSearchName(payload, id);
+        } catch {
+          name = null;
+        }
+        fieldSearchCache.set(key, { name, expiresAt: Date.now() + 60_000 });
+      }
+      if (name) names.set(id, name);
+    }
+    return names;
+  };
+
+  const explainFailureFields = async (call: Call, error: CallError): Promise<CallError> => {
+    if (error.fields.length === 0) return error;
+    const searched = await searchedFieldNames(call, error.fields);
+    const catalog = await fieldCatalog(call);
+    const names = new Map([...catalog.names, ...searched]);
+    if (names.size === 0) return error;
+    return new CallError(explainFieldErrors(error.message, error.fields, names), error.status, {
+      code: error.code,
+      fields: error.fields,
+    });
   };
 
   const listProjects = async (call: Call): Promise<JiraProject[]> => {
@@ -604,9 +657,14 @@ const createHandlers = (client: JiraClient): Handlers => {
       if (!transition || transition.id === undefined || transition.id === null) {
         throw new CallError('No workflow transition from the current status to that state.', 409, { code: 'TRANSITION_NOT_FOUND' });
       }
-      await client.request<unknown>(call, 'POST', `/rest/api/2/issue/${seg(key)}/transitions`, {
-        body: { transition: { id: String(transition.id) } },
-      });
+      try {
+        await client.request<unknown>(call, 'POST', `/rest/api/2/issue/${seg(key)}/transitions`, {
+          body: { transition: { id: String(transition.id) } },
+        });
+      } catch (error) {
+        if (error instanceof CallError) throw await explainFailureFields(call, error);
+        throw error;
+      }
       return { item: await loadItem(call, key, true) };
     },
 
@@ -802,9 +860,20 @@ export type JiraTrackerProvider = {
   handle: (body: string) => Promise<TrackerProviderResult | null>;
 };
 
+const HEALTH_METHODS: ReadonlySet<TrackerProviderMethod> = new Set<TrackerProviderMethod>([
+  'items.list',
+  'items.get',
+  'items.updateState',
+  'items.liveSummaries',
+  'states.list',
+  'containers.list',
+  'comments.create',
+]);
+
 export const createJiraTrackerProvider = (options: { outbound: TrackerOutbound }): JiraTrackerProvider => {
   const client = createJiraClient(options.outbound);
   const handlers = createHandlers(client);
+  const healthNotes = new Map<string, string>();
 
   const answer = async (request: TrackerProviderRequest): Promise<TrackerProviderResult> => {
     const call: Call = {
@@ -812,12 +881,32 @@ export const createJiraTrackerProvider = (options: { outbound: TrackerOutbound }
       handle: request.session.handle,
       account: request.session.account ?? null,
     };
+    const method = request.method as TrackerProviderMethod;
+    const accountId = call.account?.id ?? null;
+    const healthKey = accountId === null ? null : `${call.instance}\0${accountId}`;
     try {
-      const handler = handlers[request.method as TrackerProviderMethod] as (value: Call, input: unknown) => Promise<SourceControlJsonObject>;
+      const handler = handlers[method] as (value: Call, input: unknown) => Promise<SourceControlJsonObject>;
       const data = await handler(call, request.input);
-      return { ok: true, data };
+      if (healthKey === null || !HEALTH_METHODS.has(method)) return { ok: true, data };
+      const note = healthNotes.get(healthKey);
+      if (isTrackerProviderWriteMethod(method)) {
+        if (note === undefined) return { ok: true, data };
+        healthNotes.delete(healthKey);
+        return { ok: true, data, health: { state: 'ok' } };
+      }
+      if (note === undefined) return { ok: true, data };
+      return { ok: true, data, health: { state: 'needs-attention', reason: note } };
     } catch (error) {
-      return { ok: false, error: failureOf(error) };
+      const failure = error instanceof Error ? error : new Error(String(error));
+      const status = failure instanceof CallError
+        ? failure.status
+        : failure instanceof TrackerOutboundError
+          ? failure.status
+          : 0;
+      if (healthKey !== null && status === 403 && isTrackerProviderWriteMethod(method)) {
+        healthNotes.set(healthKey, truncate(failure.message, TRACKER_PROVIDER_HEALTH_REASON_MAX) || 'Jira refused the change.');
+      }
+      return { ok: false, error: failureOf(failure) };
     }
   };
 

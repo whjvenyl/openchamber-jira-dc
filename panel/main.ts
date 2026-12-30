@@ -12,7 +12,6 @@ import {
 import {
   applyHostReady,
   mountButton,
-  mountCheckbox,
   mountEmpty,
   mountSearchField,
   mountSelect,
@@ -55,6 +54,7 @@ import {
   stateOptionsOf,
 } from './view.ts';
 import { previewJql } from './jql-assist.ts';
+import { openChoicePopover, type ChoiceOption } from './choice-popover.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
 
@@ -121,24 +121,9 @@ type EditMeta = {
     storyPoints: boolean;
   };
 };
-type EditDraft = {
-  summary: string;
-  description: string;
-  assignee: string;
-  priority: string;
-  labels: string;
-  dueDate: string;
-  components: Set<string>;
-  fixVersions: Set<string>;
-  storyPoints: string;
-};
-let editMode = false;
-let editLoading = false;
-let editSaving = false;
-let editError: string | null = null;
-let editMeta: EditMeta | null = null;
-let editDraft: EditDraft | null = null;
-type InlineField = 'summary' | 'description' | 'assignee' | 'priority' | 'labels' | 'dueDate';
+type InlineField = 'summary' | 'description' | 'priority' | 'dueDate' | 'storyPoints';
+type PopoverField = 'assignee' | 'labels' | 'components' | 'fixVersions';
+type EditableField = InlineField | PopoverField;
 type InlineEdit = { field: InlineField; value: string; meta: EditMeta };
 let inlineEdit: InlineEdit | null = null;
 let inlineSaving = false;
@@ -485,12 +470,15 @@ style.textContent = `
   .oc-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .oc-inline-title .oc-sdk-input { font-size: 13px; font-weight: 600; }
   .oc-detail-rows dd .oc-inline-field { width: 100%; }
-  .oc-edit-form { display: flex; flex-direction: column; gap: 10px; }
-  .oc-edit-form .oc-sdk-field { gap: 4px; }
+  .oc-choice-popup { display: flex; flex-direction: column; min-width: 250px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 16px)); padding: 4px; overflow: hidden; }
+  .oc-choice-popup .oc-sdk-popup-search { flex: 0 0 auto; }
+  .oc-choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .oc-choice-footer { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--oc-border); }
+  .oc-choice-error { flex: 1 1 auto; min-width: 0; color: var(--oc-error-text); font-size: 10.5px; overflow-wrap: anywhere; }
+  .oc-choice-spacer { flex: 1 1 auto; }
+  .oc-choice-footer .oc-sdk-btn { flex: none; }
+  .oc-choice-create .oc-sdk-option-label { color: var(--oc-primary-text); }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
-  .oc-multi-field { display: flex; flex-direction: column; gap: 4px; }
-  .oc-multi-label { font-size: 0.8125rem; font-weight: 500; }
-  .oc-multi { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto; border: 1px solid var(--oc-border); border-radius: var(--oc-radius); padding: 4px 6px; background: var(--oc-muted-surface); }
   .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
   @media (max-width: 520px) {
@@ -1460,244 +1448,6 @@ const paintList = (): void => {
   moreButton.update({ disabled: !hasMore || loading, loading });
 };
 
-const openEdit = async (): Promise<void> => {
-  if (!selected || !connected) return;
-  inlineEdit = null;
-  inlineError = null;
-  inlineSaving = false;
-  editMode = true;
-  editLoading = true;
-  editSaving = false;
-  editError = null;
-  editMeta = null;
-  editDraft = null;
-  paintDetail();
-  try {
-    const meta = await serviceCall<EditMeta>('/edit/meta', {
-      identifier: selected.identifier,
-      issueUrl: selected.url,
-    });
-    if (!selected) return;
-    editMeta = meta;
-    editDraft = {
-      summary: meta.summary,
-      description: meta.description,
-      assignee: meta.assignee,
-      priority: meta.priority,
-      labels: meta.labels,
-      dueDate: meta.dueDate,
-      components: new Set(meta.components.selected),
-      fixVersions: new Set(meta.fixVersions.selected),
-      storyPoints: meta.storyPoints?.value ?? '',
-    };
-  } catch (error) {
-    editError = errorText(error);
-  } finally {
-    editLoading = false;
-    paintDetail();
-  }
-};
-
-const saveEdit = async (): Promise<void> => {
-  if (!selected || !editMeta || !editDraft || editSaving) return;
-  const item = selected;
-  const meta = editMeta;
-  const draft = editDraft;
-  editSaving = true;
-  editError = null;
-  paintDetail();
-  const fields: Record<string, unknown> = {};
-  if (meta.editable.summary) fields.summary = draft.summary;
-  if (meta.editable.description) fields.description = draft.description;
-  if (meta.editable.assignee) fields.assignee = draft.assignee;
-  if (meta.editable.priority) fields.priority = draft.priority;
-  if (meta.editable.labels) fields.labels = draft.labels;
-  if (meta.editable.dueDate) fields.dueDate = draft.dueDate;
-  if (meta.editable.components) fields.components = [...draft.components];
-  if (meta.editable.fixVersions) fields.fixVersions = [...draft.fixVersions];
-  if (meta.storyPoints && meta.editable.storyPoints) fields.storyPoints = draft.storyPoints;
-  try {
-    await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
-      identifier: item.identifier,
-      issueUrl: item.url,
-      fields,
-    });
-    editMode = false;
-    editSaving = false;
-    editMeta = null;
-    editDraft = null;
-    editError = null;
-    inlineMeta = null;
-    inlineMetaKey = null;
-    await host.toast({ kind: 'success', message: `Updated ${item.identifier}` });
-    await read(false);
-    await selectItem(item.identifier);
-  } catch (error) {
-    editSaving = false;
-    editError = errorText(error);
-    paintDetail();
-  }
-};
-
-const mountMulti = (
-  root: HTMLElement,
-  label: string,
-  options: EditOption[],
-  selectedIds: Set<string>,
-): void => {
-  const wrap = el('div', 'oc-multi-field');
-  wrap.append(el('span', 'oc-multi-label', label));
-  const box = el('div', 'oc-multi');
-  wrap.append(box);
-  root.append(wrap);
-  if (options.length === 0) {
-    box.append(el('span', 'oc-muted', 'No options available.'));
-    return;
-  }
-  for (const option of options) {
-    let handle: ReturnType<typeof mountCheckbox>;
-    handle = mountCheckbox(box, {
-      label: option.name,
-      checked: selectedIds.has(option.id),
-      onChange: (checked) => {
-        if (checked) selectedIds.add(option.id);
-        else selectedIds.delete(option.id);
-        handle.update({ checked });
-      },
-    });
-  }
-};
-
-const paintEdit = (): void => {
-  const top = el('div', 'oc-detail-top');
-  mountButton(top, {
-    label: 'Back to issue',
-    variant: 'ghost',
-    size: 'xs',
-    disabled: editSaving,
-    onClick: () => {
-      editMode = false;
-      editError = null;
-      paintDetail();
-    },
-  });
-  detailScroll.append(top);
-  detailScroll.append(el('h2', 'oc-detail-title', `Edit ${selected?.identifier ?? ''}`));
-  const footerButtons = (withSave: boolean): void => {
-    detailFooter.replaceChildren();
-    detailFooter.classList.remove('oc-hidden');
-    if (withSave) {
-      mountButton(detailFooter, {
-        label: 'Save',
-        variant: 'default',
-        size: 'xs',
-        loading: editSaving,
-        onClick: () => void saveEdit(),
-      });
-    }
-    mountButton(detailFooter, {
-      label: withSave ? 'Cancel' : 'Back to issue',
-      variant: 'ghost',
-      size: 'xs',
-      disabled: editSaving,
-      onClick: () => {
-        editMode = false;
-        editError = null;
-        paintDetail();
-      },
-    });
-  };
-  if (editLoading) {
-    detailScroll.append(el('p', 'oc-muted', 'Loading editable fields…'));
-    footerButtons(false);
-    return;
-  }
-  if (editError) {
-    detailScroll.append(el('p', 'oc-edit-error', editError));
-  }
-  if (!editMeta || !editDraft) {
-    if (!editError) detailScroll.append(el('p', 'oc-muted', 'No editable fields.'));
-    footerButtons(false);
-    return;
-  }
-  const meta = editMeta;
-  const draft = editDraft;
-  const form = el('div', 'oc-edit-form');
-  detailScroll.append(form);
-  if (meta.editable.summary) {
-    mountTextField(form, {
-      label: 'Summary',
-      value: draft.summary,
-      onChange: (value) => { draft.summary = value; },
-    });
-  }
-  if (meta.editable.description) {
-    mountTextField(form, {
-      label: 'Description',
-      value: draft.description,
-      multiline: true,
-      rows: 8,
-      placeholder: 'Markdown',
-      helper: 'Markdown is converted to Jira wiki markup on save.',
-      onChange: (value) => { draft.description = value; },
-    });
-  }
-  if (meta.editable.assignee) {
-    mountTextField(form, {
-      label: 'Assignee',
-      value: draft.assignee,
-      placeholder: 'Jira username',
-      helper: meta.assigneeLabel ? `Currently ${meta.assigneeLabel}. Leave blank to unassign.` : 'Jira username; leave blank to unassign.',
-      onChange: (value) => { draft.assignee = value; },
-    });
-  }
-  if (meta.editable.priority) {
-    let priorityHandle: ReturnType<typeof mountSelect>;
-    priorityHandle = mountSelect(form, {
-      label: 'Priority',
-      value: draft.priority,
-      options: meta.priorityOptions.map((option) => ({ id: option.id, label: option.name })),
-      onChange: (id) => {
-        draft.priority = id;
-        priorityHandle.update({ value: id });
-      },
-    });
-  }
-  if (meta.editable.labels) {
-    mountTextField(form, {
-      label: 'Labels',
-      value: draft.labels,
-      placeholder: 'label1, label2',
-      helper: 'Comma-separated.',
-      onChange: (value) => { draft.labels = value; },
-    });
-  }
-  if (meta.editable.dueDate) {
-    mountTextField(form, {
-      label: 'Due date',
-      value: draft.dueDate,
-      placeholder: 'YYYY-MM-DD',
-      onChange: (value) => { draft.dueDate = value; },
-    });
-  }
-  if (meta.editable.components && meta.components.options.length > 0) {
-    mountMulti(form, 'Components', meta.components.options, draft.components);
-  }
-  if (meta.editable.fixVersions && meta.fixVersions.options.length > 0) {
-    mountMulti(form, 'Fix versions', meta.fixVersions.options, draft.fixVersions);
-  }
-  if (meta.editable.storyPoints && meta.storyPoints) {
-    mountTextField(form, {
-      label: meta.storyPoints.label,
-      value: draft.storyPoints,
-      placeholder: 'Number',
-      helper: 'Leave blank to clear.',
-      onChange: (value) => { draft.storyPoints = value; },
-    });
-  }
-  footerButtons(true);
-};
-
 const postComment = async (item: GuestTrackerItem): Promise<void> => {
   const body = commentDraft.trim();
   if (body === '' || commentPosting) return;
@@ -1722,7 +1472,7 @@ const postComment = async (item: GuestTrackerItem): Promise<void> => {
   }
 };
 
-const inlineFieldLabel = (field: InlineField): string => {
+const inlineFieldLabel = (field: EditableField): string => {
   switch (field) {
     case 'summary': return 'Summary';
     case 'description': return 'Description';
@@ -1730,6 +1480,9 @@ const inlineFieldLabel = (field: InlineField): string => {
     case 'priority': return 'Priority';
     case 'labels': return 'Labels';
     case 'dueDate': return 'Due date';
+    case 'components': return 'Components';
+    case 'fixVersions': return 'Fix versions';
+    case 'storyPoints': return 'Story points';
   }
 };
 
@@ -1737,12 +1490,14 @@ const inlineFieldValue = (meta: EditMeta, field: InlineField): string => {
   switch (field) {
     case 'summary': return meta.summary;
     case 'description': return meta.description;
-    case 'assignee': return meta.assignee;
     case 'priority': return meta.priority;
-    case 'labels': return meta.labels;
     case 'dueDate': return meta.dueDate;
+    case 'storyPoints': return meta.storyPoints?.value ?? '';
   }
 };
+
+const isPopoverField = (field: EditableField): field is PopoverField =>
+  field === 'assignee' || field === 'labels' || field === 'components' || field === 'fixVersions';
 
 const loadInlineMeta = async (item: GuestTrackerItem): Promise<EditMeta | null> => {
   if (inlineMetaKey === item.identifier && inlineMeta) return inlineMeta;
@@ -1769,10 +1524,6 @@ const cancelInlineEdit = (): void => {
 
 const openInlineEdit = async (item: GuestTrackerItem, field: InlineField): Promise<void> => {
   if (!connected || !selected || inlineSaving) return;
-  if (editMode) {
-    editMode = false;
-    editError = null;
-  }
   const meta = await loadInlineMeta(item);
   if (!meta || !selected || selected.identifier !== item.identifier) return;
   if (!meta.editable[field]) {
@@ -1816,21 +1567,159 @@ const saveInlineEdit = async (): Promise<void> => {
   }
 };
 
-const fieldPencilButton = (label: string, onClick: () => void): HTMLButtonElement => {
+const applyFieldUpdate = async (
+  item: GuestTrackerItem,
+  field: EditableField,
+  value: unknown,
+  label = inlineFieldLabel(field).toLowerCase(),
+): Promise<void> => {
+  await serviceCall<{ identifier: string; updated: boolean }>('/edit/update', {
+    identifier: item.identifier,
+    issueUrl: item.url,
+    fields: { [field]: value },
+  });
+  inlineMeta = null;
+  inlineMetaKey = null;
+  previewCache.clear();
+  await host.toast({ kind: 'success', message: `Updated ${label}` });
+  await read(false);
+  await selectItem(item.identifier);
+};
+
+const openPopoverField = async (item: GuestTrackerItem, field: PopoverField, anchor: HTMLElement): Promise<void> => {
+  if (!connected || !selected) return;
+  const meta = await loadInlineMeta(item);
+  if (!meta || !selected || selected.identifier !== item.identifier) return;
+  if (!meta.editable[field]) {
+    await host.toast({ kind: 'error', message: `${inlineFieldLabel(field)} is not editable for this issue.` }).catch(() => {});
+    return;
+  }
+  if (field === 'assignee') {
+    await loadPeopleCatalog();
+    const currentId = meta.assignee === '' ? '__unassigned__' : `user:${meta.assignee}`;
+    const options: ChoiceOption[] = [
+      { id: '__unassigned__', label: 'Unassigned', selected: currentId === '__unassigned__' },
+      ...peopleCatalog.map((option) => ({ ...option, selected: option.id === currentId })),
+    ];
+    openChoicePopover({
+      anchor,
+      placeholder: 'Search people',
+      emptyText: 'No people found',
+      options,
+      remoteSearch: async (query) => {
+        const issueUrl = selected?.url ?? items[0]?.url ?? knownIssueUrl;
+        if (!issueUrl) return [];
+        const tokens = query.trim().split(/\s+/).filter((token) => token !== '');
+        const remoteQuery = tokens.length > 1
+          ? [...tokens].sort((left, right) => right.length - left.length)[0] ?? query.trim()
+          : query.trim();
+        if (remoteQuery === '') return [];
+        try {
+          const answer = await serviceCall<{ people: Array<{ username: string; name: string }> }>('/edit/people', {
+            issueUrl,
+            ...(projectFilter !== null ? { project: projectFilter } : {}),
+            query: remoteQuery,
+          });
+          const incoming = personOptionsFrom(answer.people);
+          if (incoming.length > 0) {
+            peopleCatalog = mergePersonOptions(peopleCatalog, incoming);
+            updatePeopleSelect();
+          }
+          return incoming.map((option) => ({ ...option, selected: option.id === currentId }));
+        } catch {
+          return [];
+        }
+      },
+      onPick: (option) => {
+        const username = option.id === '__unassigned__' ? '' : option.id.replace(/^user:/, '');
+        void applyFieldUpdate(item, 'assignee', username, 'assignee').catch((error) => {
+          void host.toast({ kind: 'error', message: errorText(error) }).catch(() => {});
+        });
+      },
+    });
+    return;
+  }
+  if (field === 'labels') {
+    const currentLabels = meta.labels.split(',').map((label) => label.trim()).filter((label) => label !== '');
+    const isSelected = (label: string): boolean =>
+      currentLabels.some((entry) => entry.toLowerCase() === label.toLowerCase());
+    const known = new Map<string, string>();
+    for (const label of currentLabels) known.set(label.toLowerCase(), label);
+    for (const loaded of items) {
+      for (const label of loaded.labels ?? []) {
+        if (label.name.trim() !== '') known.set(label.name.toLowerCase(), label.name);
+      }
+    }
+    const options: ChoiceOption[] = [...known.values()]
+      .sort((left, right) => left.localeCompare(right))
+      .map((label) => ({ id: label, label, selected: isSelected(label) }));
+    openChoicePopover({
+      anchor,
+      placeholder: 'Search labels',
+      emptyText: 'No labels found',
+      multi: true,
+      allowCreate: true,
+      options,
+      remoteSearch: async (query) => {
+        const issueUrl = item.url ?? knownIssueUrl;
+        if (!issueUrl || query.trim() === '') return [];
+        try {
+          const answer = await serviceCall<{ labels: string[] }>('/edit/labels', {
+            issueUrl,
+            identifier: item.identifier,
+            query: query.trim(),
+          });
+          return answer.labels
+            .filter((label) => label.trim() !== '')
+            .map((label) => ({ id: label, label, selected: isSelected(label) }));
+        } catch {
+          return [];
+        }
+      },
+      onSave: async (selectedIds) => {
+        await applyFieldUpdate(item, 'labels', selectedIds, 'labels');
+      },
+    });
+    return;
+  }
+  const isComponents = field === 'components';
+  const source = isComponents ? meta.components : meta.fixVersions;
+  const options: ChoiceOption[] = source.options.map((option) => ({
+    id: option.id,
+    label: option.name,
+    selected: source.selected.includes(option.id),
+  }));
+  openChoicePopover({
+    anchor,
+    placeholder: isComponents ? 'Search components' : 'Search fix versions',
+    emptyText: isComponents ? 'No components found' : 'No fix versions found',
+    multi: true,
+    options,
+    onSave: async (selectedIds) => {
+      await applyFieldUpdate(item, field, selectedIds, isComponents ? 'components' : 'fix versions');
+    },
+  });
+};
+
+const fieldPencilButton = (label: string, onClick: (anchor: HTMLButtonElement) => void): HTMLButtonElement => {
   const button = el('button', 'oc-field-pencil') as HTMLButtonElement;
   button.type = 'button';
   button.title = label;
   button.setAttribute('aria-label', label);
   button.append(svgNode(PENCIL_ICON));
-  button.addEventListener('click', onClick);
+  button.addEventListener('click', () => onClick(button));
   return button;
 };
 
-const inlineFieldForRow = (row: ReturnType<typeof detailMetaRows>[number]): InlineField | null => {
+const inlineFieldForRow = (row: ReturnType<typeof detailMetaRows>[number]): EditableField | null => {
   if (row.kind === 'assignee') return 'assignee';
   if (row.kind === 'labels') return 'labels';
-  if (row.kind === 'text' && row.label === 'Priority') return 'priority';
-  if (row.kind === 'text' && row.label === 'Due date') return 'dueDate';
+  if (row.kind !== 'text') return null;
+  if (row.fieldId === 'components') return 'components';
+  if (row.fieldId === 'fix-version') return 'fixVersions';
+  if (row.fieldId === 'story-points') return 'storyPoints';
+  if (row.fieldId === 'due-date' || row.label === 'Due date') return 'dueDate';
+  if (row.fieldId === 'priority' || row.label === 'Priority') return 'priority';
   return null;
 };
 
@@ -1894,15 +1783,13 @@ const renderInlineFieldEditor = (field: InlineField, edit: InlineEdit): HTMLElem
     input.value = edit.value;
     input.disabled = inlineSaving;
     input.dataset.inlineInput = 'true';
-    input.placeholder = field === 'assignee'
-      ? 'Jira username'
-      : (field === 'labels' ? 'label1, label2' : (field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary'));
+    input.placeholder = field === 'storyPoints'
+      ? 'Number'
+      : (field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary');
     input.addEventListener('input', () => setValue(input.value));
     input.addEventListener('keydown', onKeyDown);
     wrap.append(input);
-    if (field === 'assignee' && edit.meta.assigneeLabel) {
-      wrap.append(el('span', 'oc-inline-hint', `Currently ${edit.meta.assigneeLabel}. Leave blank to unassign.`));
-    }
+    if (field === 'storyPoints') wrap.append(el('span', 'oc-inline-hint', 'Leave blank to clear.'));
   }
   if (inlineError) wrap.append(el('p', 'oc-inline-error', inlineError));
   const actions = el('div', 'oc-inline-actions');
@@ -1934,10 +1821,6 @@ const paintDetail = (): void => {
   }
   detailPane.classList.remove('oc-hidden');
   listPane.classList.add('oc-hidden');
-  if (editMode) {
-    paintEdit();
-    return;
-  }
 
   const item = selected;
   const top = el('div', 'oc-detail-top');
@@ -1947,8 +1830,6 @@ const paintDetail = (): void => {
     size: 'xs',
     onClick: () => {
       selected = null;
-      editMode = false;
-      editError = null;
       inlineEdit = null;
       inlineError = null;
       inlineSaving = false;
@@ -1986,12 +1867,19 @@ const paintDetail = (): void => {
     detailScroll.append(el('h2', 'oc-detail-title', item.title));
   }
 
+  const editButtonFor = (field: EditableField): HTMLButtonElement => fieldPencilButton(
+    `Edit ${inlineFieldLabel(field).toLowerCase()}`,
+    (anchor) => {
+      if (isPopoverField(field)) void openPopoverField(item, field, anchor);
+      else void openInlineEdit(item, field);
+    },
+  );
   const rows = el('dl', 'oc-detail-rows');
   for (const row of detailMetaRows(item)) {
     const dt = el('dt', undefined, row.label);
     const dd = el('dd');
     const editableField = inlineFieldForRow(row);
-    if (editableField && inlineEdit?.field === editableField) {
+    if (editableField && !isPopoverField(editableField) && inlineEdit?.field === editableField) {
       dd.append(renderInlineFieldEditor(editableField, inlineEdit));
       rows.append(dt, dd);
       continue;
@@ -2001,7 +1889,7 @@ const paintDetail = (): void => {
     } else if (row.kind === 'assignee') {
       if (row.name) dd.append(personNode(row.name, row.avatarUrl));
       else dd.append(el('span', 'oc-muted', 'Unassigned'));
-      if (editableField) dd.append(fieldPencilButton('Edit assignee', () => void openInlineEdit(item, editableField)));
+      if (editableField) dd.append(editButtonFor(editableField));
     } else if (row.kind === 'labels') {
       if (row.labels.length > 0) {
         const wrap = el('span', 'oc-labels');
@@ -2014,13 +1902,11 @@ const paintDetail = (): void => {
       } else {
         dd.append(el('span', 'oc-muted', 'None'));
       }
-      if (editableField) dd.append(fieldPencilButton('Edit labels', () => void openInlineEdit(item, editableField)));
+      if (editableField) dd.append(editButtonFor(editableField));
     } else {
       const valueWrap = el('span', 'oc-meta-value');
       valueWrap.append(el('span', row.value === 'None' ? 'oc-muted' : undefined, row.value));
-      if (editableField) {
-        valueWrap.append(fieldPencilButton(`Edit ${row.label.toLowerCase()}`, () => void openInlineEdit(item, editableField)));
-      }
+      if (editableField) valueWrap.append(editButtonFor(editableField));
       dd.append(valueWrap);
     }
     rows.append(dt, dd);
@@ -2146,13 +2032,6 @@ const paintDetail = (): void => {
     size: 'xs',
     disabled: !connected,
     onClick: () => void startWork(),
-  });
-  mountButton(detailFooter, {
-    label: 'Edit issue',
-    variant: 'secondary',
-    size: 'xs',
-    disabled: !connected,
-    onClick: () => void openEdit(),
   });
   mountButton(detailFooter, {
     label: 'Link to chat',
@@ -2295,8 +2174,6 @@ const reload = async (): Promise<void> => {
     reloadTimer = null;
   }
   selected = null;
-  editMode = false;
-  editError = null;
   inlineEdit = null;
   inlineError = null;
   inlineSaving = false;
@@ -2309,8 +2186,6 @@ const reload = async (): Promise<void> => {
 
 const selectItem = async (identifier: string): Promise<void> => {
   const previousId = selected?.identifier ?? null;
-  editMode = false;
-  editError = null;
   paintList();
   try {
     const answer = await host.tracker.get(identifier);

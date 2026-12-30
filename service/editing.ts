@@ -244,6 +244,7 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
   const projectCache = new Map<string, { projects: EditProject[]; expiresAt: number }>();
   const peopleCache = new Map<string, { people: EditPerson[]; expiresAt: number }>();
+  const labelCache = new Map<string, { labels: string[]; expiresAt: number }>();
 
   const readToken = async (): Promise<string> => {
     let settings: Record<string, string> = {};
@@ -626,6 +627,95 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
     return { people: list };
   };
 
+  const labels = async (input: unknown): Promise<{ labels: string[] }> => {
+    const issueUrl = isRecord(input) ? input.issueUrl : null;
+    const server = instanceFromIssueUrl(issueUrl);
+    if (!server) throw new EditingError('The issue URL is not a Jira issue URL.', 400, 'INVALID');
+    const query = isRecord(input) && typeof input.query === 'string' ? input.query.trim().slice(0, 128) : '';
+    const key = isRecord(input) ? normalizeIssueKey(input.identifier) : null;
+    const cacheKey = `${server}\0${query.toLowerCase()}`;
+    const cached = labelCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return { labels: cached.labels };
+    const token = await readToken();
+    const attempts: Array<{ path: string; query?: Record<string, string> }> = [];
+    if (key) {
+      try {
+        const meta = await api(server, token, 'GET', `/rest/api/2/issue/${encodeURIComponent(key)}/editmeta`);
+        const fields = isRecord(meta) && isRecord(meta.fields) ? meta.fields : {};
+        const field = isRecord(fields.labels) ? fields.labels : null;
+        const auto = field ? textOf(field.autoCompleteUrl) : null;
+        if (auto) {
+          const filled = auto.replace('{query}', encodeURIComponent(query));
+          const withQuery = filled.includes('?')
+            ? filled
+            : (query === '' ? filled : `${filled}${filled.endsWith('?') ? '' : '?'}query=${encodeURIComponent(query)}`);
+          const resolved = new URL(withQuery, server.endsWith('/') ? server : `${server}/`);
+          const serverUrl = new URL(server);
+          if (resolved.origin === serverUrl.origin) {
+            const basePath = serverUrl.pathname.replace(/\/+$/, '');
+            let path = resolved.pathname + resolved.search;
+            if (basePath !== '' && path.startsWith(`${basePath}/`)) path = path.slice(basePath.length);
+            attempts.push({ path });
+          }
+        }
+      } catch {
+        // Fall back to the label endpoint below.
+      }
+    }
+    attempts.push({ path: '/rest/api/2/label', query: query === '' ? {} : { query } });
+    attempts.push({ path: '/rest/api/2/label' });
+    let values: unknown[] | null = null;
+    let foundAny = false;
+    let lastError: unknown = null;
+    for (const attempt of attempts) {
+      try {
+        const payload = await api(server, token, 'GET', attempt.path, attempt.query ? { query: attempt.query } : {});
+        const found = Array.isArray(payload)
+          ? payload
+          : isRecord(payload) && Array.isArray(payload.values)
+            ? payload.values
+            : isRecord(payload) && Array.isArray(payload.labels)
+              ? payload.labels
+              : null;
+        if (found) {
+          foundAny = true;
+          values = found;
+          if (found.length > 0) break;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!values && !foundAny) {
+      throw lastError instanceof EditingError
+        ? lastError
+        : new EditingError('Jira did not return label suggestions.', 502, 'JIRA_MALFORMED');
+    }
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const entry of values ?? []) {
+      const raw = typeof entry === 'string'
+        ? entry
+        : isRecord(entry)
+          ? textOf(entry.label) ?? textOf(entry.name) ?? textOf(entry.value) ?? ''
+          : '';
+      const label = raw.trim();
+      if (label === '') continue;
+      const dedupe = label.toLowerCase();
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      list.push(truncate(label, 255));
+      if (list.length >= 200) break;
+    }
+    list.sort((left, right) => left.localeCompare(right));
+    if (labelCache.size >= 120) {
+      const oldest = labelCache.keys().next().value;
+      if (oldest !== undefined) labelCache.delete(oldest);
+    }
+    labelCache.set(cacheKey, { labels: list, expiresAt: Date.now() + (query === '' ? PROJECT_CACHE_TTL_MS : 60_000) });
+    return { labels: list };
+  };
+
   const comment = async (input: unknown): Promise<{ identifier: string; commentId: string }> => {
     const { key, server } = parseTarget(input);
     const token = await readToken();
@@ -672,6 +762,10 @@ export const createJiraEditing = ({ readSettings, request = defaultRequester }: 
         if (path === '/edit/people') {
           const input = JSON.parse(rawBody) as unknown;
           return { status: 200, body: { ok: true, data: await people(input) } };
+        }
+        if (path === '/edit/labels') {
+          const input = JSON.parse(rawBody) as unknown;
+          return { status: 200, body: { ok: true, data: await labels(input) } };
         }
         return { status: 404, body: { ok: false, error: { message: 'Unknown Jira edit route.', code: 'NOT_FOUND' } } };
       } catch (error) {

@@ -63,6 +63,10 @@ const fakeJira = (options: { updateStatus?: number; updateBody?: unknown } = {})
     if (method === 'GET' && path.endsWith('/rest/api/2/user/picker')) {
       return json({ users: [{ name: 'picked', displayName: 'Picked User', active: true }], groups: [] });
     }
+    if (method === 'GET' && path.endsWith('/rest/api/2/label')) {
+      const query = (new URL(url).searchParams.get('query') ?? '').toLowerCase();
+      return json(['backend', 'Frontend', 'frontend', 'Bug'].filter((label) => query === '' || label.toLowerCase().includes(query)));
+    }
     if (method === 'GET' && path.endsWith('/editmeta')) return json(editmeta);
     if (method === 'GET' && path.endsWith('/issue/PROJ-1')) return json(issue);
     if (method === 'PUT' && path.endsWith('/issue/PROJ-1')) {
@@ -226,6 +230,15 @@ describe('Jira panel editing service', () => {
     expect(queryCall?.url).toContain('project=PROJ');
     const picker = await editing.handle('/edit/people', JSON.stringify({ issueUrl: '/not-a-url', query: 'x2' }));
     expect(picker.status).toBe(400);
+  });
+
+  test('lists label suggestions and dedupes them case-insensitively', async () => {
+    const { calls, editing } = fakeJira();
+    const searched = await editing.handle('/edit/labels', JSON.stringify({ issueUrl, identifier: 'PROJ-1', query: 'back' }));
+    expect(searched).toEqual({ status: 200, body: { ok: true, data: { labels: ['backend'] } } });
+    const all = await editing.handle('/edit/labels', JSON.stringify({ issueUrl, identifier: 'PROJ-1', query: '' }));
+    expect(all).toEqual({ status: 200, body: { ok: true, data: { labels: ['backend', 'Bug', 'Frontend'] } } });
+    expect(calls.some((call) => call.url.includes('/rest/api/2/label'))).toBe(true);
   });
 
   test('requires the editing token and a valid Jira issue URL', async () => {

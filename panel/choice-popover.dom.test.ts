@@ -1,0 +1,116 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+
+import { openChoicePopover, type ChoiceOption } from './choice-popover.ts';
+
+const window = new Window();
+
+beforeAll(() => {
+  const globalWindow = window as unknown as Window & typeof globalThis;
+  Object.assign(globalThis, {
+    window: globalWindow,
+    document: window.document,
+    Node: window.Node,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLInputElement: window.HTMLInputElement,
+    Event: window.Event,
+    KeyboardEvent: window.KeyboardEvent,
+  });
+});
+
+afterAll(() => {
+  window.close();
+});
+
+const anchor = (): HTMLButtonElement => {
+  const button = document.createElement('button');
+  button.textContent = 'Edit';
+  document.body.append(button);
+  return button;
+};
+
+const popup = (): HTMLElement => {
+  const node = document.querySelector<HTMLElement>('.oc-choice-popup');
+  expect(node).toBeTruthy();
+  return node!;
+};
+
+const type = (input: HTMLInputElement, value: string): void => {
+  input.value = value;
+  input.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event);
+};
+
+describe('anchored choice popover', () => {
+  test('single-select searches tokens, picks an option and closes', () => {
+    const button = anchor();
+    const picked: string[] = [];
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search people',
+      options: [
+        { id: 'user:arivera', label: 'Rivera Alex', hint: 'arivera', selected: true },
+        { id: 'user:mchen', label: 'Chen Maya', hint: 'mchen' },
+      ],
+      onPick: (option) => picked.push(option.id),
+    });
+    const input = popup().querySelector<HTMLInputElement>('input')!;
+    expect(popup().querySelectorAll('.oc-sdk-option')).toHaveLength(2);
+    type(input, 'alex riv');
+    const options = popup().querySelectorAll<HTMLButtonElement>('.oc-sdk-option');
+    expect(options).toHaveLength(1);
+    expect(options[0]?.textContent).toContain('Rivera Alex');
+    options[0]!.click();
+    expect(picked).toEqual(['user:arivera']);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+    button.remove();
+  });
+
+  test('multi-select toggles labels, creates a new label and saves selected ids', async () => {
+    const button = anchor();
+    let saved: string[] = [];
+    const options: ChoiceOption[] = [
+      { id: 'Frontend', label: 'Frontend', selected: true },
+      { id: 'Backend', label: 'Backend' },
+    ];
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search labels',
+      multi: true,
+      allowCreate: true,
+      options,
+      onSave: async (ids) => { saved = ids; },
+    });
+    const input = popup().querySelector<HTMLInputElement>('input')!;
+    const backend = Array.from(popup().querySelectorAll<HTMLButtonElement>('.oc-sdk-option'))
+      .find((node) => node.textContent?.includes('Backend'));
+    backend!.click();
+    type(input, 'design');
+    const create = popup().querySelector<HTMLButtonElement>('.oc-choice-create');
+    expect(create?.textContent).toContain('Create “design”');
+    create!.click();
+    const save = Array.from(popup().querySelectorAll<HTMLButtonElement>('.oc-sdk-btn'))
+      .find((node) => node.textContent === 'Save');
+    save!.click();
+    await Promise.resolve();
+    expect(saved.sort()).toEqual(['Backend', 'Frontend', 'design']);
+    expect(document.querySelector('.oc-choice-popup')).toBeNull();
+    button.remove();
+  });
+
+  test('merges remote results into an open popover', async () => {
+    const button = anchor();
+    openChoicePopover({
+      anchor: button,
+      placeholder: 'Search people',
+      options: [{ id: 'me', label: 'Unassigned' }],
+      remoteSearch: async () => [{ id: 'user:x2', label: 'X Two', hint: 'x2' }],
+    });
+    const input = popup().querySelector<HTMLInputElement>('input')!;
+    type(input, 'x2');
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    const labels = Array.from(popup().querySelectorAll('.oc-sdk-option-label')).map((node) => node.textContent);
+    expect(labels).toEqual(['X Two']);
+    button.remove();
+  });
+});

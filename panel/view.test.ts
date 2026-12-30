@@ -66,9 +66,9 @@ describe('Jira rail panel helpers', () => {
       { kind: 'parent', label: 'Parent', item: item.parent! },
       { kind: 'assignee', label: 'Assignee', name: 'Mona Lisa', avatarUrl: null },
       { kind: 'text', label: 'Project', value: 'Project One' },
-      { kind: 'text', label: 'Priority', value: 'high' },
-      { kind: 'text', label: 'Sprint', value: 'Sprint 4' },
-      { kind: 'text', label: 'Due date', value: 'None' },
+      { kind: 'text', label: 'Priority', value: 'high', fieldId: 'priority' },
+      { kind: 'text', label: 'Sprint', value: 'Sprint 4', fieldId: 'sprint' },
+      { kind: 'text', label: 'Due date', value: 'None', fieldId: 'due-date' },
       { kind: 'text', label: 'Updated', value: '2 h ago' },
       { kind: 'labels', label: 'Labels', labels: ['backend'] },
     ]);

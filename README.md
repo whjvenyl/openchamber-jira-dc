@@ -28,23 +28,25 @@ OpenChamber already knows your sessions, linked issues and agent. This extension
 
 - **The native tracker has the whole issue.** Open Jira in OpenChamber's Issues and PRs board, composer picker, chips, issue detail and Work Status: JQL search, saved favourite filters, projects, boards and active sprints, workflow state transitions, comments and live issue states.
 - **The rail panel is a fast peek.** A native-styled, mobile-enabled panel beside the chat with quick filters, your own saved views, grouped token-searching project and person pickers, search or paste an issue key/link, a natural-language JQL preview with Apply, rich issue rows and a full preview of the issue.
-- **Read and edit from the panel.** Inline pencils edit title, description, assignee, priority, labels and due date right in the issue view; the full Edit issue form adds components, fix versions and story points. Leave a Markdown comment and it posts as Jira wiki markup.
+- **Read and edit from the panel.** Inline pencils edit title, description, priority, due date and story points in place; assignee opens the searchable People picker, labels open a searchable multi-select picker with free-text creation, and components and fix versions open multi-select pickers. Leave a Markdown comment and it posts as Jira wiki markup.
 - **Hand the issue to the agent.** The `/jira` command links an issue by key or search; selection and message actions link issues found in chat, copy the branch name, summarize the issue and its newest comments into the composer, and start a session with a new worktree/branch and issue attached.
 - **Quiet by design.** Work Status shows the Jira issues linked to the current session and how many open issues are assigned to you; the panel reads through `host.tracker` and never polls.
 
 ## Demo and screenshots
 
-Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, comments and the full edit form.
+Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo with fictional sample data only (no Jira connection is made). It mirrors the rail panel: grouped pickers, saved quick filters, issue preview, inline edit, searchable label/assignee pickers and comments.
 
-For README images, `?shot=list|project|people|preview|inline|edit` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
+For README images, `?shot=list|project|people|preview|inline|labels|assignee` renders the panel stage on its own, and `bun run demo:shots` regenerates the images below with headless Chrome.
 
 | Saved quick filters and rich issue rows | Grouped Project picker |
 | :--: | :--: |
 | ![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | ![Grouped searchable Project picker](docs/screenshots/project-filter.png) |
 | **Grouped People picker** | **Issue preview and comments** |
 | ![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | ![Issue preview with Markdown description, sub-issues, comments and pinned actions](docs/screenshots/issue-preview.png) |
-| **Inline editing in the issue view** | **Full issue edit form** |
-| ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Edit issue form with Markdown description and custom fields](docs/screenshots/edit-issue.png) |
+| **Inline editing in the issue view** | **Searchable label picker** |
+| ![Inline description editor with Save and Cancel in the issue view](docs/screenshots/inline-edit.png) | ![Searchable label picker with checkboxes and create row](docs/screenshots/label-picker.png) |
+| **Searchable assignee picker** | **Try it in the demo** |
+| ![Searchable people picker for the assignee field](docs/screenshots/assignee-picker.png) | Open [`docs/index.html`](docs/index.html) to click through the grouped pickers, saved views, inline editors and issue preview with fictional data only. |
 
 Every repository, user, project key and issue in the demo is fictional.
 
@@ -81,7 +83,7 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 - **Read the whole issue.** Detail includes type, epic name, sprint, story points, due date, components, fix version, reporter, created, parent, subtasks, epic children with progress and up to 100 comments. Jira wiki markup becomes Markdown in OpenChamber and comments go back as wiki markup; attachments, issue keys and user mentions become links. A huge issue's description, children and comments are trimmed to fit the tracker's 2 MB response limit.
 - **Grouped pickers in the panel.** Project and People dropdowns show **Defined filters** first, then **Projects** / **People**. Matching is token-based in any word order across names, hints and usernames (for example `alex riv` finds `Rivera Alex` and `arivera` matches the username), folding accents; people not in the first page are fetched from Jira on demand.
 - **Saved views stay yours.** Quick filters (`My open`, `In progress`, `My bugs`) sit beside your own **Save view** snapshots of project, state, people and search. Saved views persist per account in `host.storage`, apply with one click and remove with ×; Save view is disabled when the current filters already match the default, a built-in preset or an existing saved view. **Clear** resets all filters.
-- **Pencils edit in place.** The issue header has an edit-title pencil, refresh, copy-link and a **Jira Data Center** link; description, assignee, priority, due date and labels have pencils that edit in place with Save/Cancel. The footer **Edit issue** form edits all fields together, including components, fix versions and story points, and maps Jira custom-field errors to their display names.
+- **Pencils edit in place.** The issue header has an edit-title pencil, refresh, copy-link and a **Jira Data Center** link. Description, priority, due date and story points edit inline with Save/Cancel; assignee opens the searchable People picker with Unassigned, labels open a searchable multi-select list with checkmarks and create-label, and components/fix versions open multi-select pickers. Jira custom-field errors map to their display names.
 - **Comments, both ways.** Native tracker comments and session comments use the provider path; the panel's **Leave a comment** box posts Markdown through `/edit/comment` and refreshes the thread.
 
 ## Limits and Data Center notes
@@ -104,8 +106,8 @@ It is an extension, not a fork. The host provides sessions, the issues board, co
 | Surface | What it does |
 | --- | --- |
 | Native tracker provider | `service/provider.ts`, `jira.ts`, `fields.ts`, `wiki.ts`, `agile.ts`, `avatar.ts`: auth probe/verify, JQL search, issue detail, state transitions, comments, live summaries, projects/boards/sprints, saved filter scopes, field rows, wiki conversion, account health, pinned projects and agent instructions |
-| Panel service routes | `service/editing.ts`: `/edit/meta`, `/edit/update`, `/edit/comment`, `/edit/projects`, `/edit/people` using the secret editing token, with Jira field-error mapping and CA handling |
-| Rail panel | `panel/main.ts`, `view.ts`, `select.ts`, `markdown.ts`, `jql-assist.ts`: SDK UI kit and host theme tokens, `host.tracker` reads, grouped token select, safe Markdown renderer, inline editing, saved views, mobile layout |
+| Panel service routes | `service/editing.ts`: `/edit/meta`, `/edit/update`, `/edit/comment`, `/edit/projects`, `/edit/people`, `/edit/labels` using the secret editing token, with Jira field-error mapping and CA handling |
+| Rail panel | `panel/main.ts`, `view.ts`, `select.ts`, `choice-popover.ts`, `markdown.ts`, `jql-assist.ts`: SDK UI kit and host theme tokens, `host.tracker` reads, grouped token select, anchored single/multi choice pickers, safe Markdown renderer, inline editing, saved views, mobile layout |
 | Background | `background/`: `/jira` slash command and selection/message background actions (`Link Jira issue`, `Link Jira issues in message`, `Copy Jira branch name`, `Summarize Jira issue to chat`, `Start session from Jira issue`) |
 | Status section | `status/`: Work Status Jira issues linked to the current session and assigned-open count |
 | Demo | `docs/index.html` interactive mock panel and `scripts/capture-screenshots.sh` headless Chrome screenshot capture |

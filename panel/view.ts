@@ -88,7 +88,7 @@ export type DetailMetaRow =
   | { kind: 'parent'; label: string; item: GuestTrackerItemSummary }
   | { kind: 'assignee'; label: string; name: string; avatarUrl: string | null }
   | { kind: 'labels'; label: string; labels: string[] }
-  | { kind: 'text'; label: string; value: string };
+  | { kind: 'text'; label: string; value: string; fieldId?: string };
 
 // Metadata rows mirror OpenChamber's native tracker preview: state is a pill
 // in the header and comments are their own section, so neither is repeated.
@@ -106,6 +106,7 @@ export const detailMetaRows = (item: GuestTrackerItem): DetailMetaRow[] => {
     kind: 'text',
     label: 'Priority',
     value: item.priority && item.priority !== 'none' ? item.priority : 'None',
+    fieldId: 'priority',
   });
   let dueDate = 'None';
   for (const field of item.fields ?? []) {
@@ -113,9 +114,9 @@ export const detailMetaRows = (item: GuestTrackerItem): DetailMetaRow[] => {
       dueDate = field.value;
       continue;
     }
-    rows.push({ kind: 'text', label: field.label, value: field.value });
+    rows.push({ kind: 'text', label: field.label, value: field.value, fieldId: field.id });
   }
-  rows.push({ kind: 'text', label: 'Due date', value: dueDate });
+  rows.push({ kind: 'text', label: 'Due date', value: dueDate, fieldId: 'due-date' });
   const updated = ageOf(item.updatedAt);
   if (updated !== '') rows.push({ kind: 'text', label: 'Updated', value: updated });
   const labels = (item.labels ?? []).map((label) => label.name).filter((name) => name !== '');

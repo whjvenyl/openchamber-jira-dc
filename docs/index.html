@@ -167,6 +167,20 @@
     .inline-title input { font-size: 13px; font-weight: 600; }
     .inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .detail-rows dd .inline-field { width: 100%; }
+    .choice-popup { position: fixed; z-index: 60; width: 280px; max-width: calc(100vw - 16px); max-height: min(360px, calc(100vh - 24px)); overflow: hidden; display: flex; flex-direction: column; padding: 6px; border: 1px solid #3a3a3a; border-radius: 11px; background: #1c1c1c; box-shadow: 0 18px 40px rgb(0 0 0 / 60%); }
+    .choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    .choice-footer { flex: 0 0 auto; }
+    .choice-search { width: 100%; height: 34px; margin-bottom: 4px; padding: 0 10px; border: 1px solid #444; border-radius: 7px; background: #181818; color: var(--fg); font: inherit; font-size: 12px; outline: none; }
+    .choice-search:focus { border-color: #777; }
+    .choice-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font-size: 12px; text-align: left; cursor: pointer; }
+    .choice-option:hover { background: var(--hover); }
+    .choice-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .choice-option-hint { flex: none; color: var(--muted); font-size: 11px; }
+    .choice-check { width: 14px; flex: none; color: var(--fg); visibility: hidden; }
+    .choice-option.selected .choice-check { visibility: visible; }
+    .choice-footer { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--border); }
+    .choice-footer .spacer { flex: 1 1 auto; }
+    .choice-create .choice-option-label { color: #8ab4ff; }
     .person { display: inline-flex; align-items: center; gap: 5px; }
     .labels { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
     .label-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
@@ -307,7 +321,7 @@
             <li><strong>Grouped pickers:</strong> Project and People open with <em>Defined filters</em>, then <em>Projects</em> / <em>People</em>. People matches names in any order and usernames — try <code class="inline">alex riv</code> or <code class="inline">arivera</code>.</li>
             <li><strong>Saved views:</strong> select the saved <em>All ORBIT</em> pill, change a filter, or use <em>Clear</em>. Save view stays disabled when the current filters already match the default, a preset or a saved view.</li>
             <li><strong>Issue peek &amp; inline edit:</strong> click an issue to see the state pill, metadata, rendered Markdown, sub-issues, comments and pinned actions. Use the pencil icons in the header, description or metadata rows to edit title, description, assignee, priority, labels or due date in place.</li>
-            <li><strong>Editing and comments:</strong> use <em>Edit issue</em> for summary, description, assignee, priority, labels, due date, components, fix versions and story points; the comment box posts Markdown through the extension service.</li>
+            <li><strong>Editing and comments:</strong> pencil icons edit title, description, priority, due date and story points inline, while assignee, labels, components and fix versions open searchable pickers; the comment box posts Markdown through the extension service.</li>
           </ul>
           <p class="note" style="margin-top:14px">In OpenChamber, read calls go through the host tracker account. Panel edit/comment/project/people helpers use the secret <strong>Personal access token for editing</strong> stored under Settings → Extensions → Jira Data Center and read only by the extension service.</p>
         </aside>
@@ -324,7 +338,7 @@
         <article class="feature"><h3>Saved quick filters</h3><p>Save the current project, state, person and search as a named view per account. Duplicate or default views can't be saved; apply and remove saved views beside the built-in presets.</p></article>
         <article class="feature"><h3>Readable issue preview</h3><p>State pill, mono key, metadata rows, labels as chips, branch hint, safe Markdown rendering, clickable sub-issues with progress and a comments thread with avatars.</p></article>
         <article class="feature"><h3>Comments, both ways</h3><p>Leave a comment in Markdown from the panel; the service converts it to Jira wiki markup. Empty threads show “No comments yet.”</p></article>
-        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), assignee, priority, labels and due date inline; the full form adds components, fix versions and story points, with Jira field errors mapped to names.</p></article>
+        <article class="feature"><h3>Edit fields without leaving</h3><p>Bitbucket-style pencil actions edit title, description (Markdown ↔ wiki), priority, due date and story points inline; assignee, labels, components and fix versions open searchable pickers, with Jira field errors mapped to names.</p></article>
         <article class="feature"><h3>Native tracker too</h3><p>Boards, saved filters, agile sprints, state transitions, session comments, Work Status, the <code class="inline">/jira</code> command and chat actions stay on OpenChamber's native tracker surfaces.</p></article>
       </div>
     </section>
@@ -339,8 +353,9 @@
         <figure><img src="screenshots/project-filter.png" alt="Grouped project picker with Defined filters and Projects" loading="lazy" /><figcaption>Grouped searchable Project picker: defined filters first, then projects with name hints.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, metadata, Markdown description, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
-        <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, assignee, priority, labels and due date.</figcaption></figure>
-        <figure><img src="screenshots/edit-issue.png" alt="Edit issue form with summary, description, assignee, priority, labels and due date" loading="lazy" /><figcaption>Full edit form with Markdown description conversion.</figcaption></figure>
+        <figure><img src="screenshots/inline-edit.png" alt="Inline description editing in the issue preview" loading="lazy" /><figcaption>Inline editing right in the issue view: title, description, priority, due date and story points.</figcaption></figure>
+        <figure><img src="screenshots/label-picker.png" alt="Searchable label picker with checkboxes and create row" loading="lazy" /><figcaption>Labels open a searchable multi-select picker with free-text creation.</figcaption></figure>
+        <figure><img src="screenshots/assignee-picker.png" alt="Searchable people picker for the assignee field" loading="lazy" /><figcaption>Assignee opens the searchable People picker with username hints.</figcaption></figure>
       </div>
     </section>
 
@@ -452,6 +467,8 @@
       editMode: false,
       savedOpen: false,
       inlineEdit: null,
+      popoverField: null,
+      shotPopover: null,
     };
     let remotePeople = [];
     let remoteTimer = null;
@@ -548,6 +565,7 @@
     const canSaveView = () => !isDefaultView() && !matchesSaved() && !matchesPreset();
 
     function renderPanel() {
+      closeChoicePopup();
       const panel = document.getElementById('demo-panel');
       panel.replaceChildren();
       if (state.view === 'detail' && state.selectedId) {
@@ -795,6 +813,137 @@
       if (list) paintIssueList(list);
     }
 
+    let choiceOutside = null;
+    function closeChoicePopup() {
+      document.querySelectorAll('.choice-popup').forEach((node) => node.remove());
+      if (choiceOutside) { document.removeEventListener('pointerdown', choiceOutside, true); choiceOutside = null; }
+      state.popoverField = null;
+    }
+    const POPOVER_FIELDS = ['assignee', 'labels', 'components', 'fixVersions'];
+    function openChoicePopup({ field, anchor, issue, detail }) {
+      closeChoicePopup();
+      state.popoverField = field;
+      const popup = el('div', 'choice-popup');
+      const search = el('input', 'choice-search');
+      search.placeholder = field === 'labels' ? 'Search labels' : field === 'assignee' ? 'Search people' : field === 'components' ? 'Search components' : 'Search fix versions';
+      popup.append(search);
+      const list = el('div', 'choice-list');
+      popup.append(list);
+      let options = [];
+      let selected = new Set();
+      if (field === 'assignee') {
+        selected.add(issue.assignee === 'Unassigned' ? '__unassigned__' : `user:${(people.find((person) => person.name === issue.assignee) || {}).username || ''}`);
+        options = [{ id: '__unassigned__', label: 'Unassigned' }, ...people.map((person) => ({ id: `user:${person.username}`, label: person.name, hint: person.username }))];
+      } else if (field === 'labels') {
+        selected = new Set(issue.labels || []);
+        const known = new Set(issue.labels || []);
+        for (const item of issues) for (const label of item.labels || []) known.add(label);
+        options = [...known].sort((a, b) => a.localeCompare(b)).map((label) => ({ id: label, label }));
+      } else if (field === 'components') {
+        const raw = (detail.fields.find(([label]) => label.toLowerCase() === 'components') || ['', ''])[1];
+        selected = new Set(String(raw).split(',').map((value) => value.trim()).filter((value) => value && value !== 'None'));
+        options = ['Frontend', 'Designsystem', 'API', 'Accessibility'].map((label) => ({ id: label, label }));
+      } else {
+        selected = new Set(String((detail.fields.find(([label]) => label.toLowerCase().startsWith('fix')) || ['', ''])[1]).split(',').map((value) => value.trim()).filter((value) => value && value !== 'None'));
+        options = ['2.4.0', '2.3.1', 'Next'].map((label) => ({ id: label, label }));
+      }
+      let query = '';
+      const multi = field !== 'assignee';
+      const footer = el('div', 'choice-footer');
+      const renderOptions = () => {
+        list.replaceChildren();
+        const tokens = fold(query).split(/\s+/).filter(Boolean);
+        let count = 0;
+        for (const option of options) {
+          if (option.id.startsWith('create:')) continue;
+          const text = fold(`${option.label} ${option.hint || ''} ${option.id.replace(/^user:/, '')}`);
+          if (tokens.length > 0 && !tokens.every((token) => text.includes(token))) continue;
+          const row = el('button', `choice-option ${selected.has(option.id) ? 'selected' : ''}`);
+          row.append(el('span', 'choice-option-label', option.label));
+          if (option.hint) row.append(el('span', 'choice-option-hint', option.hint));
+          row.append(el('span', 'choice-check', '✓'));
+          row.addEventListener('click', () => {
+            if (multi) {
+              if (selected.has(option.id)) selected.delete(option.id);
+              else selected.add(option.id);
+              renderOptions();
+              search.focus();
+            } else {
+              applyPopup(option);
+            }
+          });
+          list.append(row);
+          count += 1;
+        }
+        const trimmed = query.trim();
+        if (field === 'labels' && trimmed !== '' && !options.some((option) => option.label.toLowerCase() === trimmed.toLowerCase())) {
+          const create = el('button', 'choice-option choice-create');
+          create.append(el('span', 'choice-option-label', `Create “${trimmed}”`));
+          create.addEventListener('click', () => {
+            options.push({ id: trimmed, label: trimmed });
+            selected.add(trimmed);
+            query = '';
+            search.value = '';
+            renderOptions();
+            search.focus();
+          });
+          list.append(create);
+          count += 1;
+        }
+        if (count === 0) list.append(el('div', 'select-empty', field === 'labels' ? 'No labels found' : field === 'assignee' ? 'No people found' : 'No matches'));
+      };
+      const applyPopup = (option) => {
+        if (field === 'assignee') {
+          issue.assignee = option.id === '__unassigned__' ? 'Unassigned' : option.label;
+          closeChoicePopup();
+          renderPanel();
+          return;
+        }
+        const ids = [...selected];
+        if (field === 'labels') issue.labels = ids;
+        if (field === 'components' || field === 'fixVersions') {
+          if (!issue.fields) issue.fields = detail.fields.map(([label, value]) => [label, value]);
+          const matchLabel = field === 'components' ? 'components' : 'fix version';
+          const index = issue.fields.findIndex(([label]) => label.toLowerCase().startsWith(matchLabel));
+          const value = ids.join(', ') || 'None';
+          if (index >= 0) issue.fields[index][1] = value;
+          else issue.fields.push([field === 'components' ? 'Components' : 'Fix version', value]);
+        }
+        closeChoicePopup();
+        renderPanel();
+      };
+      if (multi) {
+        const spacer = el('span', 'spacer');
+        const save = el('button', 'btn default', 'Save');
+        save.addEventListener('click', () => applyPopup(null));
+        const cancel = el('button', 'btn ghost', 'Cancel');
+        cancel.addEventListener('click', closeChoicePopup);
+        footer.append(spacer, save, cancel);
+        popup.append(footer);
+      }
+      search.addEventListener('input', () => { query = search.value; renderOptions(); });
+      search.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeChoicePopup(); });
+      renderOptions();
+      document.body.append(popup);
+      const rect = anchor.getBoundingClientRect();
+      const panelRect = document.querySelector('#panel-window')?.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+      const width = popup.offsetWidth || 280;
+      const minLeft = panelRect ? Math.max(8, panelRect.left + 8) : 8;
+      const maxLeft = panelRect ? panelRect.right - width - 8 : viewportWidth - width - 8;
+      popup.style.left = `${Math.round(Math.max(minLeft, Math.min(rect.left, maxLeft)))}px`;
+      popup.style.top = `${Math.round(rect.bottom + 4)}px`;
+      const roomBelow = (panelRect ? panelRect.bottom : viewportHeight) - rect.bottom - 8;
+      if (popup.offsetHeight > roomBelow && rect.top - 8 > roomBelow) popup.style.top = `${Math.max(8, Math.round(rect.top - popup.offsetHeight - 4))}px`;
+      choiceOutside = (event) => {
+        if (event.target instanceof Node && (popup.contains(event.target) || anchor.contains(event.target))) return;
+        closeChoicePopup();
+      };
+      document.addEventListener('pointerdown', choiceOutside, true);
+      setTimeout(() => search.focus(), 0);
+    }
+
     const CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.172l9.192-9.193 1.415 1.414L10 18l-6.364-6.364 1.414-1.414z"/></svg>';
     const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>';
     const OPEN_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>';
@@ -887,11 +1036,12 @@
         if (edit.field === 'assignee') issue.assignee = value.trim() || 'Unassigned';
         if (edit.field === 'priority') issue.priority = value;
         if (edit.field === 'labels') issue.labels = value.split(',').map((label) => label.trim()).filter(Boolean);
-        if (edit.field === 'dueDate') {
+        if (edit.field === 'dueDate' || edit.field === 'storyPoints') {
           if (!issue.fields) issue.fields = detail.fields.map(([label, current]) => [label, current]);
-          const index = issue.fields.findIndex(([label]) => label.toLowerCase() === 'due date');
+          const wanted = edit.field === 'dueDate' ? 'due date' : 'story points';
+          const index = issue.fields.findIndex(([label]) => label.toLowerCase() === wanted);
           if (index >= 0) issue.fields[index][1] = value || 'None';
-          else issue.fields.push(['Due date', value || 'None']);
+          else issue.fields.push([edit.field === 'dueDate' ? 'Due date' : 'Story points', value || 'None']);
         }
         state.inlineEdit = null;
         renderPanel();
@@ -921,7 +1071,7 @@
         } else {
           input = el('input');
           input.value = value;
-          input.placeholder = field === 'assignee' ? 'Jira username' : field === 'labels' ? 'label1, label2' : field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary';
+          input.placeholder = field === 'storyPoints' ? 'Number' : field === 'dueDate' ? 'YYYY-MM-DD' : 'Summary';
           input.addEventListener('input', () => { if (state.inlineEdit) state.inlineEdit.value = input.value; });
           input.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') cancelInline();
@@ -942,7 +1092,12 @@
       const pencil = (title, field, value) => {
         const button = el('button', 'field-pencil');
         button.title = title; button.setAttribute('aria-label', title); button.innerHTML = PENCIL_ICON;
-        button.addEventListener('click', () => startInline(field, value));
+        if (POPOVER_FIELDS.includes(field)) {
+          button.dataset.popoverField = field;
+          button.addEventListener('click', () => openChoicePopup({ field, anchor: button, issue, detail }));
+        } else {
+          button.addEventListener('click', () => startInline(field, value));
+        }
         return button;
       };
 
@@ -1018,9 +1173,7 @@
         else dd.append(valueNode);
         rows.append(dt, dd);
       };
-      if (state.inlineEdit && state.inlineEdit.field === 'assignee') {
-        addRow('Assignee', inlineEditor('assignee', state.inlineEdit.value));
-      } else {
+      {
         const person = el('span', 'meta-value');
         const personWrap = el('span', 'person');
         personWrap.append(avatar(issue.assignee), el('span', '', issue.assignee));
@@ -1038,7 +1191,24 @@
       }
       let dueDate = 'None';
       for (const [label, value] of detail.fields) {
-        if (label.toLowerCase() === 'due date') { dueDate = value; continue; }
+        const lower = label.toLowerCase();
+        if (lower === 'due date') { dueDate = value; continue; }
+        if (lower === 'story points' && state.inlineEdit && state.inlineEdit.field === 'storyPoints') {
+          addRow(label, inlineEditor('storyPoints', state.inlineEdit.value));
+          continue;
+        }
+        if (lower === 'components' || lower.startsWith('fix')) {
+          const wrap = el('span', 'meta-value');
+          wrap.append(el('span', value === 'None' ? 'muted' : '', value), pencil(`Edit ${label.toLowerCase()}`, lower === 'components' ? 'components' : 'fixVersions', value === 'None' ? '' : value));
+          addRow(label, wrap);
+          continue;
+        }
+        if (lower === 'story points') {
+          const wrap = el('span', 'meta-value');
+          wrap.append(el('span', '', value), pencil('Edit story points', 'storyPoints', value));
+          addRow(label, wrap);
+          continue;
+        }
         addRow(label, value);
       }
       if (state.inlineEdit && state.inlineEdit.field === 'dueDate') {
@@ -1049,9 +1219,7 @@
         addRow('Due date', due);
       }
       addRow('Updated', issue.age);
-      if (state.inlineEdit && state.inlineEdit.field === 'labels') {
-        addRow('Labels', inlineEditor('labels', state.inlineEdit.value));
-      } else {
+      {
         const labelsValue = el('span', 'meta-value');
         if ((issue.labels || []).length === 0) labelsValue.append(el('span', 'muted', 'None'));
         else {
@@ -1137,11 +1305,9 @@
 
       const footer = el('div', 'detail-footer');
       const start = el('button', 'btn default', 'Start work');
-      const edit = el('button', 'btn secondary', 'Edit issue');
-      edit.addEventListener('click', () => { state.editMode = true; state.inlineEdit = null; renderPanel(); });
       const link = el('button', 'btn outline', 'Link to chat');
       const summarize = el('button', 'btn ghost', 'Summarize');
-      footer.append(start, edit, link, summarize);
+      footer.append(start, link, summarize);
       pane.append(footer);
       return pane;
     }
@@ -1160,17 +1326,26 @@
         state.view = 'list'; state.openSelect = 'people'; state.selectQuery = 'alex riv';
       } else if (shot === 'preview') {
         state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
-      } else if (shot === 'edit') {
-        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = true;
       } else if (shot === 'inline') {
         state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
         const target = issues.find((issue) => issue.id === 'ORBIT-210');
         state.inlineEdit = { field: 'description', value: target.description };
+      } else if (shot === 'labels' || shot === 'assignee') {
+        state.view = 'detail'; state.selectedId = 'ORBIT-210'; state.editMode = false;
+        state.shotPopover = shot;
       }
     }
 
     applyShot();
     renderPanel();
+    if (state.shotPopover) {
+      setTimeout(() => {
+        const issue = issues.find((entry) => entry.id === state.selectedId);
+        const detail = issue ? detailOf(issue) : null;
+        const anchor = document.querySelector(`[data-popover-field="${state.shotPopover}"]`);
+        if (issue && detail && anchor) openChoicePopup({ field: state.shotPopover, anchor, issue, detail });
+      }, 0);
+    }
   </script>
 </body>
 </html>

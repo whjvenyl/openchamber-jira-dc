@@ -3786,6 +3786,7 @@ var createCatalogHandlers = (ctx) => {
 var BOARD_FIELDS = "summary,status,priority,assignee,reporter,labels,issuetype,updated,description,parent,comment,attachment";
 var BOARD_PAGE_SIZE = 100;
 var MAX_COLUMNS = 20;
+var BOARD_CACHE_TTL_MS = 120000;
 var isRecord4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var idOf = (value) => {
   if (typeof value === "number" && Number.isFinite(value))
@@ -3945,6 +3946,7 @@ var finalJql = (base, extra, defaultOrder = "ORDER BY updated DESC") => {
 var createBoardHandlers = (ctx) => {
   const { api, readToken } = ctx;
   const configCache = new Map;
+  const boardCache = new Map;
   const boardConfig = async (server, token, boardId) => {
     const key = `${server}\x00${boardId}`;
     const cached = configCache.get(key);
@@ -3965,7 +3967,18 @@ var createBoardHandlers = (ctx) => {
       throw new EditingError("Choose a Jira board, sprint or project.", 400, "INVALID");
     const containerName = isRecord4(input) && typeof input.containerName === "string" ? input.containerName.trim() : "";
     const queryJql = isRecord4(input) && typeof input.queryJql === "string" ? input.queryJql : "";
+    const fresh = isRecord4(input) && input.fresh === true;
     const token = await readToken(server);
+    const cacheKey = `${server}\x00${containerId}\x00${queryJql.trim()}`;
+    if (!fresh) {
+      const cached = boardCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now())
+        return cached.data;
+    }
+    const remember = (data) => {
+      rememberCapped(boardCache, cacheKey, { data, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+      return data;
+    };
     const boardMatch = /^board-(\d+)$/.exec(containerId);
     const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
     const filterMatch = /^filter-(\d+)$/.exec(containerId);
@@ -3990,7 +4003,7 @@ var createBoardHandlers = (ctx) => {
       const name = (isRecord4(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
       const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: "board", projectKey: scopeProjectKey }, columns, issues };
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "board", projectKey: scopeProjectKey }, columns, issues });
     }
     if (sprintMatch) {
       const sprintId = sprintMatch[1];
@@ -4015,7 +4028,7 @@ var createBoardHandlers = (ctx) => {
       const name = (isRecord4(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
       const location = isRecord4(info) && isRecord4(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: "sprint", projectKey: scopeProjectKey }, columns, issues };
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: "sprint", projectKey: scopeProjectKey }, columns, issues });
     }
     const projectKey = normalizeProjectKey(containerId);
     if (filterMatch || containerId === "all") {
@@ -4032,7 +4045,7 @@ var createBoardHandlers = (ctx) => {
       const issues = parseIssues(issuePayload, server);
       const columns = enrichColumns(categoryFallbackColumns(), issues);
       const fallbackName = filterId ? `Filter ${filterId}` : "All issues";
-      return {
+      return remember({
         scope: {
           id: containerId,
           name: truncate(containerName || fallbackName, 256),
@@ -4041,7 +4054,7 @@ var createBoardHandlers = (ctx) => {
         },
         columns,
         issues
-      };
+      });
     }
     if (!projectKey)
       throw new EditingError("Choose a valid Jira board, sprint or project.", 400, "INVALID");
@@ -4082,11 +4095,11 @@ var createBoardHandlers = (ctx) => {
       };
     });
     const projectName = containerName || projectKey;
-    return {
+    return remember({
       scope: { id: projectKey, name: truncate(projectName, 256), kind: "project", projectKey },
       columns: enrichColumns(columns, issues),
       issues
-    };
+    });
   };
   return { [EDIT_ROUTES.board]: board };
 };

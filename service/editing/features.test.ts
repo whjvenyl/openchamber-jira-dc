@@ -326,6 +326,18 @@ describe('Jira editing service new capabilities', () => {
       statusIds: ['3'], statusNames: ['In Progress'], categories: ['in-progress'],
     });
     expect(board.issues).toHaveLength(2);
+    const issueCalls = () => calls.filter((call) => call.url.includes('/rest/agile/1.0/board/11/issue')).length;
+    const issueCallsAfterFirst = issueCalls();
+    const cachedReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'board-11',
+    }));
+    expect(cachedReply.status).toBe(200);
+    expect(issueCalls()).toBe(issueCallsAfterFirst);
+    const freshReply = await editing.handle('/edit/board', JSON.stringify({
+      issueUrl, containerId: 'board-11', fresh: true,
+    }));
+    expect(freshReply.status).toBe(200);
+    expect(issueCalls()).toBe(issueCallsAfterFirst + 1);
     expect(board.issues[0]).toMatchObject({
       identifier: 'PROJ-21',
       title: 'Board card one',

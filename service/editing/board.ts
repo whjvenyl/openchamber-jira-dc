@@ -10,6 +10,7 @@ import { EditingError, type EditHandler } from './types.ts';
 const BOARD_FIELDS = 'summary,status,priority,assignee,reporter,labels,issuetype,updated,description,parent,comment,attachment';
 const BOARD_PAGE_SIZE = 100;
 const MAX_COLUMNS = 20;
+const BOARD_CACHE_TTL_MS = 120_000;
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const idOf = (value: unknown): string => {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
@@ -174,6 +175,7 @@ const finalJql = (base: string, extra: unknown, defaultOrder = 'ORDER BY updated
 export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHandler> => {
   const { api, readToken } = ctx;
   const configCache = new Map<string, { raw: unknown; expiresAt: number }>();
+  const boardCache = new Map<string, { data: EditBoardData; expiresAt: number }>();
 
   const boardConfig = async (server: string, token: string, boardId: string): Promise<unknown> => {
     const key = `${server}\0${boardId}`;
@@ -192,7 +194,17 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
     if (containerId === '') throw new EditingError('Choose a Jira board, sprint or project.', 400, 'INVALID');
     const containerName = isRecord(input) && typeof input.containerName === 'string' ? input.containerName.trim() : '';
     const queryJql = isRecord(input) && typeof input.queryJql === 'string' ? input.queryJql : '';
+    const fresh = isRecord(input) && input.fresh === true;
     const token = await readToken(server);
+    const cacheKey = `${server}\0${containerId}\0${queryJql.trim()}`;
+    if (!fresh) {
+      const cached = boardCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) return cached.data;
+    }
+    const remember = (data: EditBoardData): EditBoardData => {
+      rememberCapped(boardCache, cacheKey, { data, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+      return data;
+    };
     const boardMatch = /^board-(\d+)$/.exec(containerId);
     const sprintMatch = /^sprint-(\d+)$/.exec(containerId);
     const filterMatch = /^filter-(\d+)$/.exec(containerId);
@@ -218,7 +230,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const name = (isRecord(info) ? textOf(info.name)?.trim() : null) || containerName || `Board ${boardId}`;
       const location = isRecord(info) && isRecord(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: 'board', projectKey: scopeProjectKey }, columns, issues };
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: 'board', projectKey: scopeProjectKey }, columns, issues });
     }
 
     if (sprintMatch) {
@@ -244,7 +256,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const name = (isRecord(sprint) ? textOf(sprint.name)?.trim() : null) || containerName || `Sprint ${sprintId}`;
       const location = isRecord(info) && isRecord(info.location) ? info.location : null;
       const scopeProjectKey = location ? normalizeProjectKey(location.projectKey) : null;
-      return { scope: { id: containerId, name: truncate(name, 256), kind: 'sprint', projectKey: scopeProjectKey }, columns, issues };
+      return remember({ scope: { id: containerId, name: truncate(name, 256), kind: 'sprint', projectKey: scopeProjectKey }, columns, issues });
     }
 
     const projectKey = normalizeProjectKey(containerId);
@@ -262,7 +274,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       const issues = parseIssues(issuePayload, server);
       const columns = enrichColumns(categoryFallbackColumns(), issues);
       const fallbackName = filterId ? `Filter ${filterId}` : 'All issues';
-      return {
+      return remember({
         scope: {
           id: containerId,
           name: truncate(containerName || fallbackName, 256),
@@ -271,7 +283,7 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
         },
         columns,
         issues,
-      };
+      });
     }
     if (!projectKey) throw new EditingError('Choose a valid Jira board, sprint or project.', 400, 'INVALID');
     const [statusPayload, issuePayload] = await Promise.all([
@@ -308,11 +320,11 @@ export const createBoardHandlers = (ctx: EditingContext): Record<string, EditHan
       };
     });
     const projectName = containerName || projectKey;
-    return {
+    return remember({
       scope: { id: projectKey, name: truncate(projectName, 256), kind: 'project', projectKey },
       columns: enrichColumns(columns, issues),
       issues,
-    };
+    });
   };
 
   return { [EDIT_ROUTES.board]: board };

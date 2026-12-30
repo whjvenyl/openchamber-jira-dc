@@ -59,6 +59,7 @@ if (!root) throw new Error('Missing #root');
 
 const BOARD_SCOPE_KEY = 'jira-board-scope';
 const BOARD_QUERY_KEY = 'jira-board-query';
+const BOARD_SERVER_KEY = 'jira-board-server';
 const BOARD_SCOPE_LABEL_KEY = 'jira-board-scope-label';
 const BOARD_SCOPE_PROJECT_KEY = 'jira-board-scope-project';
 const BOARD_PROJECT_KEY = 'jira-board-agent-project';
@@ -197,7 +198,7 @@ mountButton(refreshBox, {
   label: 'Refresh',
   variant: 'outline',
   size: 'xs',
-  onClick: () => void loadBoard(),
+  onClick: () => void loadBoard(true),
 });
 mountButton(newBox, {
   label: 'New issue',
@@ -486,7 +487,7 @@ const attachCommentToChat = async (item: GuestTrackerItem, entries: NonNullable<
 const attachments = createAttachmentController(api, host, {
   onUploaded: async (item) => {
     previewCache.invalidate(item.identifier);
-    await loadBoard();
+    await loadBoard(true);
     await openIssue(item.identifier);
   },
 });
@@ -510,7 +511,7 @@ const editing = createEditingController({
   toast: (options) => host.toast(options),
   onRepaint: () => paintDetail(),
   onUpdated: async (item) => {
-    await loadBoard();
+    await loadBoard(true);
     await openIssue(item.identifier);
   },
   invalidatePreview: (identifier) => previewCache.invalidate(identifier),
@@ -531,7 +532,7 @@ const comments = createCommentsController({
   onPosted: async (item) => {
     previewCache.invalidate(item.identifier);
     attachments.invalidate(item.identifier);
-    await loadBoard();
+    await loadBoard(true);
     await openIssue(item.identifier);
   },
   attachCommentToChat: (comment, item) => attachCommentToChat(item, [comment]),
@@ -545,7 +546,7 @@ const transitions = createTransitionsController({
   onTransitioned: async (item, targetLabel) => {
     previewCache.invalidate(item.identifier);
     await host.toast({ kind: 'success', message: `Moved ${item.identifier} to ${targetLabel}` });
-    await loadBoard();
+    await loadBoard(true);
     await openIssue(item.identifier);
   },
 });
@@ -606,7 +607,7 @@ const paintDetail = (): void => {
       attachments.invalidate(item.identifier);
       editing.invalidateMeta(item.identifier);
       void (async () => {
-        await loadBoard();
+        await loadBoard(true);
         await openIssue(item.identifier);
       })();
     },
@@ -748,7 +749,7 @@ const moveIssue = async (identifier: string, column: EditBoardColumn): Promise<v
     }
     await api.transition({ identifier: issue.identifier, url: issue.url }, transition.id);
     await host.toast({ kind: 'success', message: `Moved ${issue.identifier} to ${transition.toName}` });
-    await loadBoard();
+    await loadBoard(true);
     if (selectedIdentifier === issue.identifier) await openIssue(issue.identifier);
   } catch (error) {
     await host.toast({ kind: 'error', message: errorText(error) });
@@ -939,7 +940,7 @@ async function loadBoardScopes(opts: { query: string; append: boolean }): Promis
   }
 }
 
-async function loadBoard(): Promise<void> {
+async function loadBoard(fresh = false): Promise<void> {
   if (!baseIssueUrl || selectedContainerId === '') return;
   const seq = ++loadSeq;
   loading = true;
@@ -953,6 +954,7 @@ async function loadBoard(): Promise<void> {
       containerId: selectedContainerId,
       containerName: selectedContainer()?.name ?? selectedScopeLabel ?? scopeLabelFor(selectedContainerId),
       ...(queryJql !== '' ? { queryJql } : {}),
+      ...(fresh ? { fresh: true } : {}),
     });
     if (seq !== loadSeq) return;
     boardData = data;
@@ -1028,10 +1030,151 @@ const hydrateWorkspace = async (): Promise<void> => {
   await hydrateLinks();
 };
 
+type StoredBoardSettings = {
+  scope: string;
+  scopeLabel: string;
+  scopeProject: string;
+  people: string;
+  query: string;
+};
+
+const readStoredBoardSettings = async (): Promise<StoredBoardSettings> => {
+  const stored: StoredBoardSettings = { scope: '', scopeLabel: '', scopeProject: '', people: '', query: '' };
+  try {
+    const [scopeValue, scopeLabelValue, scopeProjectValue, peopleValue, queryValue] = await Promise.all([
+      host.storage.get(BOARD_SCOPE_KEY),
+      host.storage.get(BOARD_SCOPE_LABEL_KEY),
+      host.storage.get(BOARD_SCOPE_PROJECT_KEY),
+      host.storage.get(BOARD_PEOPLE_KEY),
+      host.storage.get(BOARD_QUERY_KEY),
+    ]);
+    if (typeof scopeValue === 'string') stored.scope = scopeValue;
+    if (typeof scopeLabelValue === 'string') stored.scopeLabel = scopeLabelValue;
+    if (typeof scopeProjectValue === 'string') stored.scopeProject = scopeProjectValue;
+    if (typeof peopleValue === 'string') stored.people = peopleValue;
+    if (typeof queryValue === 'string') stored.query = queryValue.slice(0, 300);
+  } catch {
+    // storage is optional
+  }
+  return stored;
+};
+
+const applyStoredBoardSettings = (stored: StoredBoardSettings): void => {
+  peopleFilter = ['any', 'me', 'created', 'unassigned'].includes(stored.people) || stored.people.startsWith('user:')
+    ? stored.people
+    : 'any';
+  query = stored.query;
+  searchInput.value = query;
+  updateSearchPreview();
+  selectedContainerId = stored.scope;
+  selectedScopeLabel = stored.scopeLabel || stored.scope;
+  scopeProjectKey = stored.scope !== '' && stored.scopeProject !== '' ? stored.scopeProject : null;
+};
+
+const readCachedServer = async (): Promise<{ issueUrl: string; providerId: string } | null> => {
+  try {
+    const raw = await host.storage.get(BOARD_SERVER_KEY);
+    if (typeof raw !== 'string') return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const value = parsed as Record<string, unknown>;
+    if (typeof value.issueUrl !== 'string' || !/^https?:\/\//i.test(value.issueUrl)) return null;
+    if (typeof value.providerId !== 'string' || value.providerId === '') return null;
+    return { issueUrl: value.issueUrl, providerId: value.providerId };
+  } catch {
+    return null;
+  }
+};
+
+const absorbTrackerProjects = (items: readonly GuestTrackerItemSummary[]): void => {
+  for (const summary of items) {
+    const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
+    const key = keyMatch?.[1] ?? null;
+    if (!key || scopeProjects.some((option) => option.id === key)) continue;
+    const name = summary.container?.kind === 'project' && summary.container.key === key && summary.container.name
+      ? summary.container.name
+      : key;
+    const container: EditContainer = { id: key, key, name, kind: 'project' };
+    scopeById.set(key, container);
+    scopeProjects.push(scopeOptionOfContainer(container));
+  }
+};
+
+const ensureCreateBox = (): void => {
+  if (createBox) return;
+  createBox = createCreateController({
+    api,
+    isConnected: () => connected,
+    getIssueUrl: () => baseIssueUrl,
+    getDefaultProject: () => {
+      const container = selectedContainer();
+      const fromContainer = container
+        ? (container.kind === 'project' ? container.key : container.parent?.key ?? null)
+        : null;
+      if (fromContainer) return fromContainer;
+      if (boardData) {
+        const key = boardData.scope.projectKey ?? dominantProjectKey(boardData.issues.map((issue) => issue.identifier));
+        if (key) return key;
+      }
+      const selectedProject = scopeProjects.find((option) => option.id === selectedContainerId);
+      if (selectedProject) return selectedProject.id;
+      return scopeProjects[0]?.id ?? null;
+    },
+    toast: (options) => host.toast(options),
+    onCreated: async (result) => {
+      await loadBoard(true);
+      await openIssue(result.identifier);
+    },
+  });
+};
+
+const refreshBoardContext = async (): Promise<void> => {
+  if (!baseIssueUrl) return;
+  try {
+    const [listResult, filterResult] = await Promise.all([
+      host.tracker.list({ state: 'all', priority: 'all' }),
+      api.filters(baseIssueUrl).catch(() => ({ filters: [] })),
+    ]);
+    if (listResult.connected) {
+      connected = true;
+      const first = listResult.items[0];
+      if (first) {
+        if (first.url !== baseIssueUrl || first.provider !== providerId) {
+          baseIssueUrl = first.url;
+          providerId = first.provider;
+          void persistSetting(BOARD_SERVER_KEY, JSON.stringify({ issueUrl: baseIssueUrl, providerId }));
+        }
+        absorbTrackerProjects(listResult.items);
+      }
+    }
+    favouriteFilters = filterResult.filters.map((filter) => ({ id: filter.id, name: filter.name }));
+    await loadBoardScopes({ query: '', append: false }).catch(() => {});
+    paintScopeSelect();
+    paintPeopleSelect();
+    void loadPeopleCatalog();
+  } catch {
+    // The cached board stays visible when background catalog refresh fails.
+  }
+};
+
 const initializeBoard = async (): Promise<void> => {
   loading = true;
   paintBoard();
   try {
+    const stored = await readStoredBoardSettings();
+    applyStoredBoardSettings(stored);
+    const cachedServer = await readCachedServer();
+    if (cachedServer && stored.scope !== '') {
+      baseIssueUrl = cachedServer.issueUrl;
+      providerId = cachedServer.providerId;
+      ensureCreateBox();
+      paintScopeSelect();
+      paintPeopleSelect();
+      updateSearchPreview();
+      await loadBoard();
+      void refreshBoardContext();
+      return;
+    }
     const list = await host.tracker.list({ state: 'all', priority: 'all' });
     if (!list.connected) {
       connected = false;
@@ -1052,50 +1195,14 @@ const initializeBoard = async (): Promise<void> => {
     }
     baseIssueUrl = first.url;
     providerId = first.provider;
+    void persistSetting(BOARD_SERVER_KEY, JSON.stringify({ issueUrl: baseIssueUrl, providerId }));
     const filterAnswer = await api.filters(baseIssueUrl).catch(() => ({ filters: [] }));
     favouriteFilters = filterAnswer.filters.map((filter) => ({ id: filter.id, name: filter.name }));
-    let storedScope = '';
-    let storedScopeLabel = '';
-    let storedScopeProject = '';
-    let storedPeople = '';
-    let storedQuery = '';
-    try {
-      const [scopeValue, scopeLabelValue, scopeProjectValue, peopleValue, queryValue] = await Promise.all([
-        host.storage.get(BOARD_SCOPE_KEY),
-        host.storage.get(BOARD_SCOPE_LABEL_KEY),
-        host.storage.get(BOARD_SCOPE_PROJECT_KEY),
-        host.storage.get(BOARD_PEOPLE_KEY),
-        host.storage.get(BOARD_QUERY_KEY),
-      ]);
-      if (typeof scopeValue === 'string') storedScope = scopeValue;
-      if (typeof scopeLabelValue === 'string') storedScopeLabel = scopeLabelValue;
-      if (typeof scopeProjectValue === 'string') storedScopeProject = scopeProjectValue;
-      if (typeof peopleValue === 'string') storedPeople = peopleValue;
-      if (typeof queryValue === 'string') storedQuery = queryValue.slice(0, 300);
-    } catch {
-      storedScope = '';
-    }
-    peopleFilter = ['any', 'me', 'created', 'unassigned'].includes(storedPeople) || storedPeople.startsWith('user:')
-      ? storedPeople
-      : 'any';
-    query = storedQuery;
-    searchInput.value = query;
-    updateSearchPreview();
     await loadBoardScopes({ query: '', append: false });
-    for (const summary of list.items) {
-      const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
-      const key = keyMatch?.[1] ?? null;
-      if (!key || scopeProjects.some((option) => option.id === key)) continue;
-      const name = summary.container?.kind === 'project' && summary.container.key === key && summary.container.name
-        ? summary.container.name
-        : key;
-      const container: EditContainer = { id: key, key, name, kind: 'project' };
-      scopeById.set(key, container);
-      scopeProjects.push(scopeOptionOfContainer(container));
-    }
-    if (storedScope !== '') {
-      selectedContainerId = storedScope;
-      selectedScopeLabel = storedScopeLabel || scopeLabelFor(storedScope);
+    absorbTrackerProjects(list.items);
+    if (stored.scope !== '') {
+      selectedContainerId = stored.scope;
+      selectedScopeLabel = stored.scopeLabel || scopeLabelFor(stored.scope);
     } else {
       const preferred = scopeBoards[0] ?? scopeSprints[0] ?? scopeProjects[0] ?? { id: 'all', label: 'All issues' };
       selectedContainerId = preferred.id;
@@ -1104,7 +1211,7 @@ const initializeBoard = async (): Promise<void> => {
     const initialContainer = selectedContainer();
     scopeProjectKey = initialContainer
       ? (initialContainer.kind === 'project' ? initialContainer.key : initialContainer.parent?.key ?? null)
-      : (storedScope === selectedContainerId && storedScopeProject !== '' ? storedScopeProject : null);
+      : (stored.scope === selectedContainerId && stored.scopeProject !== '' ? stored.scopeProject : null);
     if (scopeProjectKey) void persistSetting(BOARD_SCOPE_PROJECT_KEY, scopeProjectKey);
     void persistSetting(BOARD_SCOPE_KEY, selectedContainerId);
     void persistSetting(BOARD_SCOPE_LABEL_KEY, selectedScopeLabel);
@@ -1114,30 +1221,7 @@ const initializeBoard = async (): Promise<void> => {
     paintScopeSelect();
     paintPeopleSelect();
     void loadPeopleCatalog();
-    createBox = createCreateController({
-      api,
-      isConnected: () => connected,
-      getIssueUrl: () => baseIssueUrl,
-      getDefaultProject: () => {
-        const container = selectedContainer();
-        const fromContainer = container
-          ? (container.kind === 'project' ? container.key : container.parent?.key ?? null)
-          : null;
-        if (fromContainer) return fromContainer;
-        if (boardData) {
-          const key = boardData.scope.projectKey ?? dominantProjectKey(boardData.issues.map((issue) => issue.identifier));
-          if (key) return key;
-        }
-        const selectedProject = scopeProjects.find((option) => option.id === selectedContainerId);
-        if (selectedProject) return selectedProject.id;
-        return scopeProjects[0]?.id ?? null;
-      },
-      toast: (options) => host.toast(options),
-      onCreated: async (result) => {
-        await loadBoard();
-        await openIssue(result.identifier);
-      },
-    });
+    ensureCreateBox();
     await loadBoard();
   } catch (error) {
     loading = false;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -178,6 +178,8 @@ describe('Jira issue mentions', () => {
     const app = build({
       request: async (_method, url) => {
         if (url.endsWith('/rest/api/2/issue/PROJ-7')) return json(longIssue);
+        if (url.endsWith('/rest/api/2/issue/PROJ-8')) return json({ key: 'OTHER-9', fields: {} });
+        if (url.endsWith('/rest/api/2/issue/PROJ-9')) return json([]);
         if (url.endsWith('/rest/api/2/issue/PROJ-404')) return json({ errorMessages: ['missing'] }, 404);
         if (url.endsWith('/rest/api/2/issue/PROJ-500')) return json({ errorMessages: ['boom'] }, 500);
         return json({ issues: [issue] });
@@ -193,6 +195,8 @@ describe('Jira issue mentions', () => {
     expect(resolved.body.text).toContain('…');
     expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: `jira:${hash}:PROJ-404` })).status).toBe(404);
     expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: `jira:${hash}:PROJ-500` })).status).toBe(502);
+    expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: `jira:${hash}:PROJ-8` })).status).toBe(502);
+    expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: `jira:${hash}:PROJ-9` })).status).toBe(502);
     expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'jira:0000000000000000:PROJ-7' })).status).toBe(404);
     expect((await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'bad' })).status).toBe(404);
     expect((await app.handler(MENTIONS_RESOLVE_PATH, '{bad')).status).toBe(400);
@@ -220,5 +224,11 @@ describe('Jira mention server memory', () => {
     store.remember('https://jira-one.example.com/jira');
     expect(store.list()).toEqual(['https://jira-one.example.com/jira', 'https://jira-two.example.com']);
     expect(createMentionServers(dir).list()).toEqual(['https://jira-one.example.com/jira', 'https://jira-two.example.com']);
+    for (let index = 3; index <= 10; index += 1) store.remember(`https://jira-${index}.example.com`);
+    expect(store.list()).toHaveLength(8);
+    expect(store.list()[0]).toBe('https://jira-10.example.com');
+    expect(store.list()).not.toContain('https://jira-one.example.com/jira');
+    writeFileSync(join(dir, 'jira-mention-servers.json'), '{bad');
+    expect(createMentionServers(dir).list()).toEqual([]);
   });
 });

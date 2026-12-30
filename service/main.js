@@ -5961,13 +5961,14 @@ var serversFromSettings = (settings) => {
     return [];
   }
 };
-var knownServers = async (options) => {
-  let settings = {};
+var readSettingsSafe = async (options) => {
   try {
-    settings = await options.readSettings();
+    return await options.readSettings();
   } catch {
-    settings = {};
+    return {};
   }
+};
+var knownServers = (options, settings) => {
   const servers = [];
   for (const raw of [...options.servers.list(), ...serversFromSettings(settings)]) {
     const server = normalizeMentionServer(raw);
@@ -6100,10 +6101,14 @@ var search = async (body, options) => {
   if (scope?.[1]?.toLowerCase() === "pr")
     return { status: 200, body: { items: [] } };
   const scoped = scope?.[1]?.toLowerCase() === "jira";
-  const servers = await knownServers(options);
+  const settings = await readSettingsSafe(options);
+  const servers = knownServers(options, settings);
   if (servers.length === 0)
     return { status: 200, body: { items: [] } };
-  const ctx = createEditingContext({ readSettings: options.readSettings, ...options.request ? { request: options.request } : {} });
+  const ctx = createEditingContext({
+    readSettings: async () => settings,
+    ...options.request ? { request: options.request } : {}
+  });
   const jql = jqlFor(scoped ? scope?.[2] ?? "" : rawQuery, scoped);
   const timeoutMs = Math.max(100, options.searchTimeoutMs ?? 1800);
   const items = [];
@@ -6172,7 +6177,7 @@ var resolvedText = (server, key, raw) => {
     ...labels.length > 0 ? [`Labels: ${labels.join(", ")}`] : [],
     ...parent ? [`Parent: ${parent}${parentTitle ? ` — ${parentTitle}` : ""}`] : []
   ];
-  const rawDescription = typeof fields.description === "string" ? fields.description : "";
+  const rawDescription = typeof fields.description === "string" ? fields.description.slice(0, MENTION_TEXT_MAX * 4) : "";
   const description = rawDescription.trim() === "" ? "" : wikiToMarkdown(rawDescription, { baseUrl: server });
   const header = lines.join(`
 `);
@@ -6191,17 +6196,24 @@ var resolve = async (body, options) => {
   const key = match?.[2] ? normalizeIssueKey(match[2]) : null;
   if (!match?.[1] || !key)
     return { status: 404, body: { error: "not-found" } };
-  const servers = await knownServers(options);
+  const settings = await readSettingsSafe(options);
+  const servers = knownServers(options, settings);
   const server = servers.find((candidate) => serverHash(candidate) === match[1].toLowerCase());
   if (!server)
     return { status: 404, body: { error: "not-found" } };
-  const ctx = createEditingContext({ readSettings: options.readSettings, ...options.request ? { request: options.request } : {} });
+  const ctx = createEditingContext({
+    readSettings: async () => settings,
+    ...options.request ? { request: options.request } : {}
+  });
   try {
     const timeoutMs = Math.max(100, options.resolveTimeoutMs ?? 9000);
     const raw = await ctx.runWithDeadline(timeoutMs, async () => {
       const token = await ctx.readToken(server);
       return ctx.api(server, token, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}`);
     });
+    if (!isRecord2(raw) || normalizeIssueKey(raw.key) !== key) {
+      throw new EditingError("Jira answered an invalid issue record.", 502, "JIRA_MALFORMED");
+    }
     return { status: 200, body: { text: resolvedText(server, key, raw) } };
   } catch (error) {
     if (error instanceof EditingError) {

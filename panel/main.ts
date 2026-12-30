@@ -63,6 +63,7 @@ import {
 import { previewJql } from './jql-assist.ts';
 import { openChoicePopover, type ChoiceOption } from './choice-popover.ts';
 import { openMentionPopup, type MentionOption, type MentionPopupHandle } from './mention-popup.ts';
+import { decorateMentionLinks, type MentionPerson } from './mention-chip.ts';
 import { mountGroupedSelect, type GroupedSelectOption } from './select.ts';
 import { renderMarkdown } from './markdown.ts';
 
@@ -504,6 +505,12 @@ style.textContent = `
   .oc-choice-create .oc-sdk-option-label { color: var(--oc-primary-text); }
   .oc-mention-popup { display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 16px); max-height: min(260px, 40vh); padding: 4px; overflow: hidden; }
   .oc-mention-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .oc-mention-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
+  .oc-mention-chip { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 2px; border-radius: 999px; background: color-mix(in srgb, var(--oc-primary) 10%, transparent); color: var(--oc-fg); font-size: 11.5px; font-weight: 500; line-height: 1.6; text-decoration: none; white-space: nowrap; vertical-align: baseline; }
+  .oc-mention-chip:hover { background: color-mix(in srgb, var(--oc-primary) 18%, transparent); text-decoration: none; }
+  .oc-mention-chip .oc-avatar-fallback, .oc-mention-chip .oc-avatar { width: 14px; height: 14px; font-size: 7px; }
+  .oc-md a.oc-mention-chip { color: var(--oc-fg); text-decoration: none; }
+  .oc-md a.oc-mention-chip:hover { color: var(--oc-fg); text-decoration: none; }
   .oc-edit-error { border: 1px solid var(--oc-error); border-radius: var(--oc-radius); padding: 8px 10px; color: var(--oc-error-text); background: var(--oc-muted-surface); font-size: 12px; overflow-wrap: anywhere; }
   .oc-muted { color: var(--oc-muted); font-size: 12px; }
   .oc-hidden { display: none !important; }
@@ -2019,6 +2026,18 @@ const searchPeopleForMention = async (query: string): Promise<PersonOption[]> =>
   }
 };
 
+const resolveMentionPerson = (username: string): MentionPerson => {
+  const lower = username.toLowerCase();
+  const catalogPerson = peopleCatalog.find((option) => option.id.toLowerCase() === `user:${lower}`);
+  if (catalogPerson) return { username, name: catalogPerson.label, avatarUrl: null };
+  if (currentUser && currentUser.username.toLowerCase() === lower) {
+    return { username, name: currentUser.name, avatarUrl: null };
+  }
+  const recentPerson = recentPeople.find((person) => person.username.toLowerCase() === lower);
+  if (recentPerson) return { username, name: recentPerson.name, avatarUrl: null };
+  return { username, name: username, avatarUrl: null };
+};
+
 const insertMention = (textarea: HTMLTextAreaElement, option: MentionOption): void => {
   if (!mentionState || !selected) return;
   const username = option.id.startsWith('user:') ? option.id.slice(5) : option.id;
@@ -2204,6 +2223,7 @@ const paintDetail = (): void => {
     if (description !== '') {
       const body = el('div', 'oc-description oc-md');
       body.append(renderMarkdown(document, description));
+      decorateMentionLinks(body, resolveMentionPerson);
       descriptionWrap.append(body);
     } else {
       descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
@@ -2257,6 +2277,7 @@ const paintDetail = (): void => {
       article.append(head);
       const body = el('div', 'oc-comment-body oc-md');
       body.append(renderMarkdown(document, comment.body ?? ''));
+      decorateMentionLinks(body, resolveMentionPerson);
       article.append(body);
       commentList.append(article);
     }
@@ -2281,10 +2302,33 @@ const paintDetail = (): void => {
         postHandle.update({ disabled: commentPosting || value.trim() === '' });
       },
     });
+    const mentionPreview = el('div', 'oc-mention-preview oc-hidden');
+    form.append(mentionPreview);
+    const paintCommentMentions = (): void => {
+      for (const name of [...commentMentions.keys()]) {
+        if (!commentDraft.includes(`@${name}`)) commentMentions.delete(name);
+      }
+      mentionPreview.replaceChildren();
+      if (commentMentions.size === 0) {
+        mentionPreview.classList.add('oc-hidden');
+        return;
+      }
+      mentionPreview.classList.remove('oc-hidden');
+      mentionPreview.append(el('span', 'oc-chip-label', 'Mentions'));
+      for (const [name, username] of commentMentions) {
+        const person = resolveMentionPerson(username);
+        const chip = el('span', 'oc-mention-chip');
+        chip.title = `${name} (${username})`;
+        chip.append(avatarNode(person.name, person.avatarUrl ?? null, 'oc-avatar-sm'), el('span', 'oc-mention-chip-name', `@${person.name}`));
+        mentionPreview.append(chip);
+      }
+    };
+    paintCommentMentions();
     const commentTextarea = fieldWrap.querySelector('textarea');
     if (commentTextarea) {
       const area = commentTextarea;
       area.addEventListener('input', () => {
+        paintCommentMentions();
         const caret = area.selectionStart ?? commentDraft.length;
         const match = mentionQueryAtCaret(commentDraft, caret);
         if (!match) {

@@ -8,6 +8,7 @@ import {
   detailMetaRows,
   insertMentionToken,
   issueKeyFromInput,
+  jiraMentionUsernameFromUrl,
   mentionQueryAtCaret,
   MAX_RECENT_PEOPLE,
   parseRecentPeople,
@@ -211,6 +212,14 @@ describe('Jira rail panel helpers', () => {
     expect(recent[0]).toEqual({ username: 'user6', name: 'User 6' });
     expect(rememberRecentPerson(recent, { username: 'USER3', name: 'User Three' })[0]).toEqual({ username: 'USER3', name: 'User Three' });
     expect(rememberRecentPerson(recent, { username: '   ', name: 'Bad' })).toEqual(recent);
+  });
+
+  test('extracts usernames from Jira profile mention links only', () => {
+    expect(jiraMentionUsernameFromUrl('https://jira.example.com/jira/secure/ViewProfile.jspa?name=arivera')).toBe('arivera');
+    expect(jiraMentionUsernameFromUrl('/secure/ViewProfile.jspa?name=user%2Ename')).toBe('user.name');
+    expect(jiraMentionUsernameFromUrl('https://jira.example.com/jira/secure/ViewProfile.jspa')).toBeNull();
+    expect(jiraMentionUsernameFromUrl('https://jira.example.com/browse/PROJ-1')).toBeNull();
+    expect(jiraMentionUsernameFromUrl('')).toBeNull();
   });
 
   test('detects mention queries at the caret and inserts mention tokens cleanly', () => {

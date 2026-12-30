@@ -396,6 +396,18 @@ export const presetToFilters = (id: string): { people: string; state: string; qu
   };
 };
 
+export const jiraMentionUsernameFromUrl = (href: string): string | null => {
+  if (typeof href !== 'string' || href.trim() === '') return null;
+  try {
+    const url = new URL(href.trim(), 'https://jira.invalid');
+    if (!/\/secure\/ViewProfile\.jspa$/i.test(url.pathname)) return null;
+    const username = url.searchParams.get('name')?.trim() ?? '';
+    return username === '' || username.length > 256 ? null : username;
+  } catch {
+    return null;
+  }
+};
+
 export const mentionQueryAtCaret = (text: string, caret: number): { start: number; query: string } | null => {
   const position = Math.max(0, Math.min(text.length, caret));
   const before = text.slice(0, position);

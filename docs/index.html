@@ -277,6 +277,7 @@
     .feature p { margin: 0; color: var(--muted); font-size: 13px; }
     .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
     .shots figure { margin: 0; padding: 10px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--surface); }
+    .shots figure.wide { grid-column: span 2; }
     .shots img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--border-soft); }
     .shots figcaption { margin-top: 9px; color: var(--muted); font-size: 12px; }
     .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; counter-reset: step; }
@@ -351,6 +352,8 @@
     body.shot:not(.shot-board) #try-board { display: none !important; }
     body.shot-board #try { display: none !important; }
     body.shot-board .board-window { width: 1080px; height: calc(100vh - 32px); min-height: 0; margin: 16px auto; border-radius: 12px; }
+    body.shot:not(.shot-board) .select-popup { max-height: none; }
+    body.shot:not(.shot-board) .create-overlay { align-items: center; padding: 10px; }
     .section-toggle, .comment-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: flex-start; height: 28px; min-height: 36px; padding: 0 8px; margin-inline-start: -6px; margin-top: 4px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.45; white-space: nowrap; cursor: pointer; transition: color 0.15s ease; }
     .section-toggle:hover, .section-toggle:focus-visible, .section-toggle[aria-expanded="true"], .comment-toggle:hover, .comment-toggle:focus-visible, .comment-toggle[aria-expanded="true"] { color: var(--fg); }
     .section-toggle:focus-visible, .comment-toggle:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 60%, transparent); outline-offset: -1.5px; }
@@ -531,7 +534,7 @@
       </div>
       <div class="shots">
         <figure><img src="screenshots/rail-list.png" alt="Jira rail panel list with saved All ORBIT quick filter active" loading="lazy" /><figcaption>Saved quick filter active, project scoped to ORBIT, rich issue rows.</figcaption></figure>
-        <figure><img src="screenshots/board.png" alt="Jira Board page with grouped Scope and People filters, workflow columns and linked agent badges" loading="lazy" /><figcaption>Full-screen Jira Board with grouped filters, workflow columns, card fields and linked agent statuses.</figcaption></figure>
+        <figure class="wide"><img src="screenshots/board.png" alt="Jira Board page with grouped Scope and People filters, workflow columns and linked agent badges" loading="lazy" /><figcaption>Full-screen Jira Board with grouped filters, workflow columns, card fields and linked agent statuses.</figcaption></figure>
         <figure><img src="screenshots/project-filter.png" alt="Grouped Scope picker with Defined filters, Boards, Active sprints and Projects" loading="lazy" /><figcaption>Grouped searchable Scope picker: defined filters first, then boards, active sprints and projects.</figcaption></figure>
         <figure><img src="screenshots/people-search.png" alt="People picker grouped with a token search for lukas eis" loading="lazy" /><figcaption>Grouped People picker matching <code class="inline">alex riv</code> against <em>Rivera Alex</em>.</figcaption></figure>
         <figure><img src="screenshots/issue-preview.png" alt="Issue preview with state pill, custom fields, Markdown description, links, attachments, sub-issues and comment composer" loading="lazy" /><figcaption>Issue preview with rendered Markdown, sub-issues, comments and pinned actions.</figcaption></figure>
@@ -655,6 +658,31 @@
       {
         id: 'ORBIT-185', project: 'ORBIT', title: 'Prepare 2.4 release', state: { name: 'Open', category: 'todo' },
         assignee: 'Chen Maya', age: '6 d ago', priority: 'Medium', labels: ['Release'],
+      },
+      {
+        id: 'ORBIT-176', project: 'ORBIT', title: 'Tighten keyboard focus rings', state: { name: 'Open', category: 'todo' },
+        assignee: 'Chen Maya', age: '8 d ago', priority: 'Medium', labels: ['Frontend', 'Accessibility'], listOnly: true,
+        description: 'Make focus rings consistent across the panel and board.',
+      },
+      {
+        id: 'ORBIT-171', project: 'ORBIT', title: 'Cache project catalog responses', state: { name: 'Open', category: 'todo' },
+        assignee: 'Kim Jordan', age: '9 d ago', priority: 'High', labels: ['Backend'], listOnly: true,
+        description: 'Avoid repeated project catalog reads when switching surfaces.',
+      },
+      {
+        id: 'ORBIT-164', project: 'ORBIT', title: 'Polish empty state copy', state: { name: 'Open', category: 'todo' },
+        assignee: 'Rivera Alex', age: '11 d ago', priority: 'Low', labels: ['Docs'], listOnly: true,
+        description: 'Make empty list and filter states clearer.',
+      },
+      {
+        id: 'ORBIT-159', project: 'ORBIT', title: 'Verify release packaging', state: { name: 'Open', category: 'todo' },
+        assignee: 'Novak Petra', age: '13 d ago', priority: 'Medium', labels: ['Release'], listOnly: true,
+        description: 'Check the packaged extension includes every surface bundle.',
+      },
+      {
+        id: 'ORBIT-152', project: 'ORBIT', title: 'Trim duplicate board requests', state: { name: 'Open', category: 'todo' },
+        assignee: 'Okafor Ada', age: '15 d ago', priority: 'Medium', labels: ['Backend'], listOnly: true,
+        description: 'Keep board refreshes to the minimum required requests.',
       },
       {
         id: 'NIMBUS-5878', project: 'NIMBUS', title: 'Portal UAT participants', state: { name: 'Open', category: 'todo' },
@@ -2488,7 +2516,7 @@
     }
 
     const boardDemoCards = issues
-      .filter((issue) => issue.project === 'ORBIT')
+      .filter((issue) => issue.project === 'ORBIT' && !issue.listOnly)
       .map((issue) => ({ ...issue, state: { ...issue.state } }));
     boardDemoCards.push({
       id: 'ORBIT-209', project: 'ORBIT', title: 'Document design tokens in the library', state: { name: 'Done', category: 'done' },
@@ -2743,7 +2771,7 @@
           customfield_10010: 'gold',
         };
         state.createError = null;
-      } else if (shot === 'projects') {
+      } else if (shot === 'project' || shot === 'projects') {
         state.view = 'list'; state.openSelect = 'project'; state.selectQuery = '';
       } else if (shot === 'people') {
         state.view = 'list'; state.openSelect = 'people'; state.selectQuery = 'alex riv';

@@ -21,6 +21,21 @@ describe('demo page, screenshots and README links', () => {
     expect(fs.existsSync('LICENSE')).toBe(true);
   });
 
+  test('panel screenshots share one canvas size and the README grid uses fixed dimensions', () => {
+    const readme = read('README.md');
+    const files = [...new Set([...readme.matchAll(/docs\/screenshots\/([\w.-]+\.png)/g)].map((match) => match[1] ?? ''))];
+    const dimensions = (file: string): string => {
+      const bytes = fs.readFileSync(`docs/screenshots/${file}`);
+      return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
+    };
+    const panelSizes = new Set(files.filter((file) => file !== 'board.png').map(dimensions));
+    expect(panelSizes.size).toBe(1);
+    expect([...panelSizes][0]).toBe('960x1800');
+    expect(dimensions('board.png')).toBe('2160x1440');
+    expect(readme).toContain('width="240" height="450"');
+    expect(readme).toContain('width="720" height="480"');
+  });
+
   test('capture script covers every demo shot hook and writes the referenced files', () => {
     const script = read('scripts/capture-screenshots.sh');
     const demo = read('docs/index.html');

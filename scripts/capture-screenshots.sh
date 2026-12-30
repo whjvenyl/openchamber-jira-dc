@@ -19,15 +19,16 @@ shoot() {
     --screenshot="$OUT/$file" "file://$ROOT/docs/index.html?shot=${shot}" >/dev/null 2>&1
 }
 
-shoot list   480 660  rail-list.png
-shoot project 480 580 project-filter.png
-shoot people 480 560  people-search.png
-shoot preview 480 1080 issue-preview.png
-shoot inline   480 980  inline-edit.png
+# Panel shots share one viewport so the README grid has identical size and zoom.
+shoot list     480 900  rail-list.png
+shoot project  480 900  project-filter.png
+shoot people   480 900  people-search.png
+shoot preview  480 900  issue-preview.png
+shoot inline   480 900  inline-edit.png
 shoot labels   480 900  label-picker.png
 shoot assignee 480 900  assignee-picker.png
-shoot mention  480 980  mention-picker.png
-shoot create   480 820  create-dialog.png
+shoot mention  480 900  mention-picker.png
+shoot create   480 900  create-dialog.png
 shoot board   1080 720  board.png
 
 echo "Wrote screenshots to $OUT"

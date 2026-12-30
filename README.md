@@ -64,13 +64,18 @@ Create a **Personal Access Token** in Jira under Profile picture → **Personal 
 
 Open [`docs/index.html`](docs/index.html) in a browser for an interactive demo of the rail panel and Jira Board with fictional sample data only — no Jira connection is made. For README images, `?shot=list|project|people|preview|inline|labels|assignee|mention|create|board` renders one stage on its own, and `bun run demo:shots` regenerates the screenshots below with headless Chrome.
 
-| | |
-| :--: | :--: |
-| **Saved quick filters and issue rows**<br>![Saved quick filter active with rich issue rows](docs/screenshots/rail-list.png) | **Grouped Scope picker**<br>![Grouped searchable Scope picker](docs/screenshots/project-filter.png) |
-| **Grouped People picker**<br>![Grouped People picker matching alex riv against Rivera Alex](docs/screenshots/people-search.png) | **Issue preview and comments**<br>![Issue preview with Markdown description, sub-issues, comments and actions](docs/screenshots/issue-preview.png) |
-| **Inline editing**<br>![Inline description editor with Save and Cancel](docs/screenshots/inline-edit.png) | **Searchable label picker**<br>![Searchable label picker with checkboxes and create row](docs/screenshots/label-picker.png) |
-| **Searchable assignee picker**<br>![Assignee picker with pinned, recently used and People groups](docs/screenshots/assignee-picker.png) | **Mention picker in comments**<br>![Mention suggestions while typing in the comment box](docs/screenshots/mention-picker.png) |
-| **Create issue dialog**<br>![Create Jira issue dialog with project, issue type, people picker and custom fields](docs/screenshots/create-dialog.png) | **Jira Board page**<br>![Jira Board page with grouped filters, workflow columns and linked agent badges](docs/screenshots/board.png) |
+| | | |
+| :--: | :--: | :--: |
+| **Saved quick filters and issue rows**<br><img src="docs/screenshots/rail-list.png" width="240" height="450" alt="Saved quick filter active with rich issue rows"> | **Grouped Scope picker**<br><img src="docs/screenshots/project-filter.png" width="240" height="450" alt="Grouped searchable Scope picker"> | **Grouped People picker**<br><img src="docs/screenshots/people-search.png" width="240" height="450" alt="Grouped People picker matching alex riv against Rivera Alex"> |
+| **Issue preview**<br><img src="docs/screenshots/issue-preview.png" width="240" height="450" alt="Issue preview with rendered Markdown, fields, attachments and actions"> | **Inline editing**<br><img src="docs/screenshots/inline-edit.png" width="240" height="450" alt="Inline description editor with Save and Cancel"> | **Searchable label picker**<br><img src="docs/screenshots/label-picker.png" width="240" height="450" alt="Searchable label picker with checkboxes and create row"> |
+| **Searchable assignee picker**<br><img src="docs/screenshots/assignee-picker.png" width="240" height="450" alt="Assignee picker with pinned, recently used and People groups"> | **Mention picker in comments**<br><img src="docs/screenshots/mention-picker.png" width="240" height="450" alt="Mention suggestions while typing in the comment box"> | **Create issue dialog**<br><img src="docs/screenshots/create-dialog.png" width="240" height="450" alt="Create Jira issue dialog with project, issue type, people picker and custom fields"> |
+
+<p align="center">
+  <strong>Jira Board page</strong><br>
+  <img src="docs/screenshots/board.png" width="720" height="480" alt="Jira Board page with grouped filters, workflow columns and linked agent badges">
+</p>
+
+Full-screen Jira Board with grouped Scope/People filters, workflow columns, card fields and linked agent statuses.
 
 Every repository, user, project key and issue in the demo is fictional.
 

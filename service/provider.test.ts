@@ -3,6 +3,7 @@ import { TRACKER_PROVIDER_RESPONSE_MAX, TrackerOutboundError, type SourceControl
 import { trackerProviderSchemasV1 } from '@openchamber/sdk/schemas';
 
 import { createJiraTrackerProvider } from './provider.ts';
+import type { AvatarFetcher } from './avatar.ts';
 
 const instance = 'https://jira.example.com';
 const session = { instance, handle: 'call-handle', account: { id: 'JIRAUSER1000', login: 'mona' } };
@@ -13,7 +14,10 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   body: typeof body === 'string' ? body : JSON.stringify(body),
 });
 
-const setup = (handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>) => {
+const setup = (
+  handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>,
+  options: { avatarFetch?: AvatarFetcher } = {},
+) => {
   const calls: SourceControlOutboundRequest[] = [];
   const outbound: TrackerOutbound = {
     request: async (_handle, request) => {
@@ -21,7 +25,7 @@ const setup = (handler: (request: SourceControlOutboundRequest) => SourceControl
       return handler(request);
     },
   };
-  const provider = createJiraTrackerProvider({ outbound });
+  const provider = createJiraTrackerProvider({ outbound, avatarFetch: options.avatarFetch ?? (async () => null) });
   const ask = async (method: string, input: Record<string, unknown> = {}, callSession: Record<string, unknown> = session): Promise<TrackerProviderResult> => {
     const raw = await provider.handle(JSON.stringify({
       v: 1,
@@ -134,9 +138,29 @@ describe('Jira Data Center tracker provider', () => {
           id: 'JIRAUSER1000',
           login: 'mona',
           name: 'Mona Lisa',
-          avatarUrl: `${instance}/secure/useravatar?size=small&ownerId=mona&avatarId=1`,
+          avatarUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
         },
       },
+    });
+    if (result.ok) {
+      expect((result.data as { account: { avatarUrl: string } }).account.avatarUrl.length).toBeLessThanOrEqual(2_048);
+    }
+    const withImage = setup((request) => {
+      if (request.path === '/rest/api/2/serverInfo') return json({ version: '9.12.0', deploymentType: 'Server' });
+      if (request.path === '/rest/api/2/myself') {
+        return json({
+          key: 'JIRAUSER1000', name: 'mona', displayName: 'Mona Lisa',
+          avatarUrls: { '48x48': '/secure/useravatar?ownerId=mona&avatarId=1' },
+        });
+      }
+      if (request.path === '/rest/api/2/project/search') return json({ values: [{ key: 'PROJ' }] });
+      return json({}, 500);
+    }, {
+      avatarFetch: async () => ({ bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), contentType: 'image/png' }),
+    });
+    expect(await withImage.ask('auth.verify')).toMatchObject({
+      ok: true,
+      data: { account: { avatarUrl: 'data:image/png;base64,iVBORw==' } },
     });
 
     const noProjects = setup((request) => {
@@ -182,7 +206,7 @@ describe('Jira Data Center tracker provider', () => {
       state: { id: '1', name: 'Open', category: 'todo' },
       priority: 'high',
       labels: [{ id: 'backend', name: 'backend', color: null }, { id: 'urgent', name: 'urgent', color: null }],
-      assignee: { name: 'Mona Lisa', avatarUrl: `${instance}/avatar.png` },
+      assignee: { name: 'Mona Lisa', avatarUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/) },
       container: { id: 'PROJ', key: 'PROJ', name: 'Project One', kind: 'project' },
       updatedAt: '2026-01-02T03:04:05.000+0000',
     });
@@ -227,7 +251,7 @@ describe('Jira Data Center tracker provider', () => {
         { id: 'PROJ-3', title: 'Update docs', state: { category: 'in-progress' } },
       ],
       progress: { total: 2, done: 1, more: false },
-      comments: [{ id: '7', body: 'Looks good', author: { name: 'Linus', avatarUrl: null } }],
+      comments: [{ id: '7', body: 'Looks good', author: { name: 'Linus', avatarUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/) } }],
     });
     expect(await app.ask('items.get', { id: 'PROJ-404' })).toEqual({ ok: true, data: { item: null } });
     expect(await app.ask('items.get', { id: 'not-a-key' })).toEqual({ ok: true, data: { item: null } });

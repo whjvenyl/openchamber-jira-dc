@@ -1407,6 +1407,141 @@ ${lines.join(`
 `).trim();
 };
 
+// service/avatar.ts
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+var CA_PATHS = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/cert.pem",
+  "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+];
+var cachedCa = null;
+var systemCa = () => {
+  if (cachedCa)
+    return cachedCa;
+  const list = [...tls.rootCertificates];
+  const files = [process.env.NODE_EXTRA_CA_CERTS, ...CA_PATHS].filter((value) => typeof value === "string" && value !== "");
+  for (const path of files) {
+    try {
+      const pem = fs.readFileSync(path, "utf8");
+      if (pem.trim() !== "")
+        list.push(pem);
+    } catch {}
+  }
+  cachedCa = list;
+  return list;
+};
+var fetchOnce = (url, timeoutMs, depth) => new Promise((resolve) => {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    resolve(null);
+    return;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    resolve(null);
+    return;
+  }
+  const client = parsed.protocol === "https:" ? https : http;
+  let settled = false;
+  const finish = (value) => {
+    if (settled)
+      return;
+    settled = true;
+    resolve(value);
+  };
+  const request = client.get(parsed, {
+    headers: { accept: "image/*", "user-agent": "OpenChamber-Jira" },
+    ...parsed.protocol === "https:" ? { ca: systemCa() } : {},
+    timeout: timeoutMs
+  }, (response) => {
+    const status = response.statusCode ?? 0;
+    if (status >= 300 && status < 400 && typeof response.headers.location === "string" && depth < 3) {
+      response.resume();
+      const next = new URL(response.headers.location, parsed).href;
+      fetchOnce(next, timeoutMs, depth + 1).then(finish);
+      return;
+    }
+    if (status !== 200) {
+      response.resume();
+      finish(null);
+      return;
+    }
+    const contentType = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!contentType.startsWith("image/")) {
+      response.resume();
+      finish(null);
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    response.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 200000) {
+        request.destroy();
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on("end", () => finish({ bytes: Buffer.concat(chunks), contentType }));
+    response.on("error", () => finish(null));
+  });
+  request.on("timeout", () => {
+    request.destroy();
+    finish(null);
+  });
+  request.on("error", () => finish(null));
+});
+var fetchAvatarBytes = (url) => fetchOnce(url, 3500, 0);
+var MIME_BY_TYPE = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/gif": "image/gif",
+  "image/webp": "image/webp"
+};
+var avatarDataUrl = (avatar) => {
+  const mime = MIME_BY_TYPE[avatar.contentType];
+  if (!mime)
+    return null;
+  const url = `data:${mime};base64,${avatar.bytes.toString("base64")}`;
+  return url.length <= 2048 ? url : null;
+};
+var smallAvatarUrl = (url) => {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("size", "xsmall");
+    return parsed.href !== url ? parsed.href : null;
+  } catch {
+    return null;
+  }
+};
+var xmlEscape = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var initialsOf = (name) => {
+  const words = name.trim().split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0)
+    return "?";
+  if (words.length === 1)
+    return (words[0] ?? "?").slice(0, 2).toUpperCase();
+  return `${(words[0] ?? "").slice(0, 1)}${(words[1] ?? "").slice(0, 1)}`.toUpperCase() || "?";
+};
+var initialsAvatarDataUrl = (name) => {
+  const clean = name.trim();
+  const initials = initialsOf(clean);
+  const colors = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#d97706", "#dc2626", "#4f46e5", "#0d9488"];
+  let hash = 0;
+  for (let index = 0;index < clean.length; index += 1)
+    hash = hash * 31 + clean.charCodeAt(index) >>> 0;
+  const color = colors[hash % colors.length] ?? colors[0];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><text x="32" y="41" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-size="26" font-weight="600" fill="#fff">${xmlEscape(initials)}</text></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+};
+
 // service/agile.ts
 var AGILE_PAGE_MAX = 50;
 var CACHE_TTL_MS = 5 * 60 * 1000;
@@ -1626,13 +1761,13 @@ var avatarUrlOf = (instance, person) => {
   const raw = textOf(avatars["48x48"]) ?? textOf(avatars["32x32"]) ?? textOf(avatars["24x24"]) ?? textOf(avatars["16x16"]);
   return absoluteJiraUrl(instance, raw);
 };
-var personOf = (instance, person) => {
+var personOf = (person) => {
   if (!isRecord(person))
     return null;
   const name = textOf(person.displayName) ?? textOf(person.emailAddress) ?? jiraTextOf(person.name);
   return {
     name: name === null ? null : truncate(name, 256),
-    avatarUrl: avatarUrlOf(instance, person)
+    avatarUrl: name === null ? null : initialsAvatarDataUrl(name)
   };
 };
 var stateOf = (status) => {
@@ -1726,7 +1861,7 @@ var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE
     url: itemUrl(instance, key),
     state: stateOf(isRecord(fields.status) ? fields.status : undefined),
     priority: isRecord(fields.priority) ? mapPriorityName(fields.priority.name) : "none",
-    assignee: personOf(instance, isRecord(fields.assignee) ? fields.assignee : null),
+    assignee: personOf(isRecord(fields.assignee) ? fields.assignee : null),
     container: containerOf(isRecord(fields.project) ? fields.project : null)
   };
   if (labels.length > 0)
@@ -1741,7 +1876,7 @@ var summaryOf = (instance, issue, includeParent = false, siteFields = EMPTY_SITE
     summary.parent = parent;
   return summary;
 };
-var commentOf = (instance, comment, wikiOptions = {}) => {
+var commentOf = (comment, wikiOptions = {}) => {
   if (!isRecord(comment))
     return null;
   const id = comment.id === undefined || comment.id === null ? null : String(comment.id);
@@ -1753,7 +1888,7 @@ var commentOf = (instance, comment, wikiOptions = {}) => {
     id: truncate(id, 1024),
     body: truncate(body, 65536),
     createdAt: textOf(comment.created),
-    author: personOf(instance, isRecord(comment.author) ? comment.author : null)
+    author: personOf(isRecord(comment.author) ? comment.author : null)
   };
 };
 var priorityNamesOf = (payload) => {
@@ -1772,7 +1907,7 @@ var issueListOf = (payload) => {
   }
   return payload.issues.filter(isRecord);
 };
-var createHandlers = (client) => {
+var createHandlers = (client, avatarFetch) => {
   const priorityCache = new Map;
   const issueProjectCache = new Map;
   const fieldCache = new Map;
@@ -2073,7 +2208,7 @@ var createHandlers = (client) => {
         query: { maxResults: String(COMMENT_MAX), orderBy: "-created" }
       }));
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
-      const newestFirst = rawComments.filter(isRecord).map((comment) => commentOf(call.instance, comment, wikiOptions)).filter((comment) => comment !== null);
+      const newestFirst = rawComments.filter(isRecord).map((comment) => commentOf(comment, wikiOptions)).filter((comment) => comment !== null);
       let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4096;
       const kept = [];
       for (const comment of newestFirst) {
@@ -2159,9 +2294,23 @@ var createHandlers = (client) => {
       const name = textOf(me.displayName);
       if (name)
         account.name = truncate(name, 256);
-      const avatarUrl = avatarUrlOf(call.instance, me);
-      if (avatarUrl)
-        account.avatarUrl = avatarUrl;
+      const sourceUrl = avatarUrlOf(call.instance, me);
+      let avatarUrl = null;
+      if (sourceUrl) {
+        const fetched = await avatarFetch(sourceUrl);
+        if (fetched) {
+          avatarUrl = avatarDataUrl(fetched);
+          if (avatarUrl === null) {
+            const smaller = smallAvatarUrl(sourceUrl);
+            if (smaller) {
+              const small = await avatarFetch(smaller);
+              if (small)
+                avatarUrl = avatarDataUrl(small);
+            }
+          }
+        }
+      }
+      account.avatarUrl = avatarUrl ?? initialsAvatarDataUrl(name ?? login ?? id);
       return { account };
     },
     "auth.status": async () => ({ account: null }),
@@ -2503,7 +2652,7 @@ var HEALTH_METHODS = new Set([
 ]);
 var createJiraTrackerProvider = (options) => {
   const client = createJiraClient(options.outbound);
-  const handlers = createHandlers(client);
+  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes);
   const healthNotes = new Map;
   const answer = async (request) => {
     const call = {

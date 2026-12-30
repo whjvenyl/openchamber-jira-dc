@@ -72,6 +72,13 @@ import {
 } from './fields.ts';
 import { markdownToWiki, wikiToMarkdown, type WikiToMarkdownOptions } from './wiki.ts';
 import {
+  avatarDataUrl,
+  fetchAvatarBytes,
+  initialsAvatarDataUrl,
+  smallAvatarUrl,
+  type AvatarFetcher,
+} from './avatar.ts';
+import {
   boardContainerOf,
   boardIdOf,
   createJiraAgile,
@@ -160,12 +167,12 @@ const avatarUrlOf = (instance: string, person: Record<string, unknown>): string 
   return absoluteJiraUrl(instance, raw);
 };
 
-const personOf = (instance: string, person: JiraPerson | null | undefined): TrackerProviderPerson | null => {
+const personOf = (person: JiraPerson | null | undefined): TrackerProviderPerson | null => {
   if (!isRecord(person)) return null;
   const name = textOf(person.displayName) ?? textOf(person.emailAddress) ?? jiraTextOf(person.name);
   return {
     name: name === null ? null : truncate(name, 256),
-    avatarUrl: avatarUrlOf(instance, person),
+    avatarUrl: name === null ? null : initialsAvatarDataUrl(name),
   };
 };
 
@@ -254,7 +261,7 @@ const summaryOf = (
     url: itemUrl(instance, key),
     state: stateOf(isRecord(fields.status) ? fields.status as JiraStatus : undefined),
     priority: isRecord(fields.priority) ? mapPriorityName(fields.priority.name) : 'none',
-    assignee: personOf(instance, isRecord(fields.assignee) ? fields.assignee as JiraPerson : null),
+    assignee: personOf(isRecord(fields.assignee) ? fields.assignee as JiraPerson : null),
     container: containerOf(isRecord(fields.project) ? fields.project as JiraProject : null),
   };
   if (labels.length > 0) summary.labels = labels;
@@ -267,7 +274,6 @@ const summaryOf = (
 };
 
 const commentOf = (
-  instance: string,
   comment: JiraComment,
   wikiOptions: WikiToMarkdownOptions = {},
 ): TrackerProviderComment | null => {
@@ -280,7 +286,7 @@ const commentOf = (
     id: truncate(id, 1_024),
     body: truncate(body, 65_536),
     createdAt: textOf(comment.created),
-    author: personOf(instance, isRecord(comment.author) ? comment.author as JiraPerson : null),
+    author: personOf(isRecord(comment.author) ? comment.author as JiraPerson : null),
   };
 };
 
@@ -314,7 +320,7 @@ type Handlers = {
   [M in TrackerProviderMethod]: (call: Call, input: TrackerProviderInputs[M]) => Promise<TrackerProviderDataByMethod[M]>;
 };
 
-const createHandlers = (client: JiraClient): Handlers => {
+const createHandlers = (client: JiraClient, avatarFetch: AvatarFetcher): Handlers => {
   const priorityCache = new Map<string, { names: string[]; expiresAt: number }>();
   const issueProjectCache = new Map<string, { projects: JiraProject[]; expiresAt: number }>();
   const fieldCache = new Map<string, { ids: SiteFieldIds; names: Map<string, string>; expiresAt: number }>();
@@ -622,7 +628,7 @@ const createHandlers = (client: JiraClient): Handlers => {
       const rawComments = isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : [];
       const newestFirst = rawComments
         .filter(isRecord)
-        .map((comment) => commentOf(call.instance, comment as JiraComment, wikiOptions))
+        .map((comment) => commentOf(comment as JiraComment, wikiOptions))
         .filter((comment): comment is TrackerProviderComment => comment !== null);
       let remaining = RESPONSE_SAFE_BYTES - serializedBytes(item) - 4_096;
       const kept: TrackerProviderComment[] = [];
@@ -708,8 +714,22 @@ const createHandlers = (client: JiraClient): Handlers => {
       const account: TrackerProviderAccountData['account'] = { id, login };
       const name = textOf(me.displayName);
       if (name) account.name = truncate(name, 256);
-      const avatarUrl = avatarUrlOf(call.instance, me as Record<string, unknown>);
-      if (avatarUrl) account.avatarUrl = avatarUrl;
+      const sourceUrl = avatarUrlOf(call.instance, me as Record<string, unknown>);
+      let avatarUrl: string | null = null;
+      if (sourceUrl) {
+        const fetched = await avatarFetch(sourceUrl);
+        if (fetched) {
+          avatarUrl = avatarDataUrl(fetched);
+          if (avatarUrl === null) {
+            const smaller = smallAvatarUrl(sourceUrl);
+            if (smaller) {
+              const small = await avatarFetch(smaller);
+              if (small) avatarUrl = avatarDataUrl(small);
+            }
+          }
+        }
+      }
+      account.avatarUrl = avatarUrl ?? initialsAvatarDataUrl(name ?? login ?? id);
       return { account };
     },
 
@@ -1041,9 +1061,9 @@ const HEALTH_METHODS: ReadonlySet<TrackerProviderMethod> = new Set<TrackerProvid
   'comments.create',
 ]);
 
-export const createJiraTrackerProvider = (options: { outbound: TrackerOutbound }): JiraTrackerProvider => {
+export const createJiraTrackerProvider = (options: { outbound: TrackerOutbound; avatarFetch?: AvatarFetcher }): JiraTrackerProvider => {
   const client = createJiraClient(options.outbound);
-  const handlers = createHandlers(client);
+  const handlers = createHandlers(client, options.avatarFetch ?? fetchAvatarBytes);
   const healthNotes = new Map<string, string>();
 
   const answer = async (request: TrackerProviderRequest): Promise<TrackerProviderResult> => {

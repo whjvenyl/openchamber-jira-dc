@@ -78,4 +78,41 @@ describe('issue links controller', () => {
     expect(selected).toEqual(['PROJ-2', 'PROJ-3']);
     section.remove();
   });
+
+  test('shows five links by default and expands to all links on demand', async () => {
+    const links = Array.from({ length: 7 }, (_, index) => ({
+      id: String(index + 1),
+      type: 'Relates',
+      relation: 'relates to',
+      direction: 'inward' as const,
+      issue: {
+        identifier: `PROJ-${index + 10}`,
+        title: `Linked ${index + 1}`,
+        url: `https://jira.example.com/browse/PROJ-${index + 10}`,
+        state: { name: 'Open', category: 'todo' },
+        priority: null,
+      },
+    }));
+    const api = { links: async () => ({ identifier: 'PROJ-1', links }) } as unknown as PanelClient;
+    const controller = createLinksController({ api, onSelect: () => {} });
+    const section = document.createElement('section');
+    const title = document.createElement('h3');
+    const body = document.createElement('div');
+    section.append(title, body);
+    document.body.append(section);
+    const disclosure = { linksExpanded: false };
+    await controller.load(item, section, title, body, disclosure);
+    expect(body.querySelectorAll('.oc-link-row')).toHaveLength(5);
+    expect(title.querySelector('.oc-section-count')?.textContent).toBe('7');
+    const toggle = body.querySelector<HTMLButtonElement>('.oc-section-toggle')!;
+    expect(toggle.textContent).toBe('Show all 7 links');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    expect(disclosure.linksExpanded).toBe(true);
+    expect(body.querySelectorAll('.oc-link-row')).toHaveLength(7);
+    expect(body.querySelector('.oc-section-toggle')?.textContent).toBe('Show fewer links');
+    body.querySelector<HTMLButtonElement>('.oc-section-toggle')!.click();
+    expect(body.querySelectorAll('.oc-link-row')).toHaveLength(5);
+    section.remove();
+  });
 });

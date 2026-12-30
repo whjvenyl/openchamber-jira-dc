@@ -33,7 +33,7 @@ import { createCommentsController } from './features/comments.ts';
 import { createTransitionsController } from './features/transitions.ts';
 import { createLinksController } from './features/links.ts';
 import { createCreateController } from './features/create.ts';
-import { renderIssueDetail } from './features/detail.ts';
+import { createDetailDisclosureController, renderIssueDetail } from './features/detail.ts';
 import { createListController, LIST_KEYS } from './features/list.ts';
 import { createSearchController } from './features/search.ts';
 import { createFiltersController } from './features/filters.ts';
@@ -51,6 +51,7 @@ if (!root) throw new Error('Missing #root');
 
 const api = createPanelClient(host);
 const previewCache = createPreviewCache((id) => host.tracker.get(id), 60_000);
+const detailDisclosure = createDetailDisclosureController();
 const attachments = createAttachmentController(api, host, {
   onUploaded: async (item) => {
     previewCache.invalidate(item.identifier);
@@ -362,6 +363,7 @@ const paintDetail = (): void => {
     transitions,
     attachments,
     links,
+    disclosure: detailDisclosure,
     detailPane,
     listPane,
     detailScroll,
@@ -382,6 +384,7 @@ const paintDetail = (): void => {
       editing.invalidateMeta(item.identifier);
       void selectItem(item.identifier);
     },
+    onRepaint: () => paintDetail(),
     onCopyIssueLink: () => void copyIssueLink(),
     onCopyBranch: () => void copyBranch(),
     onStartWork: () => void startWork(),

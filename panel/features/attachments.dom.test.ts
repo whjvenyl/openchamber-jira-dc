@@ -138,4 +138,38 @@ describe('attachment controller caching', () => {
     expect(second.body.querySelector('.oc-attachment-upload')?.textContent).toContain('Add attachment');
     controller.dispose();
   });
+
+  test('shows five attachments by default and expands the list on demand', async () => {
+    const many = Array.from({ length: 7 }, (_, index) => ({
+      id: String(index + 1),
+      filename: `file-${index + 1}.pdf`,
+      mime: 'application/pdf',
+      size: 100 + index,
+      url: `https://jira.example.com/secure/attachment/${index + 1}/file-${index + 1}.pdf`,
+    }));
+    const api = {
+      attachments: async () => ({ identifier: 'PROJ-1', attachments: many }),
+      attachment: async () => { throw new Error('not an image'); },
+    } as unknown as PanelClient;
+    const controller = createAttachmentController(api, { openUrl: async () => {} });
+    const section = document.createElement('section');
+    const title = document.createElement('h3');
+    const body = document.createElement('div');
+    section.append(title, body);
+    document.body.append(section);
+    const disclosure = { attachmentsExpanded: false };
+    await controller.load(item, section, title, body, controller.begin(), disclosure);
+    expect(body.querySelectorAll('.oc-attachment-row')).toHaveLength(5);
+    expect(title.querySelector('.oc-section-count')?.textContent).toBe('7');
+    const toggle = body.querySelector<HTMLButtonElement>('.oc-section-toggle')!;
+    expect(toggle.textContent).toBe('Show all 7 attachments');
+    toggle.click();
+    expect(disclosure.attachmentsExpanded).toBe(true);
+    expect(body.querySelectorAll('.oc-attachment-row')).toHaveLength(7);
+    expect(body.querySelector('.oc-section-toggle')?.textContent).toBe('Show fewer attachments');
+    body.querySelector<HTMLButtonElement>('.oc-section-toggle')!.click();
+    expect(body.querySelectorAll('.oc-attachment-row')).toHaveLength(5);
+    controller.dispose();
+    section.remove();
+  });
 });

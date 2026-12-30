@@ -30,9 +30,61 @@ import {
   CHEVRON_DOWN_ICON,
 } from '../ui/dom.ts';
 import { renderMarkdown } from '../ui/markdown.ts';
-import { childrenProgress, customFieldValueText, detailMetaRows, stateLook } from '../model/index.ts';
+import {
+  childrenProgress,
+  customFieldValueText,
+  detailMetaRows,
+  isCoreMetaRow,
+  isLongText,
+  LONG_CUSTOM_VALUE_CHARS,
+  LONG_CUSTOM_VALUE_LINES,
+  LONG_DESCRIPTION_CHARS,
+  LONG_DESCRIPTION_LINES,
+  stateLook,
+  VISIBLE_CUSTOM_FIELDS,
+} from '../model/index.ts';
 import type { TransitionsController } from './transitions.ts';
 import type { LinksController } from './links.ts';
+
+export type DetailDisclosureState = {
+  showAllFields: boolean;
+  expandedValues: Set<string>;
+  descriptionExpanded: boolean;
+  linksExpanded: boolean;
+  attachmentsExpanded: boolean;
+  expandedComments: Set<string>;
+};
+
+export type DetailDisclosureController = {
+  forItem: (item: GuestTrackerItem) => DetailDisclosureState;
+  reset: () => void;
+};
+
+export const createDetailDisclosureController = (): DetailDisclosureController => {
+  let key: string | null = null;
+  const fresh = (): DetailDisclosureState => ({
+    showAllFields: false,
+    expandedValues: new Set<string>(),
+    descriptionExpanded: false,
+    linksExpanded: false,
+    attachmentsExpanded: false,
+    expandedComments: new Set<string>(),
+  });
+  let state = fresh();
+  return {
+    forItem: (item) => {
+      if (key !== item.identifier) {
+        key = item.identifier;
+        state = fresh();
+      }
+      return state;
+    },
+    reset: () => {
+      key = null;
+      state = fresh();
+    },
+  };
+};
 
 export type DetailControllerOptions = {
   selected: GuestTrackerItem | null;
@@ -42,6 +94,7 @@ export type DetailControllerOptions = {
   transitions: TransitionsController;
   attachments: AttachmentController;
   links: LinksController;
+  disclosure: DetailDisclosureController;
   detailPane: HTMLElement;
   listPane: HTMLElement;
   detailScroll: HTMLElement;
@@ -51,6 +104,7 @@ export type DetailControllerOptions = {
   onBack: () => void;
   onSelect: (identifier: string) => void;
   onRefresh: (item: GuestTrackerItem) => void;
+  onRepaint: () => void;
   onCopyIssueLink: () => void;
   onCopyBranch: () => void;
   onStartWork: () => void;
@@ -77,6 +131,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   listPane.classList.add('oc-hidden');
 
   const item = selected;
+  const disclosure = options.disclosure.forItem(item);
   const inlineEdit = editing.inlineEdit;
   const top = el('div', 'oc-detail-top');
   mountButton(top, {
@@ -132,15 +187,45 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   ));
   const rows = el('dl', 'oc-detail-rows');
   const baseRows = detailMetaRows(item);
+  const coreRows = baseRows.filter(isCoreMetaRow);
+  const extraRows = baseRows.filter((row) => !isCoreMetaRow(row));
   const existingFieldIds = new Set(baseRows.flatMap((row) => (row.kind === 'text' && row.fieldId ? [row.fieldId] : [])));
-  for (const row of baseRows) {
+  const customRows = currentMeta
+    ? currentMeta.customFields
+      .filter((custom) => !existingFieldIds.has(custom.id))
+      .map((custom) => ({ custom, display: customFieldValueText(custom) }))
+    : [];
+  const editingCustomId = inlineEdit?.field.startsWith('custom:')
+    ? inlineEdit.field.slice('custom:'.length)
+    : null;
+  const visibleCustomRows = (() => {
+    if (disclosure.showAllFields) return customRows;
+    const candidates = customRows.filter((entry) => entry.display !== 'None' || entry.custom.id === editingCustomId);
+    const limited = candidates.slice(0, VISIBLE_CUSTOM_FIELDS);
+    if (editingCustomId && !limited.some((entry) => entry.custom.id === editingCustomId)) {
+      const editingRow = customRows.find((entry) => entry.custom.id === editingCustomId);
+      if (editingRow) {
+        if (limited.length >= VISIBLE_CUSTOM_FIELDS) {
+          limited[Math.max(0, VISIBLE_CUSTOM_FIELDS - 1)] = editingRow;
+        } else {
+          limited.push(editingRow);
+        }
+      }
+    }
+    return limited;
+  })();
+  const hiddenFieldCount = disclosure.showAllFields
+    ? 0
+    : extraRows.length + (customRows.length - visibleCustomRows.length);
+
+  const appendBaseRow = (row: typeof baseRows[number]): void => {
     const dt = el('dt', undefined, row.label);
     const dd = el('dd');
     const editableField = inlineFieldForRow(row);
     if (editableField && !isPopoverField(editableField) && inlineEdit?.field === editableField) {
       dd.append(editing.renderInlineFieldEditor(editableField, inlineEdit));
       rows.append(dt, dd);
-      continue;
+      return;
     }
     if (row.kind === 'parent') {
       dd.append(relatedButton(row.item, (id) => options.onSelect(id)));
@@ -172,20 +257,50 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
       dd.append(valueWrap);
     }
     rows.append(dt, dd);
+  };
+
+  for (const row of coreRows) appendBaseRow(row);
+  if (disclosure.showAllFields) {
+    for (const row of extraRows) appendBaseRow(row);
   }
-  if (currentMeta) {
-    for (const custom of currentMeta.customFields) {
-      if (existingFieldIds.has(custom.id)) continue;
-      const dt = el('dt', undefined, custom.name);
-      const dd = el('dd');
-      const valueWrap = el('span', 'oc-meta-value');
-      const display = customFieldValueText(custom);
-      valueWrap.append(el('span', display === 'None' ? 'oc-muted' : undefined, display));
-      if (custom.editable) valueWrap.append(editButtonFor(`custom:${custom.id}`));
-      dd.append(valueWrap);
+
+  const appendCustomRow = (entry: typeof customRows[number]): void => {
+    const { custom, display } = entry;
+    const dt = el('dt', undefined, custom.name);
+    const dd = el('dd');
+    const editableField = `custom:${custom.id}` as EditableField;
+    if (inlineEdit?.field === editableField) {
+      dd.append(editing.renderInlineFieldEditor(editableField, inlineEdit));
       rows.append(dt, dd);
+      return;
     }
-  }
+    const valueWrap = el('span', 'oc-meta-value');
+    const longValue = isLongText(display, LONG_CUSTOM_VALUE_CHARS, LONG_CUSTOM_VALUE_LINES);
+    const expandedValue = disclosure.expandedValues.has(custom.id);
+    if (longValue) {
+      valueWrap.classList.add('oc-meta-value-long');
+      const text = el('span', expandedValue ? 'oc-meta-value-text' : 'oc-meta-value-text oc-clamped', display);
+      const actions = el('span', 'oc-meta-long-actions');
+      const toggle = el('button', 'oc-link-btn oc-value-toggle', expandedValue ? 'Less' : 'More') as HTMLButtonElement;
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', expandedValue ? 'true' : 'false');
+      toggle.addEventListener('click', () => {
+        if (expandedValue) disclosure.expandedValues.delete(custom.id);
+        else disclosure.expandedValues.add(custom.id);
+        options.onRepaint();
+      });
+      actions.append(toggle);
+      if (custom.editable) actions.append(editButtonFor(editableField));
+      valueWrap.append(text, actions);
+    } else {
+      valueWrap.append(el('span', display === 'None' ? 'oc-muted' : undefined, display));
+      if (custom.editable) valueWrap.append(editButtonFor(editableField));
+    }
+    dd.append(valueWrap);
+    rows.append(dt, dd);
+  };
+  for (const entry of visibleCustomRows) appendCustomRow(entry);
+
   const branchHint = branchHintFor(item);
   rows.append(el('dt', undefined, 'Branch'));
   const branchDd = el('dd');
@@ -201,18 +316,48 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   rows.append(branchDd);
   detailScroll.append(rows);
 
+  const hasExtraFields = extraRows.length > 0 || customRows.length > 0;
+  const showFieldToggle = disclosure.showAllFields ? hasExtraFields : hiddenFieldCount > 0;
+  if (showFieldToggle) {
+    const moreWrap = el('div', 'oc-detail-more');
+    const toggle = el('button', 'oc-link-btn oc-detail-toggle', disclosure.showAllFields
+      ? 'Show fewer fields'
+      : `Show ${hiddenFieldCount} more field${hiddenFieldCount === 1 ? '' : 's'}`) as HTMLButtonElement;
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', disclosure.showAllFields ? 'true' : 'false');
+    toggle.addEventListener('click', () => {
+      disclosure.showAllFields = !disclosure.showAllFields;
+      options.onRepaint();
+    });
+    moreWrap.append(toggle);
+    detailScroll.append(moreWrap);
+  }
+
   const descriptionWrap = el('div', 'oc-description-wrap');
   if (inlineEdit?.field === 'description') {
     descriptionWrap.append(editing.renderInlineFieldEditor('description', inlineEdit));
   } else {
     const description = (item.description ?? '').trim();
+    const descriptionLong = description !== '' && isLongText(description, LONG_DESCRIPTION_CHARS, LONG_DESCRIPTION_LINES);
+    const descriptionCollapsed = descriptionLong && !disclosure.descriptionExpanded;
+    if (descriptionCollapsed) descriptionWrap.classList.add('oc-description-collapsed');
     if (description !== '') {
-      const body = el('div', 'oc-description oc-md');
+      const body = el('div', `oc-description oc-md${descriptionCollapsed ? ' oc-clamped' : ''}`);
       body.append(renderMarkdown(document, description));
       decorateMentionLinks(body, resolveMentionPerson);
       descriptionWrap.append(body);
     } else {
       descriptionWrap.append(el('p', 'oc-muted', 'No description.'));
+    }
+    if (descriptionLong) {
+      const toggle = el('button', 'oc-link-btn oc-description-toggle', disclosure.descriptionExpanded ? 'Collapse' : 'Expand') as HTMLButtonElement;
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', disclosure.descriptionExpanded ? 'true' : 'false');
+      toggle.addEventListener('click', () => {
+        disclosure.descriptionExpanded = !disclosure.descriptionExpanded;
+        options.onRepaint();
+      });
+      descriptionWrap.append(toggle);
     }
     descriptionWrap.append(registerPencil('description', fieldPencilButton('Edit description', () => void editing.openInlineEdit(item, 'description'))));
   }
@@ -257,7 +402,7 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
     detailScroll.append(section);
   }
 
-  detailScroll.append(comments.renderSection(item, connected));
+  detailScroll.append(comments.renderSection(item, connected, disclosure));
 
   detailFooter.replaceChildren();
   detailFooter.classList.remove('oc-hidden');
@@ -284,6 +429,6 @@ export const renderIssueDetail = (options: DetailControllerOptions): void => {
   });
   editing.syncPencilVisibility();
   void editing.ensureEditMeta(item);
-  void attachments.load(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq);
-  void links.load(item, linksSection, linksTitle, linksBody);
+  void attachments.load(item, attachmentsSection, attachmentsTitle, attachmentsBody, detailSeq, disclosure);
+  void links.load(item, linksSection, linksTitle, linksBody, disclosure);
 };

@@ -56,7 +56,7 @@ const waitFor = async (check: () => boolean, label: string): Promise<void> => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 
-const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string } } = {}) => {
+const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { username: string; name: string }; disclosure?: { expandedComments: Set<string> } } = {}) => {
   const target = options.item ?? item;
   const uploads: Array<{ filename: string; mime: string; base64: string }> = [];
   const comments: string[] = [];
@@ -92,7 +92,7 @@ const setup = (options: { uploadError?: Error; item?: GuestTrackerItem; me?: { u
   document.body.append(container);
   let controller: ReturnType<typeof createCommentsController>;
   const paint = (): void => {
-    container.replaceChildren(controller.renderSection(target, true));
+    container.replaceChildren(controller.renderSection(target, true, options.disclosure));
   };
   controller = createCommentsController({
     api,
@@ -240,5 +240,31 @@ describe('comment form attachments', () => {
     expect(deletes).toEqual(['c9']);
     expect(toasts).toContain('Deleted comment on ORBIT-210');
     await waitFor(() => posted.length === 1, 'deleted callback');
+  });
+
+  test('clamps long comments with Show more and Show less', async () => {
+    const longBody = Array.from({ length: 20 }, (_, index) => `Line ${index + 1} of a long review comment with enough detail to matter.`).join('\n\n');
+    const ownItem: GuestTrackerItem = {
+      ...item,
+      comments: [
+        { id: 'long-1', body: longBody, createdAt: null, author: { name: 'Chen Maya', avatarUrl: null } },
+      ],
+    };
+    const disclosure = { expandedComments: new Set<string>() };
+    const { container, repaint } = setup({ item: ownItem, disclosure });
+    await waitFor(() => container.querySelector('.oc-comment-toggle') !== null, 'comment expand toggle');
+    expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(true);
+    const showMore = container.querySelector<HTMLButtonElement>('.oc-comment-toggle')!;
+    expect(showMore.textContent).toBe('Show more');
+    expect(showMore.getAttribute('aria-expanded')).toBe('false');
+    showMore.click();
+    repaint();
+    expect(disclosure.expandedComments.has('long-1')).toBe(true);
+    expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(false);
+    const showLess = container.querySelector<HTMLButtonElement>('.oc-comment-toggle')!;
+    expect(showLess.textContent).toBe('Show less');
+    showLess.click();
+    repaint();
+    expect(container.querySelector('.oc-comment-body')?.classList.contains('oc-clamped')).toBe(true);
   });
 });

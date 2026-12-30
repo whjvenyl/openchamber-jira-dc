@@ -7,7 +7,7 @@ import type { GuestTrackerItem } from '@openchamber/sdk';
 import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contract.ts';
 import type { PanelClient } from '../client/api.ts';
 import { el } from '../ui/dom.ts';
-import { formatBytes, isImageMime } from '../model/index.ts';
+import { formatBytes, isImageMime, VISIBLE_ATTACHMENTS } from '../model/index.ts';
 import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
 
 type AttachmentViewHost = {
@@ -239,8 +239,10 @@ export const createAttachmentController = (
     title: HTMLElement,
     body: HTMLElement,
     seq: number,
+    disclosure?: { attachmentsExpanded: boolean },
   ): Promise<void> => {
     if (!item.url) return;
+    const expandedState = disclosure ?? { attachmentsExpanded: false };
     try {
       const cacheKey = item.identifier;
       const cached = metaCache.get(cacheKey);
@@ -256,7 +258,30 @@ export const createAttachmentController = (
       section.classList.remove('oc-hidden');
       if (attachments.length > 0) {
         title.append(el('span', 'oc-section-count', String(attachments.length)));
-        paintRows(attachments, body, item, seq);
+        const listBox = el('div', 'oc-attachments-list');
+        body.append(listBox);
+        const paintList = (): void => {
+          listBox.replaceChildren();
+          const visible = attachments.length > VISIBLE_ATTACHMENTS && !expandedState.attachmentsExpanded
+            ? attachments.slice(0, VISIBLE_ATTACHMENTS)
+            : attachments;
+          paintRows(visible, listBox, item, seq);
+          if (attachments.length > VISIBLE_ATTACHMENTS) {
+            const toggle = el(
+              'button',
+              'oc-link-btn oc-section-toggle',
+              expandedState.attachmentsExpanded ? 'Show fewer attachments' : `Show all ${attachments.length} attachments`,
+            ) as HTMLButtonElement;
+            toggle.type = 'button';
+            toggle.setAttribute('aria-expanded', expandedState.attachmentsExpanded ? 'true' : 'false');
+            toggle.addEventListener('click', () => {
+              expandedState.attachmentsExpanded = !expandedState.attachmentsExpanded;
+              paintList();
+            });
+            listBox.append(toggle);
+          }
+        };
+        paintList();
       } else {
         body.append(el('p', 'oc-muted', 'No attachments.'));
       }

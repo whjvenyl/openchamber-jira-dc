@@ -4,7 +4,7 @@
 import type { GuestTrackerItem } from '@openchamber/sdk';
 import { mountButton, mountTextField } from '@openchamber/sdk/ui';
 
-import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
+import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, isLongText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
 import type { PanelClient } from '../client/api.ts';
 import { avatarNode, el, personNode } from '../ui/dom.ts';
 import { decorateMentionLinks, type MentionPerson } from '../ui/mention-chip.ts';
@@ -69,6 +69,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   let currentUser: { username: string; name: string } | null = null;
   let currentUserKey: string | null = null;
   const meRequests = new Map<string, Promise<{ username: string; name: string } | null>>();
+  const fallbackExpandedComments = new Set<string>();
 
   const closeMentionMenu = (): void => {
     if (mentionTimer) {
@@ -292,7 +293,12 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     }
   };
 
-  const renderSection = (item: GuestTrackerItem, connected: boolean): HTMLElement => {
+  const renderSection = (
+    item: GuestTrackerItem,
+    connected: boolean,
+    disclosure?: { expandedComments: Set<string> },
+  ): HTMLElement => {
+    const expandedComments = disclosure?.expandedComments ?? fallbackExpandedComments;
     const comments = item.comments ?? [];
     const section = el('section', 'oc-detail-section');
     const title = el('h3', 'oc-detail-section-title', 'Comments');
@@ -391,10 +397,29 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
           editWrap.append(area, el('span', 'oc-muted', 'Markdown is converted to Jira wiki markup on save.'), editActions);
           article.append(editWrap);
         } else {
-          const body = el('div', 'oc-comment-body oc-md');
-          body.append(renderMarkdown(document, comment.body ?? ''));
+          const bodyText = comment.body ?? '';
+          const longComment = isLongText(bodyText, LONG_COMMENT_CHARS, LONG_COMMENT_LINES);
+          const expandedComment = expandedComments.has(comment.id);
+          const collapsedComment = longComment && !expandedComment;
+          const body = el('div', `oc-comment-body oc-md${collapsedComment ? ' oc-clamped' : ''}`);
+          body.append(renderMarkdown(document, bodyText));
           decorateMentionLinks(body, options.resolvePerson);
-          article.append(body);
+          if (longComment) {
+            const wrap = el('div', 'oc-comment-body-wrap');
+            wrap.append(body);
+            const toggle = el('button', 'oc-link-btn oc-comment-toggle', expandedComment ? 'Show less' : 'Show more') as HTMLButtonElement;
+            toggle.type = 'button';
+            toggle.setAttribute('aria-expanded', expandedComment ? 'true' : 'false');
+            toggle.addEventListener('click', () => {
+              if (expandedComment) expandedComments.delete(comment.id);
+              else expandedComments.add(comment.id);
+              options.onRepaint();
+            });
+            wrap.append(toggle);
+            article.append(wrap);
+          } else {
+            article.append(body);
+          }
         }
         if (confirming) {
           const confirm = el('div', 'oc-comment-confirm');

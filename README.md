@@ -64,7 +64,7 @@ Every repository, user, project key and issue in the demo is fictional.
 2. Open **Settings → Extensions** and add one of these URLs (or the zip attached to a release):
 
    - Latest release, updates with new versions: `https://github.com/whjvenyl/openchamber-jira-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.1.0`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-jira-dc#v0.2.0`
    - Development, follows `main`: `https://github.com/whjvenyl/openchamber-jira-dc`
 
    `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`. You can also clone the folder and add its path locally.

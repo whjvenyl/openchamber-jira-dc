@@ -970,7 +970,16 @@ const initializeBoard = async (): Promise<void> => {
       api.containers(baseIssueUrl),
       api.filters(baseIssueUrl).catch(() => ({ filters: [] })),
     ]);
-    containers = containerAnswer.containers;
+    containers = [...containerAnswer.containers];
+    for (const summary of list.items) {
+      const keyMatch = /^([A-Z][A-Z0-9_]+)-\d+$/.exec(summary.identifier);
+      const key = keyMatch?.[1] ?? null;
+      if (!key || containers.some((container) => container.kind === 'project' && container.key === key)) continue;
+      const name = summary.container?.kind === 'project' && summary.container.key === key && summary.container.name
+        ? summary.container.name
+        : key;
+      containers.push({ id: key, key, name, kind: 'project' } as EditContainer);
+    }
     scopeCatalog = scopeOptionsFrom(containers);
     favouriteFilters = filterAnswer.filters.map((filter) => ({ id: filter.id, name: filter.name }));
     let storedScope = '';

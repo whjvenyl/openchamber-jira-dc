@@ -400,6 +400,35 @@ describe('Jira panel editing service', () => {
     expect(containers.length).toBe(402);
   });
 
+  test('includes the issue project and its boards even when the project list omits them', async () => {
+    const request: JiraJsonRequester = async (_method, url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      if (path.endsWith('/rest/api/2/project')) return json([{ key: 'ENG', name: 'Engineering' }]);
+      if (path.endsWith('/rest/api/2/project/PISA')) return json({ key: 'PISA', name: 'PISA New Generation' });
+      if (path.endsWith('/rest/agile/1.0/board')) {
+        if (parsed.searchParams.get('projectKeyOrId') === 'PISA') {
+          return json({ values: [{ id: 77, name: 'PISA New Generation Board', type: 'scrum', location: { projectKey: 'PISA', projectName: 'PISA New Generation' } }], isLast: true });
+        }
+        return json({ values: [{ id: 11, name: 'Other Board', type: 'scrum', location: { projectKey: 'ENG', projectName: 'Engineering' } }], isLast: true });
+      }
+      if (path.endsWith('/rest/agile/1.0/board/77/sprint')) return json({ values: [{ id: 701, name: 'PISA Sprint 1' }] });
+      if (path.endsWith('/rest/agile/1.0/board/11/sprint')) return json({ values: [] });
+      return json({}, 404);
+    };
+    const editing = createJiraEditing({
+      readSettings: async () => ({ 'editing-token': 'tok' }),
+      request,
+      binaryRequest: async () => ({ status: 200, body: Buffer.alloc(0), contentType: null }),
+    });
+    const reply = await editing.handle('/edit/containers', JSON.stringify({ issueUrl: 'https://jira.example.com/browse/PISA-7' }));
+    expect(reply.status).toBe(200);
+    const containers = (reply.body as { ok: true; data: { containers: Array<{ id: string; name: string; kind: string; key?: string | null }> } }).data.containers;
+    expect(containers).toContainEqual({ id: 'PISA', key: 'PISA', name: 'PISA New Generation', kind: 'project' });
+    expect(containers.some((entry) => entry.id === 'board-77' && entry.name === 'PISA New Generation Board')).toBe(true);
+    expect(containers.some((entry) => entry.id === 'sprint-701' && entry.name === 'PISA Sprint 1')).toBe(true);
+  });
+
   test('lists projects, boards and active sprints as scopes', async () => {
     const { editing } = fakeJira();
     const listed = await editing.handle('/edit/containers', JSON.stringify({ issueUrl }));

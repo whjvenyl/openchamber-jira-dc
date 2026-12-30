@@ -21,15 +21,61 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
     const cached = containerCache.get(server);
     if (cached && cached.expiresAt > Date.now()) return { containers: cached.containers };
     const token = await readToken(server);
-    const projectList = await loadProjects(server, token);
+    const issueKeyMatch = typeof issueUrl === 'string'
+      ? /\/browse\/([A-Za-z][A-Za-z0-9_]*)-\d+\/?$/i.exec((() => {
+        try { return new URL(issueUrl).pathname; } catch { return ''; }
+      })())
+      : null;
+    const issueProjectKey = issueKeyMatch?.[1] ? normalizeProjectKey(issueKeyMatch[1]) : null;
+    const loadedProjects = await loadProjects(server, token);
+    const projectList = [...loadedProjects];
+    if (issueProjectKey && !projectList.some((project) => project.key === issueProjectKey)) {
+      try {
+        const raw = await api(server, token, 'GET', `/rest/api/2/project/${encodeURIComponent(issueProjectKey)}`);
+        const key = isRecord(raw) ? normalizeProjectKey(raw.key) : null;
+        const name = isRecord(raw) ? textOf(raw.name)?.trim() ?? '' : '';
+        if (key && name !== '') projectList.unshift({ key, name: truncate(name, 256) });
+        else projectList.unshift({ key: issueProjectKey, name: issueProjectKey });
+      } catch {
+        // Keep the known project scope from the issue key even if the project
+        // endpoint hides it from this token.
+        projectList.unshift({ key: issueProjectKey, name: issueProjectKey });
+      }
+    }
     const result: EditContainer[] = projectList.slice(0, 400).map((project) => ({
       id: project.key,
       key: project.key,
       name: project.name,
       kind: 'project' as const,
     }));
-    const boards: Array<{ id: string; name: string; type: string; projectKey: string | null; projectName: string | null }> = [];
-    for (let startAt = 0; startAt < 100 && boards.length < 100; startAt += 50) {
+    type BoardRow = { id: string; name: string; type: string; projectKey: string | null; projectName: string | null; focus?: boolean };
+    const boards: BoardRow[] = [];
+    const addBoards = (payload: unknown, focus = false): void => {
+      if (!isRecord(payload) || !Array.isArray(payload.values)) return;
+      for (const raw of payload.values) {
+        if (!isRecord(raw)) continue;
+        const rawId = typeof raw.id === 'number' ? String(raw.id) : textOf(raw.id);
+        const id = rawId?.trim() ?? '';
+        const name = textOf(raw.name)?.trim() ?? '';
+        if (!/^\d+$/.test(id) || name === '') continue;
+        const existing = boards.find((board) => board.id === id);
+        if (existing) {
+          if (focus) existing.focus = true;
+          continue;
+        }
+        const location = isRecord(raw.location) ? raw.location : null;
+        boards.push({
+          id,
+          name: truncate(name, 256),
+          type: textOf(raw.type)?.trim() ?? '',
+          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
+          projectName: location ? textOf(location.projectName)?.trim() ?? null : null,
+          ...(focus ? { focus: true } : {}),
+        });
+        if (boards.length >= 300) break;
+      }
+    };
+    for (let startAt = 0; startAt < 300 && boards.length < 300; startAt += 50) {
       let payload: unknown;
       try {
         payload = await api(server, token, 'GET', '/rest/agile/1.0/board', {
@@ -38,24 +84,18 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
       } catch {
         break;
       }
-      if (!isRecord(payload) || !Array.isArray(payload.values)) break;
-      for (const raw of payload.values) {
-        if (!isRecord(raw)) continue;
-        const rawId = typeof raw.id === 'number' ? String(raw.id) : textOf(raw.id);
-        const id = rawId?.trim() ?? '';
-        const name = textOf(raw.name)?.trim() ?? '';
-        if (!/^\d+$/.test(id) || name === '') continue;
-        const location = isRecord(raw.location) ? raw.location : null;
-        boards.push({
-          id,
-          name: truncate(name, 256),
-          type: textOf(raw.type)?.trim() ?? '',
-          projectKey: location ? normalizeProjectKey(location.projectKey) : null,
-          projectName: location ? textOf(location.projectName)?.trim() ?? null : null,
+      addBoards(payload);
+      if (!isRecord(payload) || !Array.isArray(payload.values) || payload.values.length < 50 || payload.isLast === true) break;
+    }
+    if (issueProjectKey) {
+      try {
+        const focusPayload = await api(server, token, 'GET', '/rest/agile/1.0/board', {
+          query: { projectKeyOrId: issueProjectKey, startAt: '0', maxResults: '50' },
         });
-        if (boards.length >= 100) break;
+        addBoards(focusPayload, true);
+      } catch {
+        // Boards for this project are optional; the project scope still works.
       }
-      if (payload.values.length < 50 || payload.isLast === true) break;
     }
     for (const board of boards) {
       const parent = board.projectKey !== null || board.projectName !== null
@@ -73,7 +113,11 @@ export const createContainerHandlers = (ctx: EditingContext): Record<string, Edi
         ...(parent ? { parent } : {}),
       });
     }
-    const scrumBoards = boards.filter((board) => board.type !== 'simple' && board.type !== 'kanban').slice(0, 25);
+    const scrumCandidates = boards.filter((board) => board.type !== 'simple' && board.type !== 'kanban');
+    const scrumBoards = [
+      ...scrumCandidates.filter((board) => board.focus || (issueProjectKey !== null && board.projectKey === issueProjectKey)),
+      ...scrumCandidates.filter((board) => !(board.focus || (issueProjectKey !== null && board.projectKey === issueProjectKey))),
+    ].slice(0, 25);
     const sprintLists = await Promise.all(scrumBoards.map(async (board) => {
       try {
         const payload = await api(server, token, 'GET', `/rest/agile/1.0/board/${encodeURIComponent(board.id)}/sprint`, {

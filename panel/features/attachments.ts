@@ -8,6 +8,7 @@ import type { EditAttachment, EditUploadData } from '../../src/shared/edit-contr
 import type { PanelClient } from '../client/api.ts';
 import { el } from '../ui/dom.ts';
 import { formatBytes, isImageMime } from '../model/index.ts';
+import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
 
 type AttachmentViewHost = {
   openUrl: (url: string) => Promise<void>;
@@ -24,7 +25,6 @@ const META_TTL_MS = 60_000;
 const MAX_BLOB_URLS = 40;
 const MAX_PREVIEW_BYTES = 4_000_000;
 const MAX_PREVIEW_IMAGES = 12;
-const MAX_UPLOAD_BYTES = 4_000_000;
 
 const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
   const binary = atob(value);
@@ -34,16 +34,6 @@ const decodeBase64 = (value: string): Uint8Array<ArrayBuffer> => {
 };
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-const fileToBase64 = async (file: File): Promise<string> => {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  const chunk = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
-  }
-  return btoa(binary);
-};
 
 export const createAttachmentController = (
   api: PanelClient,
@@ -177,7 +167,7 @@ export const createAttachmentController = (
 
   const uploadFile = async (item: GuestTrackerItem, file: File): Promise<EditUploadData> => {
     if (!item.url) throw new Error('Open the issue before uploading an attachment.');
-    if (file.size > MAX_UPLOAD_BYTES) throw new Error('The file is too large to upload (maximum 4 MB).');
+    if (file.size > MAX_ATTACHMENT_UPLOAD_BYTES) throw new Error('The file is too large to upload (maximum 4 MB).');
     const base64 = await fileToBase64(file);
     const result = await api.upload(item, {
       filename: file.name || 'attachment',

@@ -4,12 +4,13 @@
 import type { GuestTrackerItem } from '@openchamber/sdk';
 import { mountButton, mountTextField } from '@openchamber/sdk/ui';
 
-import { ageOf, applyCommentMentions, commentsCountLabel, insertMentionToken, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
+import { ageOf, applyCommentMentions, commentsCountLabel, formatBytes, insertMentionToken, mentionQueryAtCaret, mergePersonOptions, personOptionsFrom, type PersonOption, type RecentPerson } from '../model/index.ts';
 import type { PanelClient } from '../client/api.ts';
 import { avatarNode, el, personNode } from '../ui/dom.ts';
 import { decorateMentionLinks, type MentionPerson } from '../ui/mention-chip.ts';
 import { openMentionPopup, type MentionOption, type MentionPopupHandle } from '../ui/mention-popup.ts';
 import { renderMarkdown } from '../ui/markdown.ts';
+import { fileToBase64, MAX_ATTACHMENT_UPLOAD_BYTES } from '../ui/file.ts';
 
 export type CommentsControllerOptions = {
   api: PanelClient;
@@ -27,6 +28,11 @@ export type CommentsControllerOptions = {
 };
 
 type MentionState = { start: number; query: string; options: MentionOption[]; active: number };
+type PendingAttachment = {
+  key: string;
+  file: File;
+  status: 'pending' | 'uploading' | 'uploaded' | 'error';
+};
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -54,6 +60,8 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   let mentionPopup: MentionPopupHandle | null = null;
   let mentionSeq = 0;
   let mentionTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingFiles: PendingAttachment[] = [];
+  let fileSeq = 0;
 
   const closeMentionMenu = (): void => {
     if (mentionTimer) {
@@ -70,6 +78,7 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
   const reset = (): void => {
     draft = '';
     mentions.clear();
+    pendingFiles = [];
     posting = false;
     error = null;
     closeMentionMenu();
@@ -154,14 +163,34 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
 
   const post = async (item: GuestTrackerItem): Promise<void> => {
     const body = applyCommentMentions(draft.trim(), mentions).trim();
-    if (body === '' || posting) return;
+    if ((body === '' && pendingFiles.length === 0) || posting) return;
     posting = true;
     error = null;
     options.onRepaint();
     try {
-      await options.api.comment(item, body);
+      for (const attachment of pendingFiles) {
+        if (attachment.status === 'uploaded') continue;
+        attachment.status = 'uploading';
+        try {
+          const base64 = await fileToBase64(attachment.file);
+          await options.api.upload(item, {
+            filename: attachment.file.name || 'attachment',
+            mime: attachment.file.type || 'application/octet-stream',
+            base64,
+          });
+          attachment.status = 'uploaded';
+        } catch (uploadError) {
+          attachment.status = 'error';
+          throw uploadError;
+        }
+      }
+      const fallbackBody = pendingFiles.length > 0
+        ? `Attached: ${pendingFiles.map((attachment) => attachment.file.name).join(', ')}`
+        : '';
+      await options.api.comment(item, body || fallbackBody);
       draft = '';
       mentions.clear();
+      pendingFiles = [];
       posting = false;
       await options.toast({ kind: 'success', message: `Commented on ${item.identifier}` });
       await options.onPosted(item);
@@ -206,6 +235,77 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
     const fieldWrap = el('div');
     form.append(fieldWrap);
     let postHandle: ReturnType<typeof mountButton>;
+    let fileError = '';
+    const paintPendingFiles = (): void => {
+      if (!pendingFilesList) return;
+      pendingFilesList.replaceChildren();
+      if (pendingFiles.length === 0) {
+        pendingFilesList.classList.add('oc-hidden');
+      } else {
+        pendingFilesList.classList.remove('oc-hidden');
+        for (const attachment of pendingFiles) {
+          const row = el('div', 'oc-comment-file');
+          const info = el('span', 'oc-comment-file-info');
+          info.append(
+            el('span', 'oc-comment-file-name', attachment.file.name || 'attachment'),
+            el('span', 'oc-comment-file-size', formatBytes(attachment.file.size)),
+          );
+          const statusText = attachment.status === 'uploaded'
+            ? 'Uploaded'
+            : attachment.status === 'uploading'
+              ? 'Uploading…'
+              : attachment.status === 'error'
+                ? 'Failed'
+                : 'Ready';
+          const status = el('span', 'oc-comment-file-status', statusText);
+          const remove = el('button', 'oc-comment-file-remove', '×') as HTMLButtonElement;
+          remove.type = 'button';
+          remove.title = `Remove ${attachment.file.name || 'attachment'}`;
+          remove.setAttribute('aria-label', `Remove ${attachment.file.name || 'attachment'}`);
+          remove.disabled = posting || attachment.status === 'uploading';
+          remove.addEventListener('click', () => {
+            pendingFiles = pendingFiles.filter((entry) => entry.key !== attachment.key);
+            fileError = '';
+            paintPendingFiles();
+          });
+          row.append(info, status, remove);
+          pendingFilesList.append(row);
+        }
+      }
+      if (postHandle) {
+        postHandle.update({ disabled: posting || (draft.trim() === '' && pendingFiles.length === 0) });
+      }
+      if (attachButton) attachButton.update({ disabled: posting });
+    };
+    const pendingFilesList = el('div', 'oc-comment-attachments oc-hidden');
+    const attachInput = document.createElement('input');
+    attachInput.type = 'file';
+    attachInput.multiple = true;
+    attachInput.className = 'oc-hidden';
+    attachInput.setAttribute('data-comment-attachment-input', 'true');
+    attachInput.addEventListener('change', () => {
+      const files: File[] = [];
+      if (attachInput.files) {
+        for (let index = 0; index < attachInput.files.length; index += 1) {
+          const file = attachInput.files[index];
+          if (file) files.push(file);
+        }
+      }
+      attachInput.value = '';
+      for (const file of files) {
+        if (file.size > MAX_ATTACHMENT_UPLOAD_BYTES) {
+          fileError = `${file.name || 'File'} is too large (maximum 4 MB).`;
+          continue;
+        }
+        pendingFiles.push({ key: `file-${++fileSeq}`, file, status: 'pending' });
+      }
+      if (fileError !== '') {
+        error = fileError;
+        options.onRepaint();
+        return;
+      }
+      paintPendingFiles();
+    });
     mountTextField(fieldWrap, {
       label: 'Leave a comment',
       value: draft,
@@ -216,9 +316,10 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       disabled: posting,
       onChange: (value) => {
         draft = value;
-        postHandle.update({ disabled: posting || value.trim() === '' });
+        postHandle.update({ disabled: posting || (value.trim() === '' && pendingFiles.length === 0) });
       },
     });
+    const commentTextarea = fieldWrap.querySelector('textarea');
     const mentionPreview = el('div', 'oc-mention-preview oc-hidden');
     form.append(mentionPreview);
     const paintCommentMentions = (): void => {
@@ -241,7 +342,6 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       }
     };
     paintCommentMentions();
-    const commentTextarea = fieldWrap.querySelector('textarea');
     if (commentTextarea) {
       const area = commentTextarea;
       area.addEventListener('input', () => {
@@ -275,14 +375,23 @@ export const createCommentsController = (options: CommentsControllerOptions) => 
       });
     }
     const actions = el('div', 'oc-comment-actions');
+    let attachButton: ReturnType<typeof mountButton> | null = null;
+    attachButton = mountButton(actions, {
+      label: 'Attach files',
+      variant: 'ghost',
+      size: 'xs',
+      disabled: posting,
+      onClick: () => attachInput.click(),
+    });
     postHandle = mountButton(actions, {
       label: 'Post comment',
       size: 'xs',
       loading: posting,
-      disabled: posting || draft.trim() === '',
+      disabled: posting || (draft.trim() === '' && pendingFiles.length === 0),
       onClick: () => void post(item),
     });
-    form.append(actions);
+    form.append(attachInput, pendingFilesList, actions);
+    paintPendingFiles();
     section.append(form);
     return section;
   };

@@ -336,6 +336,7 @@ const comments = createCommentsController({
   onRepaint: () => paintDetail(),
   onPosted: async (item) => {
     previewCache.invalidate(item.identifier);
+    attachments.invalidate(item.identifier);
     await selectItem(item.identifier);
   },
 });

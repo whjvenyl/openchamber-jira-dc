@@ -151,6 +151,14 @@ export const PANEL_STYLE = `
   .oc-comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
   .oc-comment-form .oc-sdk-field { gap: 4px; }
   .oc-comment-actions { display: flex; align-items: center; gap: 8px; }
+  .oc-comment-attachments { display: flex; flex-direction: column; gap: 4px; }
+  .oc-comment-file { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border: 1px solid var(--oc-border); border-radius: calc(var(--oc-radius) - 2px); background: var(--oc-muted-surface); font-size: 11px; }
+  .oc-comment-file-info { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+  .oc-comment-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--oc-fg); }
+  .oc-comment-file-size { color: var(--oc-muted); font-size: 10px; }
+  .oc-comment-file-status { flex: none; color: var(--oc-muted); font-size: 10px; }
+  .oc-comment-file-remove { flex: none; border: 0; padding: 0 3px; background: transparent; color: var(--oc-muted); font-size: 14px; line-height: 1; cursor: pointer; border-radius: 3px; }
+  .oc-comment-file-remove:hover, .oc-comment-file-remove:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
   .oc-detail-footer { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--oc-border); padding: 8px 12px; background: var(--oc-bg); }
   .oc-detail-footer .oc-sdk-btn { flex: 1 1 auto; }
   .oc-provider-link { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); font-size: 11px; cursor: pointer; white-space: nowrap; }

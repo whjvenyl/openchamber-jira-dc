@@ -460,10 +460,12 @@ style.textContent = `
   .oc-provider-link { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
   .oc-provider-link:hover { color: var(--oc-fg); background: var(--oc-hover); }
   .oc-provider-link svg { width: 13px; height: 13px; flex: none; }
-  .oc-field-pencil { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; vertical-align: middle; }
+  .oc-field-pencil { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--oc-muted); cursor: pointer; line-height: 1; vertical-align: middle; }
   .oc-field-pencil:hover, .oc-field-pencil:focus-visible { color: var(--oc-fg); background: var(--oc-hover); outline: none; }
-  .oc-field-pencil svg { width: 11px; height: 11px; }
-  .oc-meta-value { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 1px 2px; min-width: 0; }
+  .oc-field-pencil svg { display: block; width: 11px; height: 11px; }
+  .oc-meta-value { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
+  .oc-meta-value > span:not(.oc-field-pencil):not(.oc-labels):not(.oc-person) { min-width: 0; overflow-wrap: anywhere; }
+  .oc-meta-value > .oc-field-pencil, .oc-meta-value > .oc-person, .oc-meta-value > .oc-labels { margin-inline-start: 0; }
   .oc-description-wrap { position: relative; min-width: 0; }
   .oc-description-wrap > .oc-description, .oc-description-wrap > .oc-muted { padding-inline-end: 22px; }
   .oc-description-wrap > .oc-field-pencil { position: absolute; top: 0; right: 0; margin: 0; }
@@ -2010,10 +2012,13 @@ const paintDetail = (): void => {
     if (row.kind === 'parent') {
       dd.append(relatedButton(row.item, (id) => void selectItem(id)));
     } else if (row.kind === 'assignee') {
-      if (row.name) dd.append(personNode(row.name, row.avatarUrl));
-      else dd.append(el('span', 'oc-muted', 'Unassigned'));
-      if (editableField) dd.append(editButtonFor(editableField));
+      const valueWrap = el('span', 'oc-meta-value');
+      if (row.name) valueWrap.append(personNode(row.name, row.avatarUrl));
+      else valueWrap.append(el('span', 'oc-muted', 'Unassigned'));
+      if (editableField) valueWrap.append(editButtonFor(editableField));
+      dd.append(valueWrap);
     } else if (row.kind === 'labels') {
+      const valueWrap = el('span', 'oc-meta-value');
       if (row.labels.length > 0) {
         const wrap = el('span', 'oc-labels');
         for (const label of row.labels) {
@@ -2021,11 +2026,12 @@ const paintDetail = (): void => {
           chip.append(el('span', 'oc-label-dot'), el('span', undefined, label));
           wrap.append(chip);
         }
-        dd.append(wrap);
+        valueWrap.append(wrap);
       } else {
-        dd.append(el('span', 'oc-muted', 'None'));
+        valueWrap.append(el('span', 'oc-muted', 'None'));
       }
-      if (editableField) dd.append(editButtonFor(editableField));
+      if (editableField) valueWrap.append(editButtonFor(editableField));
+      dd.append(valueWrap);
     } else {
       const valueWrap = el('span', 'oc-meta-value');
       valueWrap.append(el('span', row.value === 'None' ? 'oc-muted' : undefined, row.value));
